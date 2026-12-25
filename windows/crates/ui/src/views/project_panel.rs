@@ -120,6 +120,11 @@ fn tabs(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
         }
         if tab == Some(ProjectTab::Changes) {
             let r = next(&mut right);
+            // The working tree against any branch, from where the changes are looked at (the Git menu's command).
+            if icon_button(ui, Id::new("tab-compare"), r, Icon::ArrowSwap, &l("Compare with Branch…", "与分支比较…"), true, false).clicked {
+                app.show_quick_open(crate::app::search::QuickOpenMode::Branches);
+            }
+            let r = next(&mut right);
             if icon_button(ui, Id::new("tab-stashes"), r, Icon::Archive, &l("Stashes…", "Stash 列表…"), true, false).clicked {
                 app.show_stashes();
             }
