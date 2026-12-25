@@ -1446,6 +1446,9 @@ final class AppStore {
             goToFolder(relative, in: project)
         } else {
             openFile(in: project, path: relative, line: nil)
+            // …and find it in the tree, which is the point of going to a path: the file opens, the tree catches up with
+            // it (an ignored file included, with the switch turned on when that is what hides it).
+            locate(relative, in: project)
         }
     }
 
@@ -1456,6 +1459,8 @@ final class AppStore {
     /// to whatever the tree has listed so far — the listing is done again in the background and the row stays picked.
     @discardableResult
     func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
+        // The tree may be hidden or sitting behind the Changes tab: bring it up first, or there is nothing to look at.
+        showTree()
         if project.revealInTree(path, flash: flash) { return true }
         let ignored = project.treeIndex?.isIgnoredPath(path) == true
         guard ignored else { return false }
@@ -1470,6 +1475,8 @@ final class AppStore {
         project.treeSelectedID = id
         project.treeRevealToken += 1
         if flash { project.treeFlashID = id }
+        // The listing comes back in a moment: scroll to the row then, if it was not there yet.
+        project.pendingRevealPath = path
         return true
     }
 

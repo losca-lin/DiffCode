@@ -607,6 +607,9 @@ enum DebugHooks {
         case "files": store.focusTree()
         case "sidebar": store.toggleSidebar()
         case "locate": store.locateInTree()
+        case "gotopath":
+            // "gotopath:linksight-ws-dao/target/x.jar": what ⌘⇧G does with the text typed.
+            store.goToPath(argument)
         case "expand": store.currentProject?.treeExpanded.insert(argument)
         case "tree":
             // "tree:app/src/Main.kt" selects a file row, as a click would.
@@ -630,7 +633,8 @@ enum DebugHooks {
                 }
                 return line
             }
-            FileHandle.standardError.write(Data("tree rows (ignored shown=\(store.settings.showIgnoredFiles), details=\(store.settings.treeFileDetails)):\n\(text.joined(separator: "\n"))\n".utf8))
+            let selected = store.currentProject?.treeSelectedID ?? "none"
+            FileHandle.standardError.write(Data("tree rows (ignored shown=\(store.settings.showIgnoredFiles), details=\(store.settings.treeFileDetails), selected=\(selected), tree shows=\(store.treeShows)):\n\(text.joined(separator: "\n"))\n".utf8))
         case "terminal": store.terminals.toggle()
         case "termpanel": store.terminals.isVisible.toggle()
         case "newterm": store.terminals.openInCurrentProject()
