@@ -86,13 +86,13 @@ final class FileDetails: @unchecked Sendable {
 
     // MARK: For the rows
 
-    /// Puts what has been read on the rows of files, and asks for what has not. Ignored files are left out: git never
-    /// names them in its status, so nothing would tell that their numbers are old.
+    /// Puts what has been read on the rows of files, and asks for what has not. Ignored files get a size and a write
+    /// time too — they are files on this disk like any other — but never a commit time: git does not track them.
     func fill(_ rows: inout [TreeRow], root: URL) {
         var missing: [String] = []
         lock.withLock {
             let known = repositories[root.path]
-            for i in rows.indices where !rows[i].isDirectory && !rows[i].isIgnored {
+            for i in rows.indices where !rows[i].isDirectory {
                 let path = rows[i].path
                 switch known?.facts[path] {
                 case .some(.some(let facts)):

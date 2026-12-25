@@ -169,6 +169,19 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
         terminal_panel::terminal_panel(app, ui, platform, rect, project, preset.terminal_column(), at_top, growing);
     }
 
+    // The Maven panel, where the terminal panel would be: it is a part of the window that stays put, not a dialog.
+    app.maven.poll();
+    if app.maven.running {
+        ui.request_repaint();
+    }
+    if app.maven.shown && project.is_some() {
+        let height = t.s(420.0).min(content.h * 0.6);
+        let above_terminal = layout.rect(Region::Terminal).map(|r| if app.terminals.visible { r.y } else { content.bottom() }).unwrap_or(content.bottom());
+        let bottom = above_terminal.max(content.y + height);
+        let rect = Rect::new(content.x, bottom - height, content.w, height).snapped(ui.painter.scale());
+        maven_window::maven(app, ui, platform, rect);
+    }
+
     project_tabs::all_projects(app, &mut vs, ui, platform);
     popups::popups(app, &mut vs, ui, platform);
     layout_switches::picker(app, ui);

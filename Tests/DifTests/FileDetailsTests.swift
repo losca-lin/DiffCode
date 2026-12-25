@@ -69,9 +69,14 @@ final class FileDetailsTests: XCTestCase {
         XCTAssertNil(rows[1]?.committed, "not committed yet")
         try await wait(for: "word of it") { told > 0 }
 
-        var ignored = [row("HELP.md", isIgnored: true)]
-        details.fill(&ignored, root: folder)
-        XCTAssertNil(ignored[0].detail, "git never says that an ignored file changed")
+        // An ignored file shows its size and write time like any other file; only its commit time stays empty.
+        try "log\n".write(to: folder.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+        var ignored = [row("debug.log", isIgnored: true)]
+        try await wait(for: "the ignored file's numbers") {
+            details.fill(&ignored, root: folder)
+            return ignored[0].detail?.size == 4
+        }
+        XCTAssertNil(ignored[0].detail?.committed, "git tracks no commit time for an ignored file")
     }
 
     /// A file deleted in the work tree is still in the tree: asked for once, not with every row that is drawn.
