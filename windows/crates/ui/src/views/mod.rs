@@ -100,9 +100,17 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
     // The parts that show, where the floor plan puts them (#43).
     app.sync_docked_graph();
     let preset = app.settings.layout;
+    // The Maven panel takes a column off the right edge, as IntelliJ's tool window does: everything else lays out in
+    // what is left, so nothing is hidden behind it.
+    app.maven.poll();
+    if app.maven.running {
+        ui.request_repaint();
+    }
+    let project = app.current_project().map(|p| p.id);
+    let maven_w = if app.maven.shown && project.is_some() { app.maven.width_or_default().min(content.w * 0.5).max(t.s(260.0)) } else { 0.0 };
+    let content = Rect::new(content.x, content.y, content.w - maven_w, content.h);
     // The viewer's header is as tall as the interface is big (#99): `viewer_panel` takes it, and the line under it.
     let layout = layout::solve(preset, &app.shown_regions(), content, &app.settings.layout_sizes(), ui.theme.s(38.0) + 1.0);
-    let project = app.current_project().map(|p| p.id);
     // Maximized (or on its way there and back), the terminal panel is drawn over everything else, after it.
     let over = project.is_some() && (app.terminals.maximized || app.terminals.motion.is_some());
     if layout.rect(Region::Terminal).is_none() && !over {
@@ -169,17 +177,16 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
         terminal_panel::terminal_panel(app, ui, platform, rect, project, preset.terminal_column(), at_top, growing);
     }
 
-    // The Maven panel, where the terminal panel would be: it is a part of the window that stays put, not a dialog.
-    app.maven.poll();
-    if app.maven.running {
-        ui.request_repaint();
-    }
-    if app.maven.shown && project.is_some() {
-        let height = t.s(420.0).min(content.h * 0.6);
-        let above_terminal = layout.rect(Region::Terminal).map(|r| if app.terminals.visible { r.y } else { content.bottom() }).unwrap_or(content.bottom());
-        let bottom = above_terminal.max(content.y + height);
-        let rect = Rect::new(content.x, bottom - height, content.w, height).snapped(ui.painter.scale());
+    if maven_w > 0.0 {
+        let rect = Rect::new(content.right() + 1.0, content.y, maven_w - 1.0, content.h).snapped(ui.painter.scale());
+        ui.vline(rect.x - 1.0, content.y, content.h, t.border);
         maven_window::maven(app, ui, platform, rect);
+        // The edge drags: the panel is as wide as it is pulled, within reason (a drag left widens it).
+        let mut width = app.maven.width_or_default();
+        let edge = Rect::new(rect.x - 3.0, rect.y, 7.0, rect.h);
+        let most = (content.w + maven_w) * 0.6;
+        splitter(ui, Id::new("maven-split"), edge, true, &mut width, t.s(260.0), most, -1.0);
+        app.maven.width = width;
     }
 
     project_tabs::all_projects(app, &mut vs, ui, platform);

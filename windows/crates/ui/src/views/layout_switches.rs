@@ -336,6 +336,18 @@ pub fn picker(app: &mut App, ui: &mut Ui) {
             }
             x += cw + t.s(4.0);
         }
+        // The Maven panel is not one of the plan's parts — it sits beside them — but it is shown and hidden here too,
+        // so every part of the window has its switch in one place.
+        if app.maven_available() {
+            let on = app.maven.shown;
+            let name = l("Maven", "Maven");
+            let cw = chip_width(ui, &name, on);
+            let r = Rect::new(x, cy - chip_h / 2.0, cw, chip_h);
+            let tip = if on { l("Hide the Maven panel", "收起 Maven 面板") } else { l("Show the Maven panel", "显示 Maven 面板") };
+            if chip(ui, Id::new("picker-maven"), r, preset, &[], &[], None, &name, &tip, on).clicked {
+                app.toggle_maven();
+            }
+        }
         // The plans, three to a row.
         let top = cy + chip_h / 2.0 + gap;
         for (i, p) in Preset::ALL.into_iter().enumerate() {

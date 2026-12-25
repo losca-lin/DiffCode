@@ -22,7 +22,7 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
     }
     let panel = Rect::new(room.x, room.y, room.w, room.h).snapped(ui.painter.scale());
     let t2 = ui.theme;
-    ui.round(panel, t2.s(10.0), t2.panel);
+    ui.fill(panel, t2.panel);
     ui.hline(panel.x, panel.y, panel.w, t2.hairline);
 
     let header = Rect::new(panel.x, panel.y, panel.w, t2.s(38.0));
@@ -51,6 +51,18 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
         app.maven.reload();
     }
     x = reload.right() + t2.s(2.0);
+    // Fold everything away, or open everything (IDEA's two buttons in one).
+    let folds = Rect::new(x, bar.y + t2.s(7.0), b, t2.s(24.0));
+    let folding = app.maven.has_open_folds();
+    let (icon, tip) = if folding {
+        (Icon::ArrowCollapseAll, l("Collapse all", "全部折叠"))
+    } else {
+        (Icon::ArrowExpandAll, l("Expand all", "全部展开"))
+    };
+    if icon_button(ui, Id::new("maven-folds"), folds, icon, &tip, app.maven.tree.is_some(), false).clicked {
+        app.maven.toggle_folds();
+    }
+    x = folds.right() + t2.s(6.0);
     let run = Rect::new(x, bar.y + t2.s(7.0), b, t2.s(24.0));
     let can_run = app.maven.tree.is_some() && !app.maven.running;
     if icon_button(ui, Id::new("maven-run"), run, Icon::Play, &l("Run the last goal", "运行上一次的目标"), can_run, app.maven.running).clicked {
@@ -79,12 +91,12 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
     );
     ui.hline(panel.x, bar.bottom(), panel.w, t2.hairline);
 
-    // Two panes: the tree, then what Maven printed.
+    // A narrow column: the tree above, what Maven printed below it.
     let body = Rect::new(panel.x, bar.bottom() + 1.0, panel.w, panel.bottom() - bar.bottom() - 1.0);
-    let split = (body.w * 0.46).max(t2.s(260.0));
-    let tree_rect = Rect::new(body.x, body.y, split, body.h);
-    let out_rect = Rect::new(tree_rect.right() + 1.0, body.y, body.w - split - 1.0, body.h);
-    ui.vline(tree_rect.right(), body.y, body.h, t2.hairline);
+    let out_h = (body.h * 0.38).max(t2.s(150.0)).min((body.h - t2.s(200.0)).max(t2.s(80.0)));
+    let tree_rect = Rect::new(body.x, body.y, body.w, body.h - out_h - 1.0);
+    let out_rect = Rect::new(body.x, tree_rect.bottom() + 1.0, body.w, out_h);
+    ui.hline(tree_rect.x, tree_rect.bottom(), tree_rect.w, t2.hairline);
 
     if app.maven.tree.is_none() {
         let text = l("No pom.xml in this project", "这个项目里没有 pom.xml");
@@ -126,10 +138,13 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 );
             }
             tx += t.s(14.0);
+            let skipped_goal = matches!(row.goal.as_ref(), Some((_, goal)) if app.maven.is_skipped(goal));
             let (icon, color, weight) = match row.kind {
                 MavenKind::Module => (Some(Icon::Cube), t.text, Weight::Semibold),
                 MavenKind::Group => (None, t.text2, Weight::Medium),
-                MavenKind::Goal => (Some(Icon::Play), t.text2, Weight::Regular),
+                // A goal that runs is white, as IDEA writes it; one the skip-tests switch leaves nothing to do in is grey.
+                MavenKind::Goal if skipped_goal => (Some(Icon::Play), t.text3, Weight::Regular),
+                MavenKind::Goal => (Some(Icon::Play), t.text, Weight::Regular),
                 MavenKind::Plugin => (Some(Icon::Cube), t.text2, Weight::Regular),
                 MavenKind::Dependency => (Some(Icon::Archive), t.text2, Weight::Regular),
             };
@@ -139,21 +154,9 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 ui.icon(icon, Rect::new(tx, row_rect.center().y - s / 2.0, s, s), color);
                 tx += s + t.s(6.0);
             }
-            let skipped = matches!(row.goal.as_ref(), Some((_, goal)) if app.maven.is_skipped(goal));
-            if skipped {
-                // Nothing of this goal runs while tests are skipped: say so, and draw it as the unfinished thing it is.
-                ui.label_with(
-                    Rect::new(row_rect.right() - t.s(52.0), row_rect.y, t.s(44.0), row_rect.h),
-                    &l("skipped", "跳过"),
-                    t.font(10.0),
-                    t.text3,
-                    Align::Right,
-                    Overflow::Clip,
-                );
-            }
-            let label_w = (row_rect.right() - t.s(10.0) - tx).max(0.0);
-            let show_detail = !row.detail.is_empty() && label_w > t.s(160.0);
-            let name_w = if show_detail { (label_w * 0.52).max(t.s(60.0)) } else { label_w };
+            let label_w = (row_rect.right() - t.s(16.0) - tx).max(0.0);
+            let show_detail = !row.detail.is_empty() && label_w > t.s(150.0);
+            let name_w = if show_detail { (label_w * 0.56).max(t.s(60.0)) } else { label_w };
             ui.label_with(
                 Rect::new(tx, row_rect.y, name_w, row_rect.h),
                 &row.label,
@@ -162,6 +165,11 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 Align::Left,
                 Overflow::Ellipsis,
             );
+            if skipped_goal {
+                // A line through the middle of the name, as IDEA strikes out what the switch leaves out.
+                let width = ui.text_width(&row.label, t.font_w(12.0, weight)).min(name_w);
+                ui.fill(Rect::new(tx, row_rect.center().y - t.s(0.5), width, t.s(1.0)), t.text3);
+            }
             if show_detail {
                 ui.label_with(
                     Rect::new(tx + name_w + t.s(8.0), row_rect.y, (label_w - name_w - t.s(8.0)).max(0.0), row_rect.h),
@@ -171,6 +179,25 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                     Align::Left,
                     Overflow::Ellipsis,
                 );
+            }
+            // The goal last run keeps the row faintly filled and a line under its name, as IDEA marks the goal it ran:
+            // thin and moving while it runs, then green or red once it is over.
+            if let Some(last) = app
+                .maven
+                .last_run
+                .as_ref()
+                .filter(|last| row.goal.as_ref() == Some(&(last.pom.clone(), last.goal.clone())))
+                .filter(|_| !skipped_goal)
+            {
+                ui.round(row_rect.inset_xy(t.s(6.0), 1.0), t.s(5.0), t.accent.alpha(if t.dark { 0.16 } else { 0.10 }));
+                let (color, thickness) = match last.code {
+                    None => (t.accent, 2.0),
+                    Some(0) => (t.status(Some(crate::core::git::ChangeKind::Added)), 2.0),
+                    Some(_) => (t.status(Some(crate::core::git::ChangeKind::Deleted)), 2.0),
+                };
+                let width = ui.text_width(&row.label, t.font_w(12.0, weight)).min(name_w);
+                let y = row_rect.bottom() - t.s(2.0);
+                ui.fill(Rect::new(tx, y, width, t.s(thickness)), color);
             }
             if hit.clicked {
                 press = Some(i);
@@ -216,6 +243,13 @@ fn output(app: &mut App, ui: &mut Ui, rect: Rect) {
         );
     }
     let pane = Rect::new(rect.x, head.bottom(), rect.w, rect.h - head.h);
+    // A right-click on what Maven printed empties it.
+    let hit = ui.interact(Id::new("maven-output"), pane);
+    if hit.secondary {
+        app.open_menu(ui.mouse(), vec![crate::app::MenuItem::new(l("Clear Output", "清空输出"), |app: &mut App| {
+            app.maven.clear_output();
+        })]);
+    }
     let text: String = if app.maven.output.is_empty() {
         l("Run a goal to see what Maven says.", "运行一个目标，看 Maven 输出。")
     } else {

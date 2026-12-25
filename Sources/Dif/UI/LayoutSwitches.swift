@@ -21,6 +21,9 @@ struct LayoutSwitches: View {
                         .onDisappear { Self.giveKeyboardBack(to: store.window) }
                 }
             // Showing the terminal is done all the time, unlike changing the layout: it keeps a button of its own.
+            if terminalButton, store.currentProject != nil, !store.currentProject!.isRemote {
+                MavenToggle()
+            }
             if terminalButton, AppEnvironment.hasTerminal, let project = store.currentProject {
                 TerminalToggle(project: project)
             }
@@ -398,6 +401,20 @@ struct LayoutChoices: View {
                 .buttonStyle(.plain)
                 .help(preset.title)
             }
+        }
+    }
+}
+
+/// Shows and hides the Maven panel, as its command does; lit while the panel is on screen.
+private struct MavenToggle: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let shown = store.mavenShown
+        IconButton(symbol: "m.square", help: shown ? L("Hide the Maven panel", "收起 Maven 面板")
+                                                   : L("Show the Maven panel", "显示 Maven 面板"),
+                   isActive: shown, size: 12) {
+            store.mavenShown.toggle()
         }
     }
 }

@@ -43,6 +43,10 @@ final class AppStore {
     /// Moves when there is something new for the tree's details column, and when that is switched: the tree draws again.
     var detailsArrived = 0
     let terminals = TerminalManager()
+    /// The Maven panel on the right: whether it shows, and how wide it is. It stays where it is put, like the
+    /// terminal's panel, and the rest of the window lays itself out in what is left.
+    var mavenShown = false
+    var mavenWidth: CGFloat = 400
     let gitGraph = GitGraphModel()
     /// Waits for the keys of a command's new shortcut in the keymap (#74).
     let shortcutRecorder = ShortcutRecorder()
@@ -1409,7 +1413,7 @@ final class AppStore {
             showToast(L("The Maven window needs a project on this Mac.", "Maven 窗口只支持本机上的项目。"))
             return
         }
-        MavenWindows.shared.show(project: project.url)
+        mavenShown = true
     }
 
     /// ⌥F1: select the file on screen in the tree, with its folders opened and scrolled into view.
