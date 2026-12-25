@@ -325,7 +325,12 @@ fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
         QuickOpenMode::Files => l("Go to file — try abbreviations like \"mavm\"", "查找文件 — 支持缩写，例如 mavm"),
         QuickOpenMode::Actions => l("Find an action", "查找操作"),
         QuickOpenMode::Recent => l("Recent files", "最近的文件"),
-        QuickOpenMode::Branches => l("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较"),
+        QuickOpenMode::Branches => match &app.quick_open.compare_base {
+            // "Compare with Branch…" names the branch it compares; the plain picker names the working tree.
+            Some(base) if crate::core::lang::is_chinese() => format!("将 {} 与分支、标签或提交比较", base.short_name),
+            Some(base) => format!("Compare {} with a branch, tag or commit", base.short_name),
+            None => l("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较"),
+        },
         QuickOpenMode::Stashes => l("Stashes", "Stash 列表"),
         QuickOpenMode::Merge => l("Pick a branch to merge", "选择要合并的分支"),
         QuickOpenMode::RemoteBranches if app.quick_open.remote_use == RemoteBranchUse::Pull => l("Pick the remote branch to pull", "选择要拉取的远程分支"),

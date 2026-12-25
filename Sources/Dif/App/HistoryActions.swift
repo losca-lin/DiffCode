@@ -254,6 +254,21 @@ extension AppStore {
         }
     }
 
+    /// "Compare with Branch…", as the IDE has it: pick any branch, tag or commit, and the branch that asked is
+    /// compared with it — its side on the left.
+    func compareWithBranchPicker(from ref: GitRef) {
+        compareWithBranchPicker(name: ref.name, title: ref.shortName)
+    }
+
+    /// The same from a commit: its hash is what the comparison starts at, and its short hash what it is called.
+    func compareWithBranchPicker(name: String, title: String) {
+        guard currentProject != nil else { return }
+        quickOpen.compareBase = GitRef(name: name, shortName: title, kind: .local, target: name, upstream: nil,
+                                       ahead: 0, behind: 0, upstreamGone: false, isHead: false, date: Date())
+        quickOpen.prepare(scope: .branches)
+        present(.quickOpen)
+    }
+
     /// The other way round: what was on the left on the right. The file on screen stays on it.
     func swapComparison(in project: Project) {
         guard let swapped = project.comparison?.swapped else { return }
@@ -410,6 +425,9 @@ extension AppStore {
         }
         menu.addItem(ClosureMenuItem(L("Compare with Working Tree", "与工作区比较")) { [weak self] in
             self?.compare(with: commit.hash, title: commit.shortHash, forkPoint: false, in: project)
+        })
+        menu.addItem(ClosureMenuItem(L("Compare with Branch…", "与分支比较…")) { [weak self] in
+            self?.compareWithBranchPicker(name: commit.hash, title: commit.shortHash)
         })
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(L("New Branch Here…", "在此新建分支…")) { [weak self] in

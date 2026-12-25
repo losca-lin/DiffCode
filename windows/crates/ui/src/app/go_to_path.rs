@@ -123,9 +123,8 @@ pub fn match_entries(entries: &[String], typed: &str) -> Vec<String> {
     for entry in entries {
         let lower = entry.to_lowercase();
         let name = lower.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-        if lower.starts_with(&typed) {
-            prefix.push(entry.clone());
-        } else if name.starts_with(&typed) {
+        // The whole path typed, the entry's own name, or a place it sits inside: those three, in that order.
+        if lower.starts_with(&typed) || name.starts_with(&typed) {
             prefix.push(entry.clone());
         } else if lower.contains(&typed) {
             rest.push(entry.clone());
