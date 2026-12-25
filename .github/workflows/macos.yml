@@ -1,0 +1,130 @@
+# Builds DiffCode for the Mac: runs the tests, then makes the app twice — Apple Silicon and Intel — and packages a zip
+# and a .pkg for each. The Mac build we ship is still made on the maintainer's Mac (that is where it is signed and
+# uploaded, and where the Sparkle appcast is signed); this workflow is the second pair of hands: it proves the code
+# builds and tests on a clean machine, and can put a package up when no Mac is at hand.
+#
+# Nothing here signs with a Developer ID or notarizes: the packages are ad-hoc signed, as the local ones are, and the
+# appcast is never written here — its EdDSA key stays on the Mac.
+#
+# - Every push to main and every pull request that touches the app builds both architectures as workflow artifacts.
+# - Dispatching it with a release tag attaches the packages to that release, but only the files that release does not
+#   have yet: a package built on a Mac wins.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["Sources/**", "Tests/**", "Package.swift", "Scripts/**", "release/version.env", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["Sources/**", "Tests/**", "Package.swift", "Scripts/**", "release/version.env", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Attach the build to this release tag (empty: build only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Public, and needed in the app's Info.plist: where it looks for updates, and the key it verifies them with.
+  SPARKLE_FEED_URL: https://github.com/losca-lin/DiffCode/releases/latest/download/appcast.xml
+  SPARKLE_PUBLIC_ED_KEY: OtrtOtWNDVbZgbtriKf7ADZq3x3rh6hpSIW5oDC4dD0=
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+            pkg: DiffCode.pkg
+            zip: DiffCode.zip
+            sums: SHA256SUMS-macos.txt
+          - arch: x86_64
+            runner: macos-13
+            pkg: DiffCode-Intel.pkg
+            zip: DiffCode-Intel.zip
+            sums: SHA256SUMS-macos-intel.txt
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read the version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          marketing=$(sed -n 's/^MARKETING_VERSION=//p' release/version.env)
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' windows/Cargo.toml | head -n 1)
+          if [ "$cargo_version" != "$marketing" ]; then
+            echo "windows/Cargo.toml says $cargo_version but release/version.env says $marketing"; exit 1
+          fi
+          if [ -n "$TAG" ] && [ "$TAG" != "v$marketing" ]; then
+            echo "Release $TAG is not version $marketing"; exit 1
+          fi
+          echo "version=$marketing" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: swift test 2>&1 | tail -20
+
+      - name: Build and package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ARCH="$ARCH" EDITION=direct OUTPUT_DIR="$PWD/dist/macos" SIGN_IDENTITY="-" Scripts/build-app.sh
+          app="dist/macos/DiffCode.app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist"
+          cd dist/macos
+          ditto -c -k --sequesterRsrc --keepParent DiffCode.app "${{ matrix.zip }}"
+          mkdir -p pkgroot
+          ditto DiffCode.app pkgroot/DiffCode.app
+          pkgbuild --root pkgroot --identifier com.nanshanbei.DiffCode \
+                   --version "${{ steps.version.outputs.version }}" --install-location /Applications "${{ matrix.pkg }}"
+          shasum -a 256 "${{ matrix.zip }}" "${{ matrix.pkg }}" > "${{ matrix.sums }}"
+          rm -rf pkgroot
+          ls -l
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DiffCode-macos-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          path: |
+            dist/macos/${{ matrix.zip }}
+            dist/macos/${{ matrix.pkg }}
+            dist/macos/${{ matrix.sums }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to the release, if it does not have them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          for f in dist/*; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+                 --jq '.assets[].name' | grep -qx "$(basename "$f")"; then
+              echo "$(basename "$f") is already there, from the Mac: left as it is"
+            else
+              gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
