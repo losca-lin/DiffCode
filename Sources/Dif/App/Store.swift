@@ -6,6 +6,8 @@ enum Popup: Equatable {
     case quickOpen
     case findInPath
     case goToLine
+    /// A path typed in, to go to it in this project (⌘⇧G).
+    case goToPath
     /// The headings of the Markdown file on screen (#42).
     case outline
     case keymap
@@ -1417,6 +1419,51 @@ final class AppStore {
     }
 
     /// ⌥F1: select the file on screen in the tree, with its folders opened and scrolled into view.
+    /// ⌘⇧G: a path typed in, taken as inside the project on screen. A folder is revealed in the tree, a file opens in
+    /// the viewer; anything outside the project is refused — the scope the fork asked for.
+    func goToPath(_ raw: String) {
+        guard let project = currentProject else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        guard !trimmed.isEmpty else { return }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let untyped = expanded.hasPrefix("/")
+            ? URL(fileURLWithPath: expanded)
+            : project.url.appendingPathComponent(expanded)
+        let root = project.url.standardizedFileURL.path
+        let target = untyped.standardizedFileURL
+        guard target.path == root || target.path.hasPrefix(root + "/") else {
+            showToast(L("That path is outside this project", "这个路径不在当前项目里"))
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) else {
+            showToast(L("There is no such path in this project", "当前项目里没有这个路径"))
+            return
+        }
+        let relative = target.path == root ? "" : String(target.path.dropFirst(root.count + 1))
+        if isDirectory.boolValue {
+            goToFolder(relative, in: project)
+        } else {
+            openFile(in: project, path: relative, line: nil)
+        }
+    }
+
+    /// Reveals a folder in the tree: its ancestors opened, the folder itself picked.
+    func goToFolder(_ path: String, in project: Project) {
+        if path.isEmpty {
+            project.treeSelectedID = nil
+            project.treeRevealToken += 1
+            focusTree()
+            return
+        }
+        if project.revealInTree(path, flash: true) {
+            focusTree()
+        } else {
+            showToast(L("That folder is not in the working tree", "这个文件夹不在当前工作区里"))
+        }
+    }
+
     func locateInTree() {
         guard let project = currentProject else { return }
         guard let path = viewer.request.flatMap({ $0.root == project.url ? $0.path : nil }) else {
