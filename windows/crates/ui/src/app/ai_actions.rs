@@ -734,7 +734,7 @@ mod tests {
     }
 
     fn wait(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
-        for _ in 0..500 {
+        for _ in crate::patience() {
             app.tick();
             app.drain_events();
             if done(app) {
@@ -798,7 +798,7 @@ mod tests {
             let body = String::from_utf8(request.body.clone()).unwrap();
             let name = ["shop", "blog"].into_iter().find(|n| body.contains(&format!("+this is {n}"))).unwrap();
             service.asked.lock().unwrap().push(name);
-            for _ in 0..2000 {
+            for _ in crate::patience() {
                 if cancel.is_cancelled() {
                     service.stopped.lock().unwrap().push(name);
                     break;
@@ -868,7 +868,9 @@ mod tests {
         // Each says what it does, and for how long (#169); a service prints nothing.
         for target in [&shop, &blog] {
             let running = app.message_generations.iter_mut().find(|g| &g.target == target).unwrap();
-            running.writing_since = Some(running.writing_since.unwrap() - Duration::from_secs(65));
+            // Counted from now: getting here takes a slow computer more than the second the text leaves.
+            assert!(running.writing_since.is_some());
+            running.writing_since = Some(Instant::now() - Duration::from_secs(65));
             assert_eq!(running.status(), l("small-1 is writing · 1 min 5 s", "small-1 正在写 · 1 分 5 秒"));
             assert_eq!(running.newest_line(), None);
         }
