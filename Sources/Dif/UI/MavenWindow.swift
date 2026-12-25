@@ -7,6 +7,7 @@ private struct MavenNodeView: View {
     var runner: MavenRunner
     @Binding var shownGroups: Set<String>
     @Binding var closed: Set<String>
+    @Binding var selected: String?
     var depth: Int
 
     private var pom: MavenPom { node.pom }
@@ -102,19 +103,25 @@ private struct MavenNodeView: View {
             .padding(.horizontal, 4)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(last ? Color.difAccent.opacity(0.16) : Color.clear)
+                    .fill(selected == goalKey(name) ? Color.difSelection
+                          : last ? Color.difAccent.opacity(0.16) : Color.clear)
             )
             .contentShape(Rectangle())
         }
         // A double-click runs the goal, as IDEA's do.
         .onTapGesture(count: 2) {
+            selected = goalKey(name)
             guard !runner.running else { return }
             runner.run(pom: pom.url, goals: name.split(separator: " ").map(String.init),
                        projectRoot: pom.url.deletingLastPathComponent())
         }
+        .onTapGesture { selected = goalKey(name) }
         .help(runner.running ? L("A run is in flight", "有构建正在运行") : L("Double-click to run \(name)", "双击运行 \(name)"))
         .padding(.leading, 22 + indent)
     }
+
+    /// A goal's own key: the module, the group and the goal — two goals of one module are two rows.
+    private func goalKey(_ name: String) -> String { "\(key)|goal|\(name)" }
 
     private var lastColor: Color {
         switch runner.lastStatus {
@@ -142,6 +149,8 @@ struct MavenSidePanel: View {
     @State private var tree: MavenProject?
     @State private var shownGroups: Set<String> = ["lifecycle", "plugins", "dependencies"]
     @State private var closed: Set<String> = []
+    /// The row a click picked: it stays lit, so it is plain which goal a double-click would run.
+    @State private var selected: String?
     @State private var loaded = false
 
     var body: some View {
@@ -190,7 +199,8 @@ struct MavenSidePanel: View {
         }
         walk(rootProject, 0)
         return ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in
-            MavenNodeView(node: pair.0, runner: runner, shownGroups: $shownGroups, closed: $closed, depth: pair.1)
+            MavenNodeView(node: pair.0, runner: runner, shownGroups: $shownGroups, closed: $closed,
+                          selected: $selected, depth: pair.1)
         }
     }
 
