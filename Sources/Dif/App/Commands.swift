@@ -209,6 +209,10 @@ extension AppStore {
             },
             AppCommand(id: "git.refresh", title: L("Refresh", "刷新"), symbol: "arrow.clockwise", group: .file,
                        key: "r", modifiers: .command) { [weak self] in self?.refreshCurrent() },
+            // A Maven project's modules, goals and dependencies, in a window of their own — IntelliJ's Maven window.
+            AppCommand(id: "maven.window", title: L("Maven Tool Window", "Maven 工具窗口"), symbol: "m.square", group: .file,
+                       key: "m", modifiers: [.command, .option],
+                       isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.openMavenWindow() },
             // The name the project on screen goes by in DiffCode (#127); its folder keeps its own.
             AppCommand(id: "project.rename", title: L("Rename Project…", "重命名项目…"), symbol: "pencil", group: .file,
                        isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.renameCurrentProject() },
