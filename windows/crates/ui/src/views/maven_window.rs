@@ -199,7 +199,8 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 let y = row_rect.bottom() - t.s(2.0);
                 ui.fill(Rect::new(tx, y, width, t.s(thickness)), color);
             }
-            if hit.clicked {
+            // A goal runs on a double-click, as IDEA's do; a module or a group still opens on one, as everywhere else.
+            if hit.double_clicked || (hit.clicked && row.foldable) {
                 press = Some(i);
             }
         }

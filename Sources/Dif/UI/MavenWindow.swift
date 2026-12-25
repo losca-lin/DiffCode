@@ -87,10 +87,7 @@ private struct MavenNodeView: View {
         let skipped = runner.isSkipped(name)
         // A goal the switch leaves out runs nothing, so it is not marked as the one last run either.
         let last = !skipped && runner.isLastRun(goal: name, pom: pom.url)
-        return Button {
-            runner.run(pom: pom.url, goals: name.split(separator: " ").map(String.init),
-                       projectRoot: pom.url.deletingLastPathComponent())
-        } label: {
+        return HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Text(name)
                     .font(.ui(size: 11.5))
@@ -109,8 +106,13 @@ private struct MavenNodeView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(runner.running)
+        // A double-click runs the goal, as IDEA's do.
+        .onTapGesture(count: 2) {
+            guard !runner.running else { return }
+            runner.run(pom: pom.url, goals: name.split(separator: " ").map(String.init),
+                       projectRoot: pom.url.deletingLastPathComponent())
+        }
+        .help(runner.running ? L("A run is in flight", "有构建正在运行") : L("Double-click to run \(name)", "双击运行 \(name)"))
         .padding(.leading, 22 + indent)
     }
 
@@ -259,12 +261,15 @@ struct MavenSidePanel: View {
                     Text(runner.output.isEmpty ? L("Run a goal to see what Maven says.", "运行一个目标，看 Maven 输出。") : runner.output)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(runner.output.isEmpty ? Color.difText3 : Color.difText)
-                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                         .id("maven-bottom")
                 }
+                // No text selection here: a selectable Text brings the system's own right-click menu (Look Up, Services…)
+                // which would hide this one. Copying all of the log and emptying it live here instead.
                 .contextMenu {
+                    Button(L("Copy All", "复制全部")) { copyOutput() }
+                        .disabled(runner.output.isEmpty)
                     Button(L("Clear Output", "清空输出")) { runner.clearOutput() }
                         .disabled(runner.output.isEmpty)
                 }
@@ -290,6 +295,11 @@ struct MavenSidePanel: View {
     private func load() {
         loaded = true
         tree = MavenReader.readAll(projectRoot: root)
+    }
+
+    private func copyOutput() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(runner.output, forType: .string)
     }
 }
 
