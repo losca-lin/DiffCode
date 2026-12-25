@@ -48,7 +48,7 @@ jobs:
             zip: DiffCode.zip
             sums: SHA256SUMS-macos.txt
           - arch: x86_64
-            runner: macos-13
+            runner: macos-14
             pkg: DiffCode-Intel.pkg
             zip: DiffCode-Intel.zip
             sums: SHA256SUMS-macos-intel.txt
