@@ -813,6 +813,8 @@ impl Project {
         if self.watcher.is_some() || self.is_starting_watch || self.polls || self.is_dormant {
             return;
         }
+        // Nothing watched while this repository slept, so nothing said which files changed: read the numbers again.
+        file_details::forget(&self.url);
         // A watch on the share would start and never report anything; a folder on another computer (#13) cannot be
         // watched from here at all.
         if crate::core::wsl::location(&self.url).is_some() || crate::core::ssh::is_remote(&self.url) {
@@ -829,15 +831,28 @@ impl Project {
         self.jobs.spawn(
             move || {
                 let started = Instant::now();
-                let watcher = FileWatcher::new(&url, move |_, git_state_changed| {
-                    poster.post(move |p: &mut Project| {
-                        p.file_index_stale = true;
-                        if git_state_changed {
-                            p.graph_stale = true;
-                            p.log_stale |= !p.commits.is_empty();
-                        }
-                        p.schedule_refresh();
-                    });
+                let watcher = FileWatcher::new(&url, {
+                    let url = url.clone();
+                    move |paths, git_state_changed| {
+                        // Relative and with `/`, as the tree names them. A file git ignores never reaches a status, so
+                        // this is the only word the details column gets about it.
+                        let changed: Vec<String> = paths
+                            .iter()
+                            .filter_map(|path| path.strip_prefix(&url).ok())
+                            .map(|path| path.to_string_lossy().replace('\\', "/"))
+                            .collect();
+                        poster.post(move |p: &mut Project| {
+                            p.file_index_stale = true;
+                            if git_state_changed {
+                                p.graph_stale = true;
+                                p.log_stale |= !p.commits.is_empty();
+                            }
+                            if !changed.is_empty() && p.shows_details() {
+                                file_details::paths_changed(changed.clone(), &p.url, p.jobs.waker());
+                            }
+                            p.schedule_refresh();
+                        });
+                    }
                 });
                 (watcher.ok(), started.elapsed())
             },
