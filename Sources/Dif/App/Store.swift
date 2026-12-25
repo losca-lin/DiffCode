@@ -1452,24 +1452,24 @@ final class AppStore {
     /// Reveals a folder in the tree: its ancestors opened, the folder itself picked.
 
     /// Reveals a path in the tree, turning on showing ignored files when that is why it is not there: an ignored file is
-    /// right where it says it is, and "not in the working tree" would be a lie about it.
+    /// right where it says it is, and "not in the working tree" would be a lie about it. The row is picked and scrolled
+    /// to whatever the tree has listed so far — the listing is done again in the background and the row stays picked.
     @discardableResult
-    private func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
+    func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
         if project.revealInTree(path, flash: flash) { return true }
-        guard project.treeIndex?.isIgnoredPath(path) == true || path.hasSuffix("/") else { return false }
-        guard !settings.showIgnoredFiles else { return false }
-        toggleIgnoredFiles()
-        // The tree is listed again in the background: reveal once the index holds the path.
-        Task { @MainActor [weak self, weak project] in
-            guard let self, let project else { return }
-            for _ in 0..<40 {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                if project.treeIndex?.paths.contains(path) == true {
-                    if project.revealInTree(path, flash: flash) { self.focusTree() }
-                    return
-                }
-            }
+        let ignored = project.treeIndex?.isIgnoredPath(path) == true
+        guard ignored else { return false }
+        if settings.showIgnoredFiles {
+            project.invalidateTree()
+            project.loadTree()
+        } else {
+            toggleIgnoredFiles()
         }
+        for directory in FileTree.ancestors(of: path) { project.treeExpanded.insert(directory) }
+        let id = TreeRow.fileID(path)
+        project.treeSelectedID = id
+        project.treeRevealToken += 1
+        if flash { project.treeFlashID = id }
         return true
     }
 
