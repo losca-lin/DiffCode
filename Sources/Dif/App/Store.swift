@@ -1442,18 +1442,6 @@ final class AppStore {
             return
         }
         let relative = target.path == root ? "" : String(target.path.dropFirst(root.count + 1))
-        // A path git ignores is not in the tree at all: the file still opens, and the folder has nothing to reveal.
-        if let index = project.treeIndex, index.isIgnoredPath(relative) {
-            if isDirectory.boolValue {
-                showToast(L("Git ignores this folder, so the tree does not list it",
-                            "这个文件夹被 git 忽略，文件树里不显示"))
-            } else {
-                browse(relative, in: project, line: nil)
-                showToast(L("Git ignores this file, so the tree does not list it — it is open in the viewer",
-                            "这个文件被 git 忽略，文件树里不显示；已在查看器打开"))
-            }
-            return
-        }
         if isDirectory.boolValue {
             goToFolder(relative, in: project)
         } else {
@@ -1462,6 +1450,29 @@ final class AppStore {
     }
 
     /// Reveals a folder in the tree: its ancestors opened, the folder itself picked.
+
+    /// Reveals a path in the tree, turning on showing ignored files when that is why it is not there: an ignored file is
+    /// right where it says it is, and "not in the working tree" would be a lie about it.
+    @discardableResult
+    private func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
+        if project.revealInTree(path, flash: flash) { return true }
+        guard project.treeIndex?.isIgnoredPath(path) == true || path.hasSuffix("/") else { return false }
+        guard !settings.showIgnoredFiles else { return false }
+        toggleIgnoredFiles()
+        // The tree is listed again in the background: reveal once the index holds the path.
+        Task { @MainActor [weak self, weak project] in
+            guard let self, let project else { return }
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                if project.treeIndex?.paths.contains(path) == true {
+                    if project.revealInTree(path, flash: flash) { self.focusTree() }
+                    return
+                }
+            }
+        }
+        return true
+    }
+
     func goToFolder(_ path: String, in project: Project) {
         if path.isEmpty {
             project.treeSelectedID = nil
@@ -1469,8 +1480,8 @@ final class AppStore {
             focusTree()
             return
         }
-        if project.revealInTree(path, flash: true) {
-            focusTree()
+        if revealIncludingIgnored(path, in: project, flash: true) {
+            if project.treeSelectedID == TreeRow.fileID(path) { focusTree() }
         } else {
             showToast(L("That folder is not in the working tree", "这个文件夹不在当前工作区里"))
         }
