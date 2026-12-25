@@ -129,14 +129,26 @@ fn request(paths: Vec<String>, root: &Path, waker: Option<Waker>) {
 /// status is another one, since a file can be saved twice and be "modified, one line" both times. With HEAD moved (a
 /// commit, a pull, a checkout) any file may be another one, and the commit times are.
 pub fn changed<'a>(changes: impl Iterator<Item = &'a FileChange>, head_moved: bool, root: &Path, waker: Option<Waker>) {
+    let paths: HashSet<String> = changes.map(|c| c.path.clone()).collect();
+    invalidate(paths, head_moved, root, waker);
+}
+
+/// The files a change named, by path relative to the repository. What the file watcher reports, so a file git ignores —
+/// which never turns up in a status — gets its numbers read again too.
+pub fn paths_changed(paths: impl IntoIterator<Item = String>, root: &Path, waker: Option<Waker>) {
+    invalidate(paths.into_iter().collect(), false, root, waker);
+}
+
+/// Drops the numbers of these paths, and asks for them again — each only if it was read before, so a build writing
+/// thousands of files into `target/` costs a set lookup each and nothing more.
+fn invalidate(paths: HashSet<String>, head_moved: bool, root: &Path, waker: Option<Waker>) {
     let (unread, walks) = {
         let mut guard = lock();
         let Some(repository) = guard.as_mut().and_then(|all| all.get_mut(root)) else { return };
-        // A set: with the staging area a file can be named twice.
         let paths: HashSet<String> = if head_moved {
             repository.facts.keys().chain(&repository.reading).cloned().collect()
         } else {
-            changes.map(|c| c.path.clone()).collect()
+            paths
         };
         let mut unread = Vec::new();
         for path in paths {
@@ -352,6 +364,31 @@ mod tests {
         assert!(rows[2].detail.unwrap().committed.is_none(), "git tracks no commit time for an ignored file");
         fill(&mut rows, root, Some(waker));
         assert!(woken.recv_timeout(Duration::from_millis(100)).is_err(), "all there: no more frames");
+    }
+
+    /// An ignored file is named by no status, so the watcher's word is what keeps its numbers true.
+    #[test]
+    fn an_ignored_file_is_read_again_when_the_watcher_says_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("debug.log"), "one\n").unwrap();
+        let mut rows = vec![TreeRow { ignored: true, ..row("debug.log") }];
+        fill(&mut rows, root, None);
+        let wait_for = |rows: &mut Vec<TreeRow>, size: u64| {
+            for _ in 0..200 {
+                fill(rows, root, None);
+                if rows[0].detail.map(|d| d.size) == Some(size) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("the size never became {size}: {:?}", rows[0].detail.map(|d| d.size));
+        };
+        wait_for(&mut rows, 4);
+        std::fs::write(root.join("debug.log"), "a longer line\n").unwrap();
+        paths_changed(["debug.log".to_string()], root, None);
+        wait_for(&mut rows, 14);
+        assert!(rows[0].detail.unwrap().committed.is_none(), "still no commit time");
     }
 
     /// A file deleted in the work tree is still in the tree: asked for once, not with every row that is drawn.

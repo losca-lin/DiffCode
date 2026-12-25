@@ -664,14 +664,26 @@ final class Project: Identifiable {
             return
         }
         guard watcher == nil, !needsAccess, !isDormant else { return }
-        watcher = FileWatcher(root: url) { [weak self] _, gitStateChanged in
+        // Nothing watched while this repository slept, so nothing said which files changed: read the numbers again.
+        FileDetails.shared.forget(root: url)
+        let root = url.path
+        watcher = FileWatcher(root: url) { [weak self] paths, gitStateChanged in
             let project = self
+            // Relative and with `/`, as the tree names them. A file git ignores never reaches a status, so this is the
+            // only word the details column gets about it.
+            let changed = paths.compactMap { path -> String? in
+                guard path.hasPrefix(root + "/") else { return nil }
+                return String(path.dropFirst(root.count + 1))
+            }
             DispatchQueue.main.async {
                 guard let self = project else { return }
                 self.fileIndexStale = true
                 if gitStateChanged {
                     self.graphStale = true
                     if !self.commits.isEmpty { self.logStale = true }
+                }
+                if !changed.isEmpty, self.showsDetails {
+                    FileDetails.shared.changed(changed, headMoved: false, root: self.url)
                 }
                 self.scheduleRefresh()
             }

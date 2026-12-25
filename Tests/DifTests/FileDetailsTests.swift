@@ -79,6 +79,25 @@ final class FileDetailsTests: XCTestCase {
         XCTAssertNil(ignored[0].detail?.committed, "git tracks no commit time for an ignored file")
     }
 
+    /// An ignored file is named by no status, so the watcher's word is what keeps its numbers true.
+    func testAnIgnoredFileIsReadAgainWhenTheWatcherSaysItChanged() async throws {
+        let details = FileDetails()
+        try "one\n".write(to: folder.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+        var rows = [row("debug.log", isIgnored: true)]
+        details.fill(&rows, root: folder)
+        try await wait(for: "the first size") {
+            details.fill(&rows, root: folder)
+            return rows[0].detail?.size == 4
+        }
+        try "a longer line\n".write(to: folder.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+        details.changed(["debug.log"], headMoved: false, root: folder)
+        try await wait(for: "the new size") {
+            details.fill(&rows, root: folder)
+            return rows[0].detail?.size == 14
+        }
+        XCTAssertNil(rows[0].detail?.committed, "still no commit time")
+    }
+
     /// A file deleted in the work tree is still in the tree: asked for once, not with every row that is drawn.
     func testAFileThatCannotBeReadIsAskedForOnceUntilItChanges() async throws {
         let details = FileDetails()
