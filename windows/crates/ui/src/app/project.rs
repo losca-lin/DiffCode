@@ -864,6 +864,7 @@ impl Project {
                 p.is_starting_watch = false;
                 // The system refused (Linux has a limit on watched folders): looked at every few seconds instead.
                 p.polls = watcher.is_none();
+                file_details::set_watched(&p.url, watcher.is_some());
                 p.watcher = watcher;
                 // What changed before the watch was in place was not reported.
                 if took > Duration::from_millis(100) {
@@ -885,6 +886,7 @@ impl Project {
         self.is_starting_watch = false;
         self.watcher = None;
         self.polls = false;
+        file_details::set_watched(&self.url, false);
     }
 
     /// Coalesces bursts of file events (a build can produce thousands) into at most about one refresh a second.
@@ -1655,7 +1657,7 @@ impl Project {
             file_tree::rows_from(self.only_folder().unwrap_or(""), index, &self.tree_expanded, self.changed_files())
         };
         if self.shows_details() {
-            file_details::fill(&mut rows, &self.url, self.jobs.waker(), !self.polls);
+            file_details::fill(&mut rows, &self.url, self.jobs.waker());
         }
         rows
     }
