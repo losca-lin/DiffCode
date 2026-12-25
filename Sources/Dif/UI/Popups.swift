@@ -690,11 +690,7 @@ struct GoToPathView: View {
                             onSubmit: { submit(matches) },
                             onCancel: { store.dismissPopup() },
                             onTab: { backwards in complete(matches, backwards: backwards) })
-                    .onAppear {
-                        guard let root = project?.url else { return }
-                        ignored = project?.treeIndex?.ignoredFiles ?? []
-                        entries = scan(root).filter { !ignored.contains($0.hasSuffix("/") ? String($0.dropLast()) : $0) }
-                    }
+                    .onAppear { if let root = project?.url { entries = scan(root) } }
                     .onChange(of: text) { _, _ in picked = 0 }
             }
             .padding(.horizontal, 16)
@@ -730,8 +726,6 @@ struct GoToPathView: View {
 
     /// Every path in the project, read once as the field opens: a keystroke filters this, it does not walk the disk.
     @State private var entries: [String] = []
-    /// What git ignores: the tree does not list these, so offering them only leads to a path nothing can show.
-    @State private var ignored: Set<String> = []
 
     /// What the typed text matches, anywhere in the project — not only in the folder it names: `target` finds
     /// `linksight-ws-dao/target/` as well as `target/`.
