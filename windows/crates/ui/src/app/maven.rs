@@ -51,6 +51,8 @@ pub struct MavenState {
     pub width: f32,
     /// The goal last run from the tree, and how it ended.
     pub last_run: Option<LastRun>,
+    /// The row a click picked, by its key: it stays lit while the panel is open.
+    pub selected: Option<String>,
     pub root: Option<PathBuf>,
     pub tree: Option<MavenProject>,
     /// Folded keys, the other way round from the tree's own sets: what the user closed.
