@@ -78,12 +78,14 @@ pub fn date_text(time: SystemTime) -> String {
 /// Puts what has been read on the rows of files, and asks for what has not. Ignored files get a size and a write time
 /// too — they are files on this disk like any other — but never a commit time: git does not track them, so there is
 /// none to show.
-pub fn fill(rows: &mut [TreeRow], root: &Path, waker: Option<Waker>) {
+pub fn fill(rows: &mut [TreeRow], root: &Path, waker: Option<Waker>, ignored_trusted: bool) {
     let mut missing = Vec::new();
     {
         let guard = lock();
         let known = guard.as_ref().and_then(|all| all.get(root));
-        for row in rows.iter_mut().filter(|r| !r.is_directory) {
+        // Ignored files are shown only where the watcher can say they changed: a repository looked at by polling has
+        // no way to learn it, and their numbers would stay at whatever they were when first read.
+        for row in rows.iter_mut().filter(|r| !r.is_directory && (ignored_trusted || !r.ignored)) {
             match known.and_then(|k| k.facts.get(&row.path)) {
                 Some(Some((size, modified))) => {
                     let committed = known.and_then(|k| k.commits.as_ref()).and_then(|dates| dates.get(&row.path).copied());
@@ -136,6 +138,16 @@ pub fn changed<'a>(changes: impl Iterator<Item = &'a FileChange>, head_moved: bo
 /// The files a change named, by path relative to the repository. What the file watcher reports, so a file git ignores —
 /// which never turns up in a status — gets its numbers read again too.
 pub fn paths_changed(paths: impl IntoIterator<Item = String>, root: &Path, waker: Option<Waker>) {
+    let paths: Vec<String> = paths.into_iter().collect();
+    // A build can name tens of thousands of files in one go: past a certain size the list is not worth filtering, and
+    // forgetting what is known costs one re-read of the rows on screen.
+    if paths.len() > 2_000 {
+        forget(root);
+        if let Some(wake) = waker {
+            wake();
+        }
+        return;
+    }
     invalidate(paths.into_iter().collect(), false, root, waker);
 }
 
@@ -298,7 +310,7 @@ mod tests {
     /// What the rows of these files show right now. Asks for what is missing, as drawing them does.
     fn shown(paths: &[&str], root: &Path) -> Vec<Option<TreeDetail>> {
         let mut rows: Vec<TreeRow> = paths.iter().map(|p| row(p)).collect();
-        fill(&mut rows, root, None);
+        fill(&mut rows, root, None, true);
         rows.into_iter().map(|r| r.detail).collect()
     }
 
@@ -352,17 +364,17 @@ mod tests {
             let _ = sender.lock().unwrap().send(());
         });
         let mut rows = vec![row("HELP.md"), row("new.txt"), TreeRow { ignored: true, ..row("debug.log") }];
-        fill(&mut rows, root, Some(waker.clone()));
+        fill(&mut rows, root, Some(waker.clone()), true);
         assert!(rows.iter().all(|r| r.detail.is_none()), "nothing is read while rows are made");
         while rows[0].detail.is_none_or(|d| d.committed.is_none()) || rows[1].detail.is_none() {
             woken.recv_timeout(Duration::from_secs(10)).expect("woken when there is something new");
-            fill(&mut rows, root, Some(waker.clone()));
+            fill(&mut rows, root, Some(waker.clone()), true);
         }
         assert_eq!([0, 1].map(|i| rows[i].detail.unwrap().size), [7, 4]);
         assert!(rows[1].detail.unwrap().committed.is_none(), "not committed yet");
         assert_eq!(rows[2].detail.map(|d| d.size), Some(4), "an ignored file has a size like any other");
         assert!(rows[2].detail.unwrap().committed.is_none(), "git tracks no commit time for an ignored file");
-        fill(&mut rows, root, Some(waker));
+        fill(&mut rows, root, Some(waker), true);
         assert!(woken.recv_timeout(Duration::from_millis(100)).is_err(), "all there: no more frames");
     }
 
@@ -373,10 +385,10 @@ mod tests {
         let root = dir.path();
         std::fs::write(root.join("debug.log"), "one\n").unwrap();
         let mut rows = vec![TreeRow { ignored: true, ..row("debug.log") }];
-        fill(&mut rows, root, None);
+        fill(&mut rows, root, None, true);
         let wait_for = |rows: &mut Vec<TreeRow>, size: u64| {
             for _ in 0..200 {
-                fill(rows, root, None);
+                fill(rows, root, None, true);
                 if rows[0].detail.map(|d| d.size) == Some(size) {
                     return;
                 }
