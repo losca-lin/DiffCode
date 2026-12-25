@@ -180,7 +180,12 @@ struct QuickOpenView: View {
         case .files: return L("Go to file — try abbreviations like \"mavm\"", "查找文件 — 支持缩写，例如 mavm")
         case .actions: return L("Find an action", "查找操作")
         case .recent: return L("Recent files", "最近的文件")
-        case .branches: return L("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较")
+        case .branches:
+            // "Compare with Branch…" says which branch it compares; the plain picker names the working tree.
+            if let base = store.quickOpen.compareBase {
+                return L("Compare \(base.shortName) with a branch, tag or commit", "将 \(base.shortName) 与分支、标签或提交比较")
+            }
+            return L("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较")
         case .stashes: return L("Stashes", "Stash 列表")
         case .merge: return L("Pick a branch to merge", "选择要合并的分支")
         case .remoteBranches:

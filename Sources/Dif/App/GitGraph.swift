@@ -765,6 +765,10 @@ final class GitGraphModel {
         menu.addItem(ClosureMenuItem(L("Compare with Working Tree", "与工作区比较")) { [weak self] in
             self?.store?.compare(with: ref.name, title: ref.shortName, forkPoint: false)
         })
+        // The IDE's Compare with Branch…: pick any branch, tag or commit to put beside this one.
+        menu.addItem(ClosureMenuItem(L("Compare with Branch…", "与分支比较…")) { [weak self] in
+            self?.store?.compareWithBranchPicker(from: ref)
+        })
         menu.addItem(.separator())
         if let store, let project = projectID.flatMap({ store.project($0) }) {
             store.addBranchEditItems(to: menu, ref: ref, project: project, remoteURLs: remoteURLs)

@@ -69,6 +69,8 @@ pub enum QuickItem {
 
 pub struct QuickOpen {
     pub scope: QuickOpenMode,
+    /// Set by "Compare with Branch…": the branch on the left, the one picked here being the right.
+    pub compare_base: Option<GitRef>,
     pub field: TextField,
     pub items: Vec<QuickItem>,
     pub selected: usize,
@@ -94,6 +96,7 @@ pub struct QuickOpen {
 impl Default for QuickOpen {
     fn default() -> Self {
         QuickOpen {
+            compare_base: None,
             scope: QuickOpenMode::All,
             field: TextField::new(),
             items: Vec::new(),
@@ -449,6 +452,32 @@ impl App {
         self.quick_open.reveal = true;
     }
 
+    /// "Compare with Branch…", as the IDE has it: pick any branch, tag or commit, and the branch that asked is
+    /// compared with it — its side on the left.
+    pub fn compare_branch_picker(&mut self, name: String, title: String) {
+        if self.selected.is_none() {
+            return;
+        }
+        self.set_quick_open_scope(QuickOpenMode::Branches);
+        let base = GitRef {
+            target: name.clone(),
+            name,
+            short_name: title,
+            kind: RefKind::Local,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            upstream_gone: false,
+            is_head: false,
+            date: 0,
+        };
+        self.quick_open.compare_base = Some(base);
+        self.quick_open.scope = QuickOpenMode::Branches;
+        self.quick_open.field.set_text("");
+        self.present(Popup::QuickOpen);
+        self.update_quick_open();
+    }
+
     pub fn activate_quick_item(&mut self, index: Option<usize>) {
         let target = index.unwrap_or(self.quick_open.selected);
         let Some(item) = self.quick_open.items.get(target).cloned() else { return };
@@ -495,6 +524,14 @@ impl App {
             QuickItem::NewRemoteBranch(target) => {
                 self.dismiss_popup(true);
                 self.remote_branch_picked(target);
+            }
+            QuickItem::Ref { r, .. } if self.quick_open.compare_base.is_some() && self.quick_open.scope == QuickOpenMode::Branches => {
+                // "Compare with Branch…": the branch that asked is on the left, the one picked here on the right.
+                self.dismiss_popup(true);
+                let fork_point = r.kind != RefKind::Tag;
+                if let (Some(base), Some(id)) = (self.quick_open.compare_base.clone(), self.selected) {
+                    self.compare_refs(base, r, fork_point, id);
+                }
             }
             QuickItem::Ref { r, .. } => {
                 // A branch is compared from where it and HEAD forked: what this side changed, not what the other did

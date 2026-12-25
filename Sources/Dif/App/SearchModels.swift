@@ -41,6 +41,8 @@ final class QuickOpenModel {
     }
 
     var scope: Scope = .all
+    /// Set by "Compare with Branch…": the branch on the left of the comparison, the one picked here being the right.
+    var compareBase: GitRef?
     var query = ""
     var items: [Item] = []
     var selected = 0
@@ -312,6 +314,11 @@ final class QuickOpenModel {
         case .newRemoteBranch(let target):
             store.dismissPopup()
             if let project = branchProject { store.remoteBranchPicked(target, for: remoteUse, in: project) }
+        case .ref(let ref, _) where compareBase != nil:
+            // "Compare with Branch…": the branch that asked is on the left, the one picked here on the right.
+            guard let base = compareBase, let project = branchProject else { return }
+            store.dismissPopup()
+            store.compareRefs(base, ref, forkPoint: ref.kind != .tag, in: project)
         case .ref(let ref, _):
             // A branch is compared from where it and HEAD forked: what this side changed, not what the other did since.
             store.compare(with: ref.name, title: ref.shortName, forkPoint: ref.kind != .tag)

@@ -1234,6 +1234,11 @@ impl App {
             let (name, short) = (r.name.clone(), short.clone());
             items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(name, short, false, id)));
         }
+        {
+            // The IDE's Compare with Branch…: pick any branch, tag or commit to put beside this one.
+            let (name, short) = (r.name.clone(), short.clone());
+            items.push(MenuItem::new(l("Compare with Branch…", "与分支比较…"), move |app| app.compare_branch_picker(name, short)));
+        }
         items.push(MenuItem::separator());
         self.add_branch_edit_items(&mut items, r, id);
         {

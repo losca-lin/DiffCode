@@ -565,8 +565,13 @@ impl App {
         }
         let (hash, short) = (commit.hash.clone(), commit.short_hash());
         {
-            let (hash, short) = (hash.clone(), short.clone());
-            items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(hash, short, false, id)));
+            let (working_hash, working_short) = (hash.clone(), short.clone());
+            items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(working_hash, working_short, false, id)));
+        }
+        {
+            // The IDE's Compare with Branch…: pick any branch, tag or commit to put beside this commit.
+            let (pick_hash, pick_short) = (hash.clone(), short.clone());
+            items.push(MenuItem::new(l("Compare with Branch…", "与分支比较…"), move |app| app.compare_branch_picker(pick_hash, pick_short)));
         }
         items.push(MenuItem::separator());
         {
