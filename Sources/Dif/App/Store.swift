@@ -1454,20 +1454,16 @@ final class AppStore {
 
     /// Reveals a folder in the tree: its ancestors opened, the folder itself picked.
 
-    /// Reveals a path in the tree, turning on showing ignored files when that is why it is not there: an ignored file is
-    /// right where it says it is, and "not in the working tree" would be a lie about it. The row is picked and scrolled
-    /// to whatever the tree has listed so far — the listing is done again in the background and the row stays picked.
+    /// Reveals a path in the tree. The index is not asked whether it knows the path: an ignored file, or one in a folder
+    /// that is not listed yet, is still a row the tree can be taken to. The folders above are opened, the row is picked
+    /// and scrolled to, and picked again once the listing that includes ignored files comes back.
     @discardableResult
     func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
-        // The tree may be hidden or sitting behind the Changes tab: bring it up first, or there is nothing to look at.
+        // The tree may be behind the Changes tab or hidden: bring it up first, or there is nothing to look at.
         showTree()
         if project.revealInTree(path, flash: flash) { return true }
-        let ignored = project.treeIndex?.isIgnoredPath(path) == true
-        guard ignored else { return false }
-        if settings.showIgnoredFiles {
-            project.invalidateTree()
-            project.loadTree()
-        } else {
+        // An ignored path is only listed while that switch is on; turn it on when the index says this one is ignored.
+        if !settings.showIgnoredFiles, project.treeIndex?.isIgnoredPath(path) == true {
             toggleIgnoredFiles()
         }
         for directory in FileTree.ancestors(of: path) { project.treeExpanded.insert(directory) }
@@ -1475,7 +1471,6 @@ final class AppStore {
         project.treeSelectedID = id
         project.treeRevealToken += 1
         if flash { project.treeFlashID = id }
-        // The listing comes back in a moment: scroll to the row then, if it was not there yet.
         project.pendingRevealPath = path
         return true
     }
