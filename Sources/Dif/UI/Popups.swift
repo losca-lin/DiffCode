@@ -690,6 +690,7 @@ struct GoToPathView: View {
                             onSubmit: { submit(matches) },
                             onCancel: { store.dismissPopup() },
                             onTab: { backwards in complete(matches, backwards: backwards) })
+                    .onAppear { if let root = project?.url { entries = scan(root) } }
                     .onChange(of: text) { _, _ in picked = 0 }
             }
             .padding(.horizontal, 16)
@@ -719,30 +720,55 @@ struct GoToPathView: View {
         }
     }
 
-    // MARK: What the folder holds
+    // MARK: What the project holds
 
     private var project: Project? { store.currentProject }
 
-    /// Everything below the folder the typed text names, starting with what the last part of it matches.
+    /// Every path in the project, read once as the field opens: a keystroke filters this, it does not walk the disk.
+    @State private var entries: [String] = []
+
+    /// What the typed text matches, anywhere in the project — not only in the folder it names: `target` finds
+    /// `linksight-ws-dao/target/` as well as `target/`.
     private var completions: [String] {
-        guard let project else { return [] }
-        let typed = text.trimmingCharacters(in: .whitespaces)
-        let split = typed.lastIndex(of: "/").map { (folder: String(typed[..<$0]), part: String(typed[typed.index(after: $0)...])) }
-            ?? (folder: "", part: typed)
-        let root = project.url
-        let folderURL = split.folder.isEmpty ? root : (split.folder.hasPrefix("/") || split.folder.hasPrefix("~")
-            ? URL(fileURLWithPath: (split.folder as NSString).expandingTildeInPath)
-            : root.appendingPathComponent(split.folder))
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folderURL.standardizedFileURL.path) else { return [] }
-        return names
-            .filter { split.part.isEmpty || $0.lowercased().hasPrefix(split.part.lowercased()) }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { name in
-                var isDirectory: ObjCBool = false
-                _ = FileManager.default.fileExists(atPath: folderURL.appendingPathComponent(name).path, isDirectory: &isDirectory)
-                let prefix = split.folder.isEmpty ? "" : split.folder + "/"
-                return prefix + name + (isDirectory.boolValue ? "/" : "")
+        if entries.isEmpty { return [] }
+        let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !typed.isEmpty else { return Array(entries.prefix(200)) }
+        var prefix: [String] = []
+        var elsewhere: [String] = []
+        for entry in entries {
+            let lower = entry.lowercased()
+            let name = lower.hasSuffix("/") ? String(lower.dropLast()).split(separator: "/").last.map(String.init) ?? "" : lower.split(separator: "/").last.map(String.init) ?? ""
+            if lower.hasPrefix(typed) || name.hasPrefix(typed) {
+                prefix.append(entry)
+            } else if lower.contains(typed) {
+                elsewhere.append(entry)
             }
+        }
+        // Shallow first: `target/` before `a/b/c/target/`.
+        let byDepth = { (a: String, b: String) in
+            let da = a.filter { $0 == "/" }.count, db = b.filter { $0 == "/" }.count
+            return da == db ? a.lowercased() < b.lowercased() : da < db
+        }
+        prefix.sort(by: byDepth)
+        elsewhere.sort(by: byDepth)
+        return Array((prefix + elsewhere).prefix(200))
+    }
+
+    /// Reads the project once: every file and folder below it, folders ending with `/`.
+    private func scan(_ root: URL) -> [String] {
+        var out: [String] = []
+        let limit = 20_000
+        let rootPath = root.standardizedFileURL.path
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+                                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return out }
+        for case let url as URL in enumerator {
+            if out.count >= limit { break }
+            if url.lastPathComponent == ".git" { enumerator.skipDescendants(); continue }
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            let relative = String(url.standardizedFileURL.path.dropFirst(rootPath.count + 1))
+            out.append(relative + (isDirectory ? "/" : ""))
+        }
+        return out
     }
 
     private func move(_ delta: Int, in count: Int) {

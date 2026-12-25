@@ -12,18 +12,24 @@ pub struct GoToPath {
     pub field: TextField,
     pub matches: Vec<String>,
     pub picked: usize,
+    /// Everything in the project, read once as the field opens: a keystroke filters this, it does not walk the disk.
+    entries: Vec<String>,
 }
 
 impl GoToPath {
     pub fn open(&mut self, root: &Path) {
         self.field = TextField::with_text("");
         self.picked = 0;
+        self.entries = scan(root);
         self.refresh(root);
     }
 
     /// Reads the folder the typed text names, for what the last part of it matches.
     pub fn refresh(&mut self, root: &Path) {
-        self.matches = completions(root, &self.field.text);
+        if self.entries.is_empty() {
+            self.entries = scan(root);
+        }
+        self.matches = match_entries(&self.entries, &self.field.text);
         self.picked = self.picked.min(self.matches.len().saturating_sub(1));
     }
 
@@ -63,6 +69,72 @@ impl GoToPath {
 
 fn common_prefix(a: &str, b: &str) -> String {
     a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x).collect()
+}
+
+/// Everything in the project, as relative paths, folders ending with `/`: read once per open, skipping `.git` and
+/// stopping at a size no one scrolls through anyway.
+pub fn scan(root: &Path) -> Vec<String> {
+    const MOST: usize = 20_000;
+    const DEPTH: usize = 8;
+    let mut out = Vec::new();
+    fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+        if out.len() >= MOST || depth > DEPTH {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut names: Vec<(String, bool)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == ".git" {
+                    return None;
+                }
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                Some((name, is_dir))
+            })
+            .collect();
+        names.sort_by_key(|(name, _)| name.to_lowercase());
+        for (name, is_dir) in names {
+            if out.len() >= MOST {
+                return;
+            }
+            if is_dir {
+                let folder = format!("{prefix}{name}/");
+                out.push(folder.clone());
+                walk(&dir.join(&name), &folder, depth + 1, out);
+            } else {
+                out.push(format!("{prefix}{name}"));
+            }
+        }
+    }
+    walk(root, "", 0, &mut out);
+    out
+}
+
+/// The entries the typed text matches: the last part of the text is what an entry's own name is compared with, so a
+/// name alone finds it wherever it sits. Folders that only sit inside a match come after it.
+pub fn match_entries(entries: &[String], typed: &str) -> Vec<String> {
+    let typed = typed.trim().trim_start_matches("./").to_lowercase();
+    if typed.is_empty() {
+        return entries.iter().take(200).cloned().collect();
+    }
+    let mut prefix = Vec::new();
+    let mut rest = Vec::new();
+    for entry in entries {
+        let lower = entry.to_lowercase();
+        let name = lower.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if lower.starts_with(&typed) {
+            prefix.push(entry.clone());
+        } else if name.starts_with(&typed) {
+            prefix.push(entry.clone());
+        } else if lower.contains(&typed) {
+            rest.push(entry.clone());
+        }
+    }
+    // Shallow first: `target/` before `a/b/c/target/`, and the exact path typed before names that merely start so.
+    prefix.sort_by_key(|entry| (entry.matches('/').count(), entry.to_lowercase()));
+    rest.sort_by_key(|entry| (entry.matches('/').count(), entry.to_lowercase()));
+    prefix.into_iter().chain(rest).take(200).collect()
 }
 
 /// The paths below `root` that the typed text names: the folder part is every completion's prefix, the last part is
@@ -189,6 +261,23 @@ mod tests {
         // A sibling whose name merely starts with the project's.
         let sibling = format!("{}-sibling", root.display());
         assert_eq!(resolve(root, &sibling), None);
+    }
+
+    #[test]
+    fn a_name_alone_finds_it_wherever_it_sits() {
+        let dir = project();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("linksight-ws-dao/target/classes")).unwrap();
+        std::fs::create_dir_all(root.join("linksight-ws-web/target")).unwrap();
+        let entries = scan(root);
+        let found = match_entries(&entries, "target");
+        assert_eq!(found.first().map(String::as_str), Some("linksight-ws-dao/target/"), "{found:?}");
+        assert!(found.contains(&"linksight-ws-web/target/".to_string()), "{found:?}");
+        // Typed as a path, only that one.
+        let one = match_entries(&entries, "linksight-ws-web/target");
+        assert_eq!(one.first().map(String::as_str), Some("linksight-ws-web/target/"), "{one:?}");
+        // A file found by name too.
+        assert_eq!(match_entries(&entries, "A.java").first().map(String::as_str), Some("src/main/java/A.java"));
     }
 
     #[test]
