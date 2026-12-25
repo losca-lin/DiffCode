@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ihou.github.io/DiffCode/zh/"><b>官网</b></a> · 下载 <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac 版</b></a> / <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac 版</b></a> / <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows 版</b></a>（约 5 MB）<br>
+  <a href="https://ihou.github.io/DiffCode/zh/"><b>官网</b></a> · 下载 <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac 版</b></a> / <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac 版</b></a> / <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows 版</b></a>（约 5 MB）<br>
   <a href="README.md">English</a> · 简体中文
 </p>
 
@@ -94,7 +94,7 @@ AI 写的代码越来越多，同事也在不停地推提交，每天花在看 d
 
 ### Mac
 
-**[下载 DiffCode](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode.pkg)**（经过 Apple 签名和公证，会自动更新），打开安装包按提示安装即可。官网：[ihou.github.io/DiffCode](https://ihou.github.io/DiffCode/zh/)。
+**[下载 DiffCode](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg)**（经过 Apple 签名和公证，会自动更新），打开安装包按提示安装即可。官网：[ihou.github.io/DiffCode](https://ihou.github.io/DiffCode/zh/)。
 
 也可以用 [Homebrew](https://brew.sh/zh-cn/) 安装，Apple Silicon 和 Intel 的 Mac 都是这一条，还会顺便链接好 `dif` 和 `diffcode` 命令：
 
@@ -102,7 +102,7 @@ AI 写的代码越来越多，同事也在不停地推提交，每天花在看 d
 brew install --cask diffcode
 ```
 
-需要 macOS 14 Sonoma 及以上。上面的安装包适用于 Apple Silicon 的 Mac；Intel 处理器的 Mac 请改下 [`DiffCode-Intel.pkg`](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Intel.pkg)（苹果菜单 →「关于本机」可以看到是哪种）。想在终端里打开仓库，先链接一次 `dif` 命令：
+需要 macOS 14 Sonoma 及以上。上面的安装包适用于 Apple Silicon 的 Mac；Intel 处理器的 Mac 请改下 [`DiffCode-Intel.pkg`](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg)（苹果菜单 →「关于本机」可以看到是哪种）。想在终端里打开仓库，先链接一次 `dif` 命令：
 
 ```bash
 sudo ln -sf /Applications/DiffCode.app/Contents/Resources/dif /usr/local/bin/dif
@@ -119,9 +119,9 @@ diffcode ~/work/app     # 同一个仓库再次打开，会切回它已有的窗
 
 ### Windows
 
-**[下载安装包](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe)** 并运行。安装到当前账户，不需要管理员权限，并且会自己更新：有新版本时点「更新」，下载后按发布页的校验和核对，然后 DiffCode 关闭、安装、重新打开。不想用安装包，也可以解压 [`DiffCode-windows-x64.zip`](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-windows-x64.zip) 直接运行 `DiffCode.exe`（这样运行的只提示新版本，不会自己更新）。需要 64 位 Windows 10（1809）或 Windows 11，以及 [Git for Windows](https://git-scm.com/download/win)。
+**[下载安装包](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe)** 并运行。安装到当前账户，不需要管理员权限，并且会自己更新：有新版本时点「更新」，下载后按发布页的校验和核对，然后 DiffCode 关闭、安装、重新打开。不想用安装包，也可以解压 [`DiffCode-windows-x64.zip`](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-windows-x64.zip) 直接运行 `DiffCode.exe`（这样运行的只提示新版本，不会自己更新）。需要 64 位 Windows 10（1809）或 Windows 11，以及 [Git for Windows](https://git-scm.com/download/win)。
 
-安装包没有做代码签名（证书每年都要花钱），所以第一次运行时 SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。校验和在[发布页](https://github.com/ihou/DiffCode/releases/latest)的 `SHA256SUMS-windows.txt` 里，每个版本都由 GitHub Actions 从打了标签的源码构建。
+安装包没有做代码签名（证书每年都要花钱），所以第一次运行时 SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。校验和在[发布页](https://github.com/losca-lin/DiffCode/releases/latest)的 `SHA256SUMS-windows.txt` 里，每个版本都由 GitHub Actions 从打了标签的源码构建。
 
 Windows 版是用 Rust 写的原生 Win32 应用，代码在 [`windows/`](windows/PORTING.md)。功能和 Mac 版一致；快捷键沿用 IDE 的 Windows 键位（Mac 上的 `⌘` 换成 `Ctrl`），按 `Ctrl+/` 查看全部。内置终端运行 PowerShell 或 cmd。
 
@@ -129,7 +129,7 @@ Windows 版是用 Rust 写的原生 Win32 应用，代码在 [`windows/`](window
 
 ### Linux
 
-从[发布页](https://github.com/ihou/DiffCode/releases/latest)下载 `DiffCode-linux-x86_64.tar.gz`（64 位 Arm 用 `DiffCode-linux-aarch64.tar.gz`），然后：
+从[发布页](https://github.com/losca-lin/DiffCode/releases/latest)下载 `DiffCode-linux-x86_64.tar.gz`（64 位 Arm 用 `DiffCode-linux-aarch64.tar.gz`），然后：
 
 ```bash
 tar -xzf DiffCode-linux-x86_64.tar.gz
@@ -147,7 +147,7 @@ DiffCode/install.sh        # 装到当前用户，不需要 root：~/.local/bin 
 大约几分钟：
 
 ```bash
-git clone https://github.com/ihou/DiffCode.git
+git clone https://github.com/losca-lin/DiffCode.git
 cd DiffCode
 Scripts/build-app.sh --install   # 构建 DiffCode.app，复制到 /Applications，并链接 dif 命令
 ```

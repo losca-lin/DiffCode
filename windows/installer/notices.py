@@ -67,7 +67,7 @@ def main(out, target=DEFAULT_TARGET):
     out_lines = [
         f"DiffCode for {'Windows' if windows else 'Linux'} includes the following third-party software, used under the licenses below.",
         "DiffCode itself is free software under the GNU General Public License v3.0 (LICENSE.txt);",
-        "its source is at https://github.com/ihou/DiffCode.",
+        "its source is at https://github.com/losca-lin/DiffCode.",
         "",
         "=" * 78,
         "Components",

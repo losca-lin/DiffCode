@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ihou.github.io/DiffCode/"><b>Website</b></a> · Download for <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac</b></a>, <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac</b></a> or <a href="https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows</b></a> (about 5 MB)<br>
+  <a href="https://ihou.github.io/DiffCode/"><b>Website</b></a> · Download for <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac</b></a>, <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac</b></a> or <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows</b></a> (about 5 MB)<br>
   English · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
@@ -95,7 +95,7 @@ The repositories in the screenshots are made up for the purpose.
 
 ### Mac
 
-**[Download DiffCode](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode.pkg)** (signed and notarized by Apple, updates itself) and open the installer. The website is at [ihou.github.io/DiffCode](https://ihou.github.io/DiffCode/).
+**[Download DiffCode](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg)** (signed and notarized by Apple, updates itself) and open the installer. The website is at [ihou.github.io/DiffCode](https://ihou.github.io/DiffCode/).
 
 Or install it with [Homebrew](https://brew.sh), on Apple Silicon and Intel alike; this links the `dif` and `diffcode` commands too:
 
@@ -103,7 +103,7 @@ Or install it with [Homebrew](https://brew.sh), on Apple Silicon and Intel alike
 brew install --cask diffcode
 ```
 
-It needs macOS 14 Sonoma or later. The download above is for Macs with Apple Silicon; on an Intel Mac, download [`DiffCode-Intel.pkg`](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Intel.pkg) instead (Apple menu → About This Mac shows which you have). To open repositories from the terminal, link the `dif` command once:
+It needs macOS 14 Sonoma or later. The download above is for Macs with Apple Silicon; on an Intel Mac, download [`DiffCode-Intel.pkg`](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg) instead (Apple menu → About This Mac shows which you have). To open repositories from the terminal, link the `dif` command once:
 
 ```bash
 sudo ln -sf /Applications/DiffCode.app/Contents/Resources/dif /usr/local/bin/dif
@@ -120,9 +120,9 @@ diffcode ~/work/app     # the same repository again brings its window forward
 
 ### Windows
 
-**[Download the installer](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe)** and run it. It installs for your account without administrator rights and updates itself: when a new version is out, *Update* downloads it, checks it against the release's checksums, and DiffCode closes, installs it and opens again. Prefer no installer? Unzip [`DiffCode-windows-x64.zip`](https://github.com/ihou/DiffCode/releases/latest/download/DiffCode-windows-x64.zip) and run `DiffCode.exe` (that copy tells you about new versions but does not update itself). It needs 64-bit Windows 10 (1809) or Windows 11, and [Git for Windows](https://git-scm.com/download/win).
+**[Download the installer](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe)** and run it. It installs for your account without administrator rights and updates itself: when a new version is out, *Update* downloads it, checks it against the release's checksums, and DiffCode closes, installs it and opens again. Prefer no installer? Unzip [`DiffCode-windows-x64.zip`](https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-windows-x64.zip) and run `DiffCode.exe` (that copy tells you about new versions but does not update itself). It needs 64-bit Windows 10 (1809) or Windows 11, and [Git for Windows](https://git-scm.com/download/win).
 
-The installer is not code-signed — certificates cost money every year — so the first time you run it, SmartScreen may say *Windows protected your PC*. Choose **More info → Run anyway**. Checksums are in `SHA256SUMS-windows.txt` on the [release page](https://github.com/ihou/DiffCode/releases/latest), and GitHub Actions builds every release from the tagged source.
+The installer is not code-signed — certificates cost money every year — so the first time you run it, SmartScreen may say *Windows protected your PC*. Choose **More info → Run anyway**. Checksums are in `SHA256SUMS-windows.txt` on the [release page](https://github.com/losca-lin/DiffCode/releases/latest), and GitHub Actions builds every release from the tagged source.
 
 The Windows version is a native Win32 app written in Rust, in [`windows/`](windows/PORTING.md). It has the same features; shortcuts follow the IDE's Windows keymap (`Ctrl` where the Mac uses `⌘`), and `Ctrl+/` lists them all. The built-in terminal runs PowerShell or cmd.
 
@@ -130,7 +130,7 @@ With the installer, typing `DiffCode` in Explorer's address bar opens the folder
 
 ### Linux
 
-Download `DiffCode-linux-x86_64.tar.gz` (or `DiffCode-linux-aarch64.tar.gz` for 64-bit Arm) from the [release page](https://github.com/ihou/DiffCode/releases/latest), then:
+Download `DiffCode-linux-x86_64.tar.gz` (or `DiffCode-linux-aarch64.tar.gz` for 64-bit Arm) from the [release page](https://github.com/losca-lin/DiffCode/releases/latest), then:
 
 ```bash
 tar -xzf DiffCode-linux-x86_64.tar.gz
@@ -148,7 +148,7 @@ To build it yourself: Rust 1.85 or later, pkg-config and the GTK 3 development h
 It takes a couple of minutes:
 
 ```bash
-git clone https://github.com/ihou/DiffCode.git
+git clone https://github.com/losca-lin/DiffCode.git
 cd DiffCode
 Scripts/build-app.sh --install   # builds DiffCode.app, copies it to /Applications, links the `dif` command
 ```
