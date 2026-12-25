@@ -88,6 +88,10 @@ struct ProjectPanel: View {
                            isActive: listed, size: 12) { store.toggleLogListWithGraph() }
             }
             if buttons == .all, project.tab == .changes, !files {
+                // The working tree against any branch, from where the changes are looked at (the Git menu's command).
+                IconButton(symbol: "arrow.left.arrow.right", help: L("Compare with Branch…", "与分支比较…"), size: 11.5) {
+                    store.showComparePicker()
+                }
                 IconButton(symbol: "tray.full", help: L("Stashes…", "Stash 列表…"), size: 11.5) { store.showStashes() }
             }
             if buttons == .all, !files {
