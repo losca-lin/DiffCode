@@ -44,7 +44,7 @@ BEGIN
       VALUE "FileDescription", "DiffCode"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "DiffCode"
-      VALUE "LegalCopyright", "Copyright (C) DiffCode. GPL-3.0, https://github.com/ihou/DiffCode"
+      VALUE "LegalCopyright", "Copyright (C) DiffCode. GPL-3.0, https://github.com/losca-lin/DiffCode"
       VALUE "OriginalFilename", "DiffCode.exe"
       VALUE "ProductName", "DiffCode"
       VALUE "ProductVersion", "{version}"

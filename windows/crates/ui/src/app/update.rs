@@ -23,10 +23,10 @@ use crate::core::lf;
 use crate::icons::Icon;
 use crate::platform::{HttpDownload, HttpGet, UpdateInstall};
 
-pub const LATEST: &str = "https://api.github.com/repos/ihou/DiffCode/releases/latest";
+pub const LATEST: &str = "https://api.github.com/repos/losca-lin/DiffCode/releases/latest";
 /// Our copy of the latest release: its version, page, packages and what is new.
-pub const MIRROR: &str = "https://r2-public.nanshanbei.com/diffcode/releases/latest.json";
-const RELEASE_PAGE: &str = "https://github.com/ihou/DiffCode/releases/tag/";
+pub const MIRROR: &str = "https://github.com/losca-lin/DiffCode/releases/latest/download/latest.json";
+const RELEASE_PAGE: &str = "https://github.com/losca-lin/DiffCode/releases/tag/";
 /// What a release must carry to be offered here: the Windows installer, or the Linux package for this processor.
 fn package() -> String {
     if cfg!(target_os = "linux") {
@@ -539,7 +539,7 @@ mod tests {
             "assets":[{"name":"DiffCode.pkg"},{"name": "DiffCode-Setup-x64.exe","browser_download_url":"u"}]}"#;
         let r = parse_release_for(json, "DiffCode-Setup-x64.exe").unwrap().unwrap();
         assert_eq!(r.version, "0.3.1");
-        assert_eq!(r.page, "https://github.com/ihou/DiffCode/releases/tag/v0.3.1");
+        assert_eq!(r.page, "https://github.com/losca-lin/DiffCode/releases/tag/v0.3.1");
         // Published, but the Windows build is not attached yet.
         assert_eq!(parse_release_for(r#"{"tag_name":"v0.3.2","assets":[{"name":"DiffCode.pkg"}]}"#, "DiffCode-Setup-x64.exe"), Ok(None));
         assert!(parse_release(r#"{"message":"API rate limit exceeded"}"#).is_err());
@@ -560,7 +560,7 @@ mod tests {
     /// What `release/publish_downloads_r2.sh` writes.
     const MIRRORED: &str = r#"{
   "version": "0.18.0",
-  "page": "https://github.com/ihou/DiffCode/releases/tag/v0.18.0",
+  "page": "https://github.com/losca-lin/DiffCode/releases/tag/v0.18.0",
   "files": {
     "DiffCode-Setup-x64.exe": "https://r2-public.nanshanbei.com/diffcode/releases/0.18.0/DiffCode-Setup-x64.exe",
     "DiffCode-linux-x86_64.tar.gz": "https://r2-public.nanshanbei.com/diffcode/releases/0.18.0/DiffCode-linux-x86_64.tar.gz"
@@ -573,7 +573,7 @@ mod tests {
     fn reads_our_copy_of_the_release() {
         let r = parse_mirror_for(MIRRORED, "DiffCode-Setup-x64.exe", false).unwrap().unwrap();
         assert_eq!(r.version, "0.18.0");
-        assert_eq!(r.page, "https://github.com/ihou/DiffCode/releases/tag/v0.18.0");
+        assert_eq!(r.page, "https://github.com/losca-lin/DiffCode/releases/tag/v0.18.0");
         assert_eq!(r.download.as_deref(), Some("https://r2-public.nanshanbei.com/diffcode/releases/0.18.0/DiffCode-Setup-x64.exe"));
         assert_eq!(r.notes, vec!["Prominent scroll bars", "Update checks without GitHub"]);
         let zh = parse_mirror_for(MIRRORED, "DiffCode-linux-x86_64.tar.gz", true).unwrap().unwrap();
@@ -586,7 +586,7 @@ mod tests {
         // No notes: none shown.
         let bare = r#"{"version":"0.18.1","files":{"DiffCode-Setup-x64.exe":"u"}}"#;
         let r = parse_mirror_for(bare, "DiffCode-Setup-x64.exe", false).unwrap().unwrap();
-        assert_eq!((r.page.as_str(), r.notes.len()), ("https://github.com/ihou/DiffCode/releases/tag/v0.18.1", 0));
+        assert_eq!((r.page.as_str(), r.notes.len()), ("https://github.com/losca-lin/DiffCode/releases/tag/v0.18.1", 0));
     }
 
     #[test]

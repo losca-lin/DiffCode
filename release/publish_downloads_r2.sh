@@ -19,7 +19,7 @@ VERSION="${1:-}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/release/macos/.macos.env}"
 DRY_RUN="${DRY_RUN:-0}"
-REPO="${REPO:-ihou/DiffCode}"
+REPO="${REPO:-losca-lin/DiffCode}"
 
 fail() {
   echo "error: $*" >&2
@@ -135,7 +135,7 @@ for line in open(notes_path, encoding="utf-8"):
 
 latest = {
     "version": version,
-    "page": f"https://github.com/ihou/DiffCode/releases/tag/v{version}",
+    "page": f"https://github.com/losca-lin/DiffCode/releases/tag/v{version}",
     "files": {name: f"{base}/{version}/{name}" for name in packages},
     # How big each package is, for the app's download progress (#67).
     "sizes": {name: os.path.getsize(os.path.join(os.path.dirname(out), name)) for name in packages},
