@@ -1442,6 +1442,18 @@ final class AppStore {
             return
         }
         let relative = target.path == root ? "" : String(target.path.dropFirst(root.count + 1))
+        // A path git ignores is not in the tree at all: the file still opens, and the folder has nothing to reveal.
+        if let index = project.treeIndex, index.isIgnoredPath(relative) {
+            if isDirectory.boolValue {
+                showToast(L("Git ignores this folder, so the tree does not list it",
+                            "这个文件夹被 git 忽略，文件树里不显示"))
+            } else {
+                browse(relative, in: project, line: nil)
+                showToast(L("Git ignores this file, so the tree does not list it — it is open in the viewer",
+                            "这个文件被 git 忽略，文件树里不显示；已在查看器打开"))
+            }
+            return
+        }
         if isDirectory.boolValue {
             goToFolder(relative, in: project)
         } else {

@@ -113,6 +113,9 @@ final class FileTreeIndex: @unchecked Sendable {
 
     func isIgnored(file index: Int32) -> Bool { Int(index) >= ignoredFrom }
 
+    /// Whether git ignores this path: what the tree lists only when ignored files are shown.
+    func isIgnoredPath(_ path: String) -> Bool { ignoredFiles.contains(path) }
+
     private func ensure(_ path: String) -> Directory {
         if let existing = byPath[path] { return existing }
         let parent: Directory
