@@ -1,7 +1,6 @@
-# Builds DiffCode for the Mac: runs the tests, then makes the app twice — Apple Silicon and Intel — and packages a zip
-# and a .pkg for each. The Mac build we ship is still made on the maintainer's Mac (that is where it is signed and
-# uploaded, and where the Sparkle appcast is signed); this workflow is the second pair of hands: it proves the code
-# builds and tests on a clean machine, and can put a package up when no Mac is at hand.
+# Builds DiffCode for the Mac: runs the tests, then makes the Apple Silicon app and packages a zip and a .pkg. The Mac
+# build we ship is still made on the maintainer's Mac — that is where it is signed and uploaded, and where the Sparkle
+# appcast is signed; this workflow is the second pair of hands that proves the code builds and its tests pass.
 #
 # Nothing here signs with a Developer ID or notarizes: the packages are ad-hoc signed, as the local ones are, and the
 # appcast is never written here — its EdDSA key stays on the Mac.
@@ -18,11 +17,6 @@ on:
   pull_request:
     paths: ["Sources/**", "Tests/**", "Package.swift", "Scripts/**", "release/version.env", ".github/workflows/macos.yml"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Attach the build to this release tag (empty: build only)"
-        required: false
-        default: ""
 
 permissions:
   contents: write
@@ -38,21 +32,7 @@ env:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-14
-            pkg: DiffCode.pkg
-            zip: DiffCode.zip
-            sums: SHA256SUMS-macos.txt
-          - arch: x86_64
-            runner: macos-14
-            pkg: DiffCode-Intel.pkg
-            zip: DiffCode-Intel.zip
-            sums: SHA256SUMS-macos-intel.txt
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-14
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -78,53 +58,29 @@ jobs:
 
       - name: Build and package
         env:
-          ARCH: ${{ matrix.arch }}
+          ARCH: arm64
         run: |
           set -euo pipefail
           mkdir -p dist
-          ARCH="$ARCH" EDITION=direct OUTPUT_DIR="$PWD/dist/macos" SIGN_IDENTITY="-" Scripts/build-app.sh
+          ARCH=arm64 EDITION=direct OUTPUT_DIR="$PWD/dist/macos" SIGN_IDENTITY="-" Scripts/build-app.sh
           app="dist/macos/DiffCode.app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist"
           cd dist/macos
-          ditto -c -k --sequesterRsrc --keepParent DiffCode.app "${{ matrix.zip }}"
+          ditto -c -k --sequesterRsrc --keepParent DiffCode.app DiffCode.zip
           mkdir -p pkgroot
           ditto DiffCode.app pkgroot/DiffCode.app
           pkgbuild --root pkgroot --identifier com.nanshanbei.DiffCode \
-                   --version "${{ steps.version.outputs.version }}" --install-location /Applications "${{ matrix.pkg }}"
-          shasum -a 256 "${{ matrix.zip }}" "${{ matrix.pkg }}" > "${{ matrix.sums }}"
+                   --version "${{ steps.version.outputs.version }}" --install-location /Applications DiffCode.pkg
+          shasum -a 256 DiffCode.zip DiffCode.pkg > SHA256SUMS-macos.txt
           rm -rf pkgroot
           ls -l
 
       - uses: actions/upload-artifact@v6
         with:
-          name: DiffCode-macos-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          name: DiffCode-macos-arm64-${{ steps.version.outputs.version }}
           path: |
-            dist/macos/${{ matrix.zip }}
-            dist/macos/${{ matrix.pkg }}
-            dist/macos/${{ matrix.sums }}
+            dist/macos/DiffCode.zip
+            dist/macos/DiffCode.pkg
+            dist/macos/SHA256SUMS-macos.txt
           if-no-files-found: error
 
-  release:
-    needs: build
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Attach to the release, if it does not have them
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: |
-          set -euo pipefail
-          ls -l dist
-          for f in dist/*; do
-            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-                 --jq '.assets[].name' | grep -qx "$(basename "$f")"; then
-              echo "$(basename "$f") is already there, from the Mac: left as it is"
-            else
-              gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY"
-            fi
-          done
