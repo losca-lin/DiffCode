@@ -123,7 +123,7 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
     let content = rows.len() as f32 * t.s(ROW_HEIGHT) + pad * 2.0;
     scroll_area(ui, Id::new("maven-scroll"), rect, content, &mut app.maven.scroll);
     let offset = app.maven.scroll.offset;
-    let mut press: Option<usize> = None;
+    let mut press: Option<(usize, bool)> = None;
     ui.clipped(rect, |ui| {
         for (i, row) in rows.iter().enumerate() {
             let y = rect.y + pad + i as f32 * t.s(ROW_HEIGHT) - offset;
@@ -132,7 +132,11 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
             }
             let row_rect = Rect::new(rect.x, y, rect.w, t.s(ROW_HEIGHT));
             let hit = ui.interact(Id::new("maven-row").with(i), row_rect);
-            if hit.hovered {
+            // The picked row stays lit, so it is plain which goal a second click would run.
+            if app.maven.selected.as_deref() == Some(row.key.as_str()) {
+                ui.round(row_rect.inset_xy(t.s(6.0), 1.0), t.s(5.0), t.selection);
+            }
+            if hit.hovered && app.maven.selected.as_deref() != Some(row.key.as_str()) {
                 ui.round(row_rect.inset_xy(t.s(6.0), 0.0), t.s(6.0), t.hover.alpha(0.6));
             }
             let x = row_rect.x + t.s(12.0) + t.s(14.0) * row.depth as f32;
@@ -207,24 +211,27 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 let y = row_rect.bottom() - t.s(2.0);
                 ui.fill(Rect::new(tx, y, width, t.s(thickness)), color);
             }
-            // A goal runs on a double-click, as IDEA's do; a module or a group still opens on one, as everywhere else.
-            if hit.double_clicked || (hit.clicked && row.foldable) {
-                press = Some(i);
+            // A goal runs on a double-click, as IDEA's do; one click picks it. A module or a group still opens on one.
+            if hit.double_clicked {
+                press = Some((i, true));
+            } else if hit.clicked {
+                press = Some((i, false));
             }
         }
     });
-    if let Some(i) = press {
+    if let Some((i, second)) = press {
         let row: &MavenRow = &app.maven.rows()[i];
+        let key = row.key.clone();
+        app.maven.selected = Some(key.clone());
         match row.kind {
             MavenKind::Goal => {
-                if let Some((pom, goal)) = row.goal.clone() {
-                    app.maven.run_goal(&pom, &goal);
+                if second {
+                    if let Some((pom, goal)) = row.goal.clone() {
+                        app.maven.run_goal(&pom, &goal);
+                    }
                 }
             }
-            _ => {
-                let key = row.key.clone();
-                app.maven.toggle(&key);
-            }
+            _ => app.maven.toggle(&key),
         }
     }
 }
