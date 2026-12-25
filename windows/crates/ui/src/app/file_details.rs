@@ -161,6 +161,12 @@ pub fn paths_changed(paths: impl IntoIterator<Item = String>, root: &Path, waker
     invalidate(paths.into_iter().collect(), false, root, waker);
 }
 
+/// Everything the column holds for one repository may be old: the watcher knows that files of the working tree changed,
+/// not which ones. What is on screen is read again — the ignored files among them, which no status ever names.
+pub fn reread_known(root: &Path, waker: Option<Waker>) {
+    invalidate(HashSet::new(), true, root, waker);
+}
+
 /// Drops the numbers of these paths, and asks for them again — each only if it was read before, so a build writing
 /// thousands of files into `target/` costs a set lookup each and nothing more.
 fn invalidate(paths: HashSet<String>, head_moved: bool, root: &Path, waker: Option<Waker>) {
