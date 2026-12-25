@@ -43,6 +43,8 @@ struct RootView: View {
                             MavenSidePanel(root: project.url, runner: MavenWindows.shared.runner(for: project.url),
                                            width: Binding(get: { store.mavenWidth }, set: { store.mavenWidth = $0 }),
                                            shown: Binding(get: { store.mavenShown }, set: { store.mavenShown = $0 }))
+                            // One panel per project: another project starts from its own tree, never the last one's.
+                            .id(project.url)
                         }
                         .frame(width: maven + 7)
                         .offset(x: rail + bounds.width - 7, y: tabs)

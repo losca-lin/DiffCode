@@ -187,6 +187,12 @@ struct MavenSidePanel: View {
         }
         .background(Color.difWindow)
         .onAppear { if !loaded { load() } }
+        // Switching projects means other poms: read them, not the ones from before.
+        .onChange(of: root) { _, _ in
+            closed = []
+            shownGroups = ["lifecycle", "plugins", "dependencies"]
+            load()
+        }
     }
 
     /// The tree, flattened so a fold in one module does not rebuild the others.
@@ -206,9 +212,12 @@ struct MavenSidePanel: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text(L("Maven", "Maven"))
+            // The project's folder beside the title: two projects can hold modules of the same name.
+            Text("\(L("Maven", "Maven")) — \(root.lastPathComponent)")
                 .font(.ui(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color.difText)
+                .lineLimit(1)
+                .truncationMode(.middle)
             Spacer()
             IconButton(symbol: "xmark", help: L("Hide the Maven panel", "收起 Maven 面板"), size: 10) {
                 shown = false

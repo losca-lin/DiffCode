@@ -51,6 +51,8 @@ pub struct MavenState {
     pub width: f32,
     /// The goal last run from the tree, and how it ended.
     pub last_run: Option<LastRun>,
+    /// The row a click picked, by its key: it stays lit while the panel is open.
+    pub selected: Option<String>,
     pub root: Option<PathBuf>,
     pub tree: Option<MavenProject>,
     /// Folded keys, the other way round from the tree's own sets: what the user closed.
@@ -78,6 +80,14 @@ impl MavenState {
         self.root = Some(root.to_path_buf());
         self.reload();
         self.skip_tests = true;
+    }
+
+    /// Keeps the panel on the project that is on screen: another project means its own poms, read again.
+    pub fn sync_to(&mut self, root: &Path) {
+        if self.is_open_on(root) {
+            return;
+        }
+        self.open(root);
     }
 
     pub fn reload(&mut self) {
