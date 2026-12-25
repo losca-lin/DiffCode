@@ -1,208 +1,69 @@
 import AppKit
 import SwiftUI
 
-/// The Maven tool window: a project's modules with their lifecycle, plugins and dependencies on the left, and what
-/// Maven printed on the right. It stands beside the main window, as IntelliJ's Maven window stands beside the editor,
-/// and reads one project's poms — nothing here writes to the repository.
-struct MavenPanel: View {
-    var root: URL
-    /// Kept by `MavenWindows`, so a goal can be started from outside the window as well (the debug hooks do).
-    var runner: MavenRunner
-    @State private var tree: MavenProject?
-    @State private var shownGroups: Set<String> = ["lifecycle", "plugins", "dependencies"]
-    @State private var outputShown = true
-    @State private var loaded = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            Divider().overlay(Color.difHairline)
-            if let tree {
-                HSplitView {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            MavenNodeView(node: tree, runner: runner, shown: $shownGroups)
-                                .padding(.vertical, 4)
-                        }
-                        .padding(.horizontal, 6)
-                    }
-                    .frame(minWidth: 240, idealWidth: 300)
-                    if outputShown {
-                        output
-                            .frame(minWidth: 280)
-                    }
-                }
-            } else {
-                VStack(spacing: 8) {
-                    Text(L("No pom.xml in this project", "这个项目里没有 pom.xml"))
-                        .font(.ui(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.difText2)
-                    Text(L("A Maven project has a pom.xml at its root, or in a folder up to four deep.",
-                           "Maven 项目的根目录有 pom.xml，或者在其下四层内的文件夹里。"))
-                        .font(.ui(size: 11.5))
-                        .foregroundStyle(Color.difText3)
-                        .multilineTextAlignment(.center)
-                    Button(L("Look again", "重新查找")) { load() }
-                        .buttonStyle(.plain)
-                        .font(.ui(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.difAccent)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .background(Color.difWindow)
-        .onAppear { if !loaded { load() } }
-    }
-
-    private var toolbar: some View {
-        HStack(spacing: 2) {
-            IconButton(symbol: "arrow.clockwise", help: L("Reload poms", "重新读取 pom"), size: 12) { load() }
-            IconButton(symbol: "play.fill", help: L("Run the selected goal", "运行所选目标"), size: 12,
-                       isEnabled: !runner.running && tree != nil) {
-                guard let tree else { return }
-                runner.run(pom: tree.pom.url, goals: [runner.skipTests ? "clean" : "clean"], projectRoot: root)
-            }
-            if runner.running {
-                IconButton(symbol: "stop.fill", help: L("Stop", "停止"), size: 12) { runner.stop() }
-            }
-            Divider().frame(height: 14).overlay(Color.difHairline)
-            // The one switch IntelliJ puts in this window's toolbar: tests run or are left out.
-            IconButton(symbol: runner.skipTests ? "checkmark.square" : "square",
-                       help: L("Skip tests", "跳过测试"), isActive: runner.skipTests, size: 12) {
-                runner.skipTests.toggle()
-            }
-            Text(L("Skip tests", "跳过测试"))
-                .font(.ui(size: 11))
-                .foregroundStyle(Color.difText3)
-            Spacer(minLength: 6)
-            if runner.running {
-                ProgressView().controlSize(.small)
-            }
-            IconButton(symbol: outputShown ? "rectangle.bottomthird.inset.filled" : "rectangle",
-                       help: L("Show output", "显示输出"), isActive: outputShown, size: 12) {
-                outputShown.toggle()
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 34)
-    }
-
-    private var output: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text(L("Output", "输出"))
-                    .font(.ui(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.difText2)
-                Spacer()
-                if !runner.output.isEmpty {
-                    Button(L("Clear", "清空")) { runner.output = "" }
-                        .buttonStyle(.plain)
-                        .font(.ui(size: 11))
-                        .foregroundStyle(Color.difText3)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(runner.output.isEmpty ? L("Run a goal to see what Maven says.", "运行一个目标，看 Maven 输出。") : runner.output)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(runner.output.isEmpty ? Color.difText3 : Color.difText)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .id("bottom")
-                }
-                .onChange(of: runner.output) { _, _ in
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
-            }
-        }
-        .background(Color.difElevated)
-    }
-
-    private func load() {
-        loaded = true
-        tree = MavenReader.readAll(projectRoot: root)
-    }
-}
-
 /// One module of the tree, with the three groups IntelliJ shows above its modules.
 private struct MavenNodeView: View {
     var node: MavenProject
     var runner: MavenRunner
-    @Binding var shown: Set<String>
-    @State private var open = true
+    @Binding var shownGroups: Set<String>
+    @Binding var closed: Set<String>
+    var depth: Int
 
     private var pom: MavenPom { node.pom }
+    private var key: String { pom.url.path }
+    private var isOpen: Bool { !closed.contains(key) }
+    private var indent: CGFloat { CGFloat(depth) * 12 }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $open) {
-            group("lifecycle", L("Lifecycle", "生命周期"), symbol: "gearshape") {
-                ForEach(MavenLifecycle.phases, id: \.self) { phase in
-                    goal(phase)
-                }
-                ForEach(MavenLifecycle.extras, id: \.self) { name in
-                    goal(name)
-                }
-            }
-            if !pom.plugins.isEmpty {
-                group("plugins", L("Plugins", "插件"), symbol: "puzzlepiece.extension") {
-                    ForEach(Array(pom.plugins.enumerated()), id: \.offset) { _, plugin in
-                        HStack(spacing: 6) {
-                            Text(plugin)
-                                .font(.ui(size: 11.5))
-                                .foregroundStyle(Color.difText2)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.leading, 10)
+        VStack(alignment: .leading, spacing: 1) {
+            DisclosureGroup(isExpanded: Binding(get: { isOpen }, set: { open in
+                if open { closed.remove(key) } else { closed.insert(key) }
+            })) {
+                group("lifecycle", L("Lifecycle", "生命周期"), symbol: "gearshape") {
+                    ForEach(MavenLifecycle.phases, id: \.self) { phase in
+                        goal(phase)
+                    }
+                    ForEach(MavenLifecycle.extras, id: \.self) { name in
+                        goal(name)
                     }
                 }
-            }
-            if !pom.dependencies.isEmpty {
-                group("dependencies", L("Dependencies", "依赖项"), symbol: "shippingbox") {
-                    ForEach(pom.dependencies) { dependency in
-                        HStack(spacing: 6) {
-                            Text(dependency.label)
-                                .font(.ui(size: 11.5))
-                                .foregroundStyle(Color.difText2)
-                            Text(dependency.detail)
-                                .font(.ui(size: 10.5))
-                                .foregroundStyle(Color.difText3)
-                            Spacer(minLength: 0)
+                if !pom.plugins.isEmpty {
+                    group("plugins", L("Plugins", "插件"), symbol: "puzzlepiece.extension") {
+                        ForEach(Array(pom.plugins.enumerated()), id: \.offset) { _, plugin in
+                            row { Text(plugin).font(.ui(size: 11.5)).foregroundStyle(Color.difText2) }
                         }
-                        .padding(.leading, 10)
                     }
                 }
+                if !pom.dependencies.isEmpty {
+                    group("dependencies", L("Dependencies", "依赖项"), symbol: "shippingbox") {
+                        ForEach(pom.dependencies) { dependency in
+                            row {
+                                Text(dependency.label).font(.ui(size: 11.5)).foregroundStyle(Color.difText2)
+                                Text(dependency.detail).font(.ui(size: 10.5)).foregroundStyle(Color.difText3)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "m.square")
+                        .font(.ui(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.difAccent)
+                    Text(pom.label)
+                        .font(.ui(size: 12, weight: .medium))
+                        .foregroundStyle(Color.difText)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            ForEach(Array(node.children.enumerated()), id: \.offset) { _, child in
-                MavenNodeView(node: child, runner: runner, shown: $shown)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "m.square")
-                    .font(.ui(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.difAccent)
-                Text(pom.label)
-                    .font(.ui(size: 12, weight: .medium))
-                    .foregroundStyle(Color.difText)
-                Text(pom.coordinate)
-                    .font(.ui(size: 10.5))
-                    .foregroundStyle(Color.difText3)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+            .padding(.leading, 2 + indent)
         }
-        .padding(.leading, 2)
     }
 
-    /// A named group whose contents fold away, the way the three groups above the modules fold.
     private func group<Content: View>(_ id: String, _ title: String, symbol: String,
                                       @ViewBuilder content: @escaping () -> Content) -> some View {
-        DisclosureGroup(isExpanded: Binding(get: { shown.contains(id) }, set: { open in
-            if open { shown.insert(id) } else { shown.remove(id) }
+        DisclosureGroup(isExpanded: Binding(get: { shownGroups.contains(id) }, set: { open in
+            if open { shownGroups.insert(id) } else { shownGroups.remove(id) }
         })) {
             VStack(alignment: .leading, spacing: 2) { content() }
                 .padding(.vertical, 2)
@@ -217,28 +78,243 @@ private struct MavenNodeView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.leading, 14)
+        .padding(.leading, 12 + indent)
     }
 
-    /// A goal that runs for this module's pom when it is clicked.
+    /// A goal that runs for this module's pom when it is clicked. The one last run keeps a faint fill and a line under
+    /// its name, as IDEA marks the goal it ran; a goal the skip-tests switch leaves nothing to do in says so.
     private func goal(_ name: String) -> some View {
-        Button {
-            runner.run(pom: pom.url, goals: name.split(separator: " ").map(String.init), projectRoot: pom.url.deletingLastPathComponent())
+        let skipped = runner.isSkipped(name)
+        // A goal the switch leaves out runs nothing, so it is not marked as the one last run either.
+        let last = !skipped && runner.isLastRun(goal: name, pom: pom.url)
+        return Button {
+            runner.run(pom: pom.url, goals: name.split(separator: " ").map(String.init),
+                       projectRoot: pom.url.deletingLastPathComponent())
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "play.circle")
-                    .font(.ui(size: 10))
-                    .foregroundStyle(Color.difText3)
                 Text(name)
                     .font(.ui(size: 11.5))
-                    .foregroundStyle(Color.difText2)
+                    // A goal that runs is white, as IDEA writes it; one the skip-tests switch leaves nothing to do in
+                    // is grey and struck through, through the middle of the word.
+                    .foregroundStyle(skipped ? Color.difText3 : Color.difText)
+                    .strikethrough(skipped, color: Color.difText3)
+                    .underline(last, color: lastColor)
                 Spacer(minLength: 0)
             }
+            .padding(.vertical, 1)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(last ? Color.difAccent.opacity(0.16) : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(runner.running)
-        .padding(.leading, 10)
+        .padding(.leading, 22 + indent)
+    }
+
+    private var lastColor: Color {
+        switch runner.lastStatus {
+        case .none: return .difAccent
+        case 0: return .green
+        default: return .red
+        }
+    }
+
+    private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 6) { content(); Spacer(minLength: 0) }
+            .padding(.leading, 10)
+    }
+}
+
+/// The Maven panel, docked at the right of the window as IntelliJ's tool window is: the modules above, what Maven
+/// printed below, and nothing written to the repository.
+struct MavenSidePanel: View {
+    var root: URL
+    var runner: MavenRunner
+    /// How wide the panel is, dragged by its left edge.
+    @Binding var width: CGFloat
+    @Binding var shown: Bool
+
+    @State private var tree: MavenProject?
+    @State private var shownGroups: Set<String> = ["lifecycle", "plugins", "dependencies"]
+    @State private var closed: Set<String> = []
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Color.difHairline)
+            toolbar
+            Divider().overlay(Color.difHairline)
+            if let tree {
+                VStack(spacing: 0) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            moduleRows(tree)
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                    }
+                    Divider().overlay(Color.difHairline)
+                    output.frame(height: 200)
+                }
+            } else {
+                VStack(spacing: 8) {
+                    Text(L("No pom.xml in this project", "这个项目里没有 pom.xml"))
+                        .font(.ui(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color.difText2)
+                    Button(L("Look again", "重新查找")) { load() }
+                        .buttonStyle(.plain)
+                        .font(.ui(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.difAccent)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Color.difWindow)
+        .onAppear { if !loaded { load() } }
+    }
+
+    /// The tree, flattened so a fold in one module does not rebuild the others.
+    private func moduleRows(_ rootProject: MavenProject) -> some View {
+        var rows: [(MavenProject, Int)] = []
+        func walk(_ node: MavenProject, _ depth: Int) {
+            rows.append((node, depth))
+            guard !closed.contains(node.pom.url.path) else { return }
+            for child in node.children { walk(child, depth + 1) }
+        }
+        walk(rootProject, 0)
+        return ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in
+            MavenNodeView(node: pair.0, runner: runner, shownGroups: $shownGroups, closed: $closed, depth: pair.1)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text(L("Maven", "Maven"))
+                .font(.ui(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.difText)
+            Spacer()
+            IconButton(symbol: "xmark", help: L("Hide the Maven panel", "收起 Maven 面板"), size: 10) {
+                shown = false
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 2) {
+            IconButton(symbol: "arrow.clockwise", help: L("Reload poms", "重新读取 pom"), size: 12) { load() }
+            IconButton(symbol: anythingOpen ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+                       help: anythingOpen ? L("Collapse all", "全部折叠") : L("Expand all", "全部展开"), size: 12) {
+                if anythingOpen {
+                    closed = Set(tree?.all.map(\.pom.url.path) ?? [])
+                    shownGroups = []
+                } else {
+                    closed = []
+                    shownGroups = ["lifecycle", "plugins", "dependencies"]
+                }
+            }
+            Divider().frame(height: 14).overlay(Color.difHairline)
+            IconButton(symbol: "play.fill", help: L("Run the last goal", "运行上一次的目标"), size: 12,
+                       isEnabled: !runner.running && tree != nil) { runDefault() }
+            IconButton(symbol: "stop.fill", help: L("Stop the run", "停止运行"), size: 12,
+                       isEnabled: runner.running) { runner.stop() }
+            Divider().frame(height: 14).overlay(Color.difHairline)
+            IconButton(symbol: runner.skipTests ? "checkmark.square" : "square",
+                       help: L("Skip tests", "跳过测试"), isActive: runner.skipTests, size: 12) {
+                runner.skipTests.toggle()
+            }
+            Text(L("Skip tests", "跳过测试"))
+                .font(.ui(size: 11))
+                .foregroundStyle(Color.difText3)
+            Spacer(minLength: 4)
+            if runner.running { ProgressView().controlSize(.mini) }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 32)
+    }
+
+    private var output: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text(L("Output", "输出"))
+                    .font(.ui(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.difText2)
+                Spacer()
+                if runner.running {
+                    Text(L("Running…", "运行中…"))
+                        .font(.ui(size: 10.5))
+                        .foregroundStyle(Color.difText3)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(runner.output.isEmpty ? L("Run a goal to see what Maven says.", "运行一个目标，看 Maven 输出。") : runner.output)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(runner.output.isEmpty ? Color.difText3 : Color.difText)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .id("maven-bottom")
+                }
+                .contextMenu {
+                    Button(L("Clear Output", "清空输出")) { runner.clearOutput() }
+                        .disabled(runner.output.isEmpty)
+                }
+                .onChange(of: runner.output) { _, _ in
+                    withAnimation(.linear(duration: 0.1)) { proxy.scrollTo("maven-bottom", anchor: .bottom) }
+                }
+            }
+        }
+        .background(Color.difElevated)
+    }
+
+    private var anythingOpen: Bool {
+        guard let tree else { return false }
+        return tree.all.contains { !closed.contains($0.pom.url.path) } || !shownGroups.isEmpty
+    }
+
+    private func runDefault() {
+        guard let tree else { return }
+        runner.run(pom: tree.pom.url, goals: (runner.lastGoal ?? "validate").split(separator: " ").map(String.init),
+                   projectRoot: root)
+    }
+
+    private func load() {
+        loaded = true
+        tree = MavenReader.readAll(projectRoot: root)
+    }
+}
+
+/// The panel's left edge, dragged to make it wider or narrower.
+struct MavenResizeHandle: View {
+    @Binding var width: CGFloat
+    @State private var start: CGFloat?
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 7)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture()
+                    .onChanged { value in
+                        let from = start ?? width
+                        if start == nil { start = from }
+                        width = min(max(from - value.translation.width, 260), 900)
+                    }
+                    .onEnded { _ in start = nil }
+            )
     }
 }
 
@@ -246,7 +322,6 @@ private struct MavenNodeView: View {
 @MainActor
 final class MavenWindows {
     static let shared = MavenWindows()
-    private var windows: [String: NSWindow] = [:]
     private var runners: [String: MavenRunner] = [:]
 
     /// The runner for a project, made the first time it is asked for.
@@ -265,25 +340,8 @@ final class MavenWindows {
         runner(for: project).run(pom: tree.pom.url, goals: goal.split(separator: " ").map(String.init), projectRoot: project)
     }
 
+    /// The panel lives in the window now (#Maven as a side panel), so showing one is only having its runner ready.
     func show(project: URL) {
-        let key = project.standardizedFileURL.path
-        if let window = windows[key] {
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = L("Maven", "Maven")
-        window.minSize = NSSize(width: 520, height: 320)
-        window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
-        window.backgroundColor = Palette.window
-        let host = NSHostingView(rootView: MavenPanel(root: project, runner: runner(for: project)))
-        host.sizingOptions = []
-        window.contentView = host
-        window.center()
-        windows[key] = window
-        window.makeKeyAndOrderFront(nil)
+        _ = runner(for: project)
     }
 }

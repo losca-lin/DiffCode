@@ -128,7 +128,7 @@ fn main() {
     eprintln!("usage: DiffCode --gallery out.png [--dark] [--mouse x,y]");
     eprintln!("       DiffCode --math out.png [--dark]");
     eprintln!("       DiffCode --mermaid out.png [--file diagram.mmd] [--only name-prefix] [--width points] [--dark]");
-    eprintln!("       DiffCode --app out.png --project <repo>... [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--ctrlmouse x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--open path] [--open-keep path] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--annotate] [--zh] [--dark]");
+    eprintln!("       DiffCode --app out.png --project <repo>... [--maven-run running|ok|failed] [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--ctrlmouse x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--open path] [--open-keep path] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--annotate] [--zh] [--dark]");
     eprintln!("       DiffCode --diff out.png --root <repo> --path <file> [--commit <hash>] [--unified] [--edit] [--ticks] [--revert] [--wrap] [--fold context] [--blame] [--size WxH] [--line n] [--keys down,shift-end,...] [--drag x,y:x,y] [--click x,y] [--mouse x,y] [--toggle-wrap-at frame] [--resize WxH] [--code-cursor bar|block|underline] [--timing] [--dark]");
 }
 
@@ -911,6 +911,23 @@ fn render_app(args: &[String], out: &str, dark: bool) {
         Some("settings") => app.present(Popup::Settings),
         Some("update") => app.show_update_dialog(),
         Some("graph") => app.toggle_git_graph(),
+        // The floor plans, as the layout button opens them (for looking at the switches).
+        Some("layout") => app.layout_picker = Some(diffcode_ui::geom::Rect::new(0.0, 0.0, 0.0, 0.0)),
+        Some("maven") => {
+            app.toggle_maven();
+            // For looking at the underline without a Maven to run: `--maven-run running|ok|failed`.
+            let code = match flag("--maven-run").as_deref() {
+                Some("running") => Some(None),
+                Some("ok") => Some(Some(0)),
+                Some("failed") => Some(Some(1)),
+                _ => None,
+            };
+            if let Some(code) = code {
+                if let Some(pom) = app.maven.tree.as_ref().map(|t| t.pom.path.clone()) {
+                    app.maven.last_run = Some(diffcode_ui::app::maven::LastRun { goal: "test".to_string(), pom, code });
+                }
+            }
+        }
         Some("goto") => app.show_go_to_line(),
         Some("log") => app.toggle_tab(diffcode_ui::app::project::ProjectTab::Log),
         Some("search") => {

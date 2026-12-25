@@ -32,11 +32,25 @@ pub enum MavenKind {
     Dependency,
 }
 
+/// What the last goal run was, and how it ended — the row it was run from is underlined with the answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastRun {
+    pub goal: String,
+    /// The pom it was run on: the same goal in another module is another run.
+    pub pom: PathBuf,
+    /// None while it runs; the exit status (or -15 for a run stopped by hand) after.
+    pub code: Option<i32>,
+}
+
 /// The window's state: opened for a project, reloadable, with one run at a time.
 #[derive(Default)]
 pub struct MavenState {
     /// Whether the panel is on screen. It stays where it was left, like the terminal's (#Maven as a panel).
     pub shown: bool,
+    /// How wide the panel is, in points, dragged by its edge.
+    pub width: f32,
+    /// The goal last run from the tree, and how it ended.
+    pub last_run: Option<LastRun>,
     pub root: Option<PathBuf>,
     pub tree: Option<MavenProject>,
     /// Folded keys, the other way round from the tree's own sets: what the user closed.
@@ -54,6 +68,11 @@ pub struct MavenState {
 }
 
 impl MavenState {
+    /// How wide the panel is: as wide as it was dragged to, or a third of a 1000-point window the first time.
+    pub fn width_or_default(&self) -> f32 {
+        if self.width > 0.0 { self.width } else { 400.0 }
+    }
+
     /// Opens the window on a project: its poms read now, the groups above its modules open.
     pub fn open(&mut self, root: &Path) {
         self.root = Some(root.to_path_buf());
@@ -76,6 +95,7 @@ impl MavenState {
             return;
         }
         self.last_goal = Some(goal.to_string());
+        self.last_run = Some(LastRun { goal: goal.to_string(), pom: pom.to_path_buf(), code: None });
         let skip = if self.skip_tests { " -DskipTests" } else { "" };
         self.header = format!("$ mvn -B -f {} {}{}\n", pom.display(), goals.join(" "), skip);
         self.output = self.header.clone();
@@ -107,6 +127,9 @@ impl MavenState {
         }
         if run.is_finished() {
             let code = run.exit_code().unwrap_or(-1);
+            if let Some(last) = self.last_run.as_mut() {
+                last.code = Some(code);
+            }
             let line = lf!("[finished with status {code}]\n", "[结束，退出码 {code}]\n");
             self.output.push_str(&line);
             self.running = false;
@@ -114,10 +137,19 @@ impl MavenState {
         }
     }
 
+    /// Empties what Maven printed (and the `$ mvn …` line with it).
+    pub fn clear_output(&mut self) {
+        self.output.clear();
+        self.header.clear();
+    }
+
     /// Ends the run in flight, and says so in the output.
     pub fn stop(&mut self) {
         let Some(run) = self.run.take() else { return };
         let stopped = run.stop();
+        if let Some(last) = self.last_run.as_mut() {
+            last.code = Some(-15);
+        }
         if stopped {
             self.output.push_str(&lf!("[stopped]\n", "[已停止]\n"));
         }
@@ -131,6 +163,40 @@ impl MavenState {
 
     pub fn is_open_on(&self, root: &Path) -> bool {
         self.root.as_deref() == Some(root)
+    }
+
+    /// Every key a fold can be remembered under, open or not.
+    fn all_fold_keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        fn walk(project: &MavenProject, keys: &mut Vec<String>) {
+            keys.push(format!("m:{}", project.pom.path.display()));
+            for group in ["lifecycle", "plugins", "dependencies"] {
+                keys.push(format!("g:{}|{group}", project.pom.path.display()));
+            }
+            for child in &project.children {
+                walk(child, keys);
+            }
+        }
+        if let Some(tree) = &self.tree {
+            walk(tree, &mut keys);
+        }
+        keys
+    }
+
+    /// Folds everything away, or opens everything: whichever the tree is not doing now.
+    pub fn toggle_folds(&mut self) {
+        let keys = self.all_fold_keys();
+        let any_open = keys.iter().any(|k| !self.closed.contains(k));
+        if any_open {
+            self.closed.extend(keys);
+        } else {
+            self.closed.clear();
+        }
+    }
+
+    /// Whether the tree still has something to fold away.
+    pub fn has_open_folds(&self) -> bool {
+        self.all_fold_keys().iter().any(|k| !self.closed.contains(k))
     }
 
     pub fn is_closed(&self, key: &str) -> bool {

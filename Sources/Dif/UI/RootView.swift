@@ -15,7 +15,12 @@ struct RootView: View {
                 // The projects as tabs (#64): the title bar's row, over every part.
                 // Or their pictures (#148): a column at the left edge, beside every part.
                 let tabs = store.tabsHeight, rail = store.railWidth
-                let bounds = CGRect(x: 0, y: 0, width: max(0, proxy.size.width - rail), height: max(0, proxy.size.height - tabs))
+                // The Maven panel takes a column off the right edge, as IntelliJ's tool window does: everything else
+                // lays out in what is left, so nothing hides behind it.
+                let maven = store.mavenShown && store.currentProject != nil
+                    ? min(max(store.mavenWidth, 260), max(260, proxy.size.width - rail - 320))
+                    : 0
+                let bounds = CGRect(x: 0, y: 0, width: max(0, proxy.size.width - rail - maven), height: max(0, proxy.size.height - tabs))
                 let layout = WindowLayout.solve(store.settings.layout, shown: store.shownRegions, in: bounds,
                                                 sizes: store.settings.layoutSizes, header: store.titlebarHeight + 1)
                 ZStack(alignment: .topLeading) {
@@ -31,6 +36,16 @@ struct RootView: View {
                     }
                     if rail > 0 {
                         ProjectRailColumn().frame(width: rail)
+                    }
+                    if maven > 0, let project = store.currentProject {
+                        HStack(spacing: 0) {
+                            MavenResizeHandle(width: Binding(get: { store.mavenWidth }, set: { store.mavenWidth = $0 }))
+                            MavenSidePanel(root: project.url, runner: MavenWindows.shared.runner(for: project.url),
+                                           width: Binding(get: { store.mavenWidth }, set: { store.mavenWidth = $0 }),
+                                           shown: Binding(get: { store.mavenShown }, set: { store.mavenShown = $0 }))
+                        }
+                        .frame(width: maven + 7)
+                        .offset(x: rail + bounds.width - 7, y: tabs)
                     }
                 }
             }

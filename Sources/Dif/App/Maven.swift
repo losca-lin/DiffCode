@@ -196,6 +196,21 @@ final class MavenRunner {
     var running = false
     /// Skip the tests of every goal that runs them.
     var skipTests = true
+    /// The goal last run, and on which pom: the row it came from keeps a tint and a line while it runs and after.
+    var lastGoal: String?
+    var lastPom: URL?
+    /// Nil while it runs; the exit status once it is over (or -15 when it was stopped by hand).
+    var lastStatus: Int32?
+
+    /// Whether a goal of this pom is the one last run.
+    func isLastRun(goal: String, pom: URL) -> Bool {
+        lastGoal == goal && lastPom?.path == pom.path
+    }
+
+    /// A goal that the skip-tests switch leaves nothing to do in.
+    func isSkipped(_ goal: String) -> Bool {
+        skipTests && (goal == "test" || goal == "clean install" || goal.hasPrefix("verify"))
+    }
 
     private var process: Process?
 
@@ -219,6 +234,9 @@ final class MavenRunner {
         if skipTests { arguments.append("-DskipTests") }
         output = ""
         running = true
+        lastGoal = goals.joined(separator: " ")
+        lastPom = pom
+        lastStatus = nil
         let task = Process()
         if let mvn = Self.location() {
             task.executableURL = URL(fileURLWithPath: mvn)
@@ -247,6 +265,7 @@ final class MavenRunner {
             Task { @MainActor in
                 guard let self else { return }
                 self.append(L("\n[finished with status \(status)]\n", "\n[结束，退出码 \(status)]\n"))
+                self.lastStatus = status
                 self.running = false
                 self.process = nil
             }
@@ -261,7 +280,13 @@ final class MavenRunner {
     }
 
     func stop() {
+        lastStatus = -15
         process?.terminate()
+    }
+
+    /// Empties what Maven printed.
+    func clearOutput() {
+        output = ""
     }
 
     private func append(_ text: String) {
