@@ -27,9 +27,17 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
 
     let header = Rect::new(panel.x, panel.y, panel.w, t2.s(38.0));
     let cy = header.center().y;
+    // The project's own folder beside the title: two projects can hold modules of the same name.
+    let folder = app
+        .maven
+        .root
+        .as_ref()
+        .and_then(|root| root.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let title = if folder.is_empty() { l("Maven", "Maven") } else { format!("Maven — {folder}") };
     ui.label_with(
-        Rect::new(header.x + t2.s(14.0), header.y, t2.s(120.0), header.h),
-        &l("Maven", "Maven"),
+        Rect::new(header.x + t2.s(14.0), header.y, t2.s(220.0), header.h),
+        &title,
         t2.font_w(13.0, Weight::Semibold),
         t2.text,
         Align::Left,

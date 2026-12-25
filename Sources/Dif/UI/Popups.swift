@@ -35,6 +35,7 @@ struct PopupLayer: View {
                     case .quickOpen: QuickOpenView().frame(width: UI.s(660))
                     case .findInPath: FindInPathView().frame(width: UI.s(900), height: 640)
                     case .goToLine: GoToLineView().frame(width: UI.s(320))
+                    case .goToPath: GoToPathView().frame(width: UI.s(620))
                     case .outline: OutlineView().frame(width: UI.s(480))
                     case .keymap: KeymapView().frame(width: UI.s(720))
                     case .settings: SettingsView().frame(width: UI.s(660))
@@ -663,6 +664,109 @@ struct GoToLineView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: UI.s(48))
+    }
+}
+
+
+// MARK: - Go to path
+
+/// Finder's ⌘⇧G for the project on screen: a path typed in, Tab stepping through the folders below it, Return taking
+/// the folder into the tree or the file into the viewer. `~` is the home folder, and a relative path starts at the
+/// project's own folder; anything outside the project is refused, since that is the scope this was asked for.
+struct GoToPathView: View {
+    @Environment(AppStore.self) private var store
+    @State private var text = ""
+    @State private var picked = 0
+
+    var body: some View {
+        let matches = completions
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.turn.down.right").font(.ui(size: 14, weight: .medium)).foregroundStyle(Color.difText2)
+                SearchField(text: $text, placeholder: L("Path in this project", "当前项目里的路径"),
+                            font: .systemFont(ofSize: 15 * UI.scale),
+                            focusToken: 1,
+                            onMove: { move($0, in: matches.count) },
+                            onSubmit: { submit(matches) },
+                            onCancel: { store.dismissPopup() },
+                            onTab: { backwards in complete(matches, backwards: backwards) })
+                    .onChange(of: text) { _, _ in picked = 0 }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: UI.s(44))
+            if !matches.isEmpty {
+                Divider().overlay(Color.difHairline)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(matches.prefix(8).enumerated()), id: \.offset) { index, match in
+                        HStack(spacing: 8) {
+                            Image(systemName: match.hasSuffix("/") ? "folder" : "doc.text")
+                                .font(.ui(size: 11))
+                                .foregroundStyle(Color.difText3)
+                            Text(match)
+                                .font(.ui(size: 12))
+                                .foregroundStyle(index == picked ? Color.difText : Color.difText2)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: UI.s(22))
+                        .background(index == picked ? Color.difAccent.opacity(0.16) : Color.clear)
+                        .contentShape(Rectangle())
+                        .onTapGesture { store.dismissPopup(restoreFocus: false); store.goToPath(match) }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    // MARK: What the folder holds
+
+    private var project: Project? { store.currentProject }
+
+    /// Everything below the folder the typed text names, starting with what the last part of it matches.
+    private var completions: [String] {
+        guard let project else { return [] }
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        let split = typed.lastIndex(of: "/").map { (folder: String(typed[..<$0]), part: String(typed[typed.index(after: $0)...])) }
+            ?? (folder: "", part: typed)
+        let root = project.url
+        let folderURL = split.folder.isEmpty ? root : (split.folder.hasPrefix("/") || split.folder.hasPrefix("~")
+            ? URL(fileURLWithPath: (split.folder as NSString).expandingTildeInPath)
+            : root.appendingPathComponent(split.folder))
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folderURL.standardizedFileURL.path) else { return [] }
+        return names
+            .filter { split.part.isEmpty || $0.lowercased().hasPrefix(split.part.lowercased()) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { name in
+                var isDirectory: ObjCBool = false
+                _ = FileManager.default.fileExists(atPath: folderURL.appendingPathComponent(name).path, isDirectory: &isDirectory)
+                let prefix = split.folder.isEmpty ? "" : split.folder + "/"
+                return prefix + name + (isDirectory.boolValue ? "/" : "")
+            }
+    }
+
+    private func move(_ delta: Int, in count: Int) {
+        guard count > 0 else { return }
+        picked = min(max(picked + delta, 0), count - 1)
+    }
+
+    /// Tab: the longest beginning all the matches share, then into it if it is a folder.
+    private func complete(_ matches: [String], backwards: Bool) {
+        guard !matches.isEmpty else { return }
+        let common = matches.reduce(matches[0]) { shared, next in String(shared.commonPrefix(with: next)) }
+        if matches.count == 1, common.hasSuffix("/") {
+            text = matches[0]
+        } else if !common.isEmpty {
+            text = common
+        }
+        picked = 0
+    }
+
+    private func submit(_ matches: [String]) {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        let target = matches.indices.contains(picked) && picked > 0 ? matches[picked] : typed
+        store.dismissPopup(restoreFocus: false)
+        store.goToPath(target)
     }
 }
 

@@ -80,6 +80,14 @@ impl MavenState {
         self.skip_tests = true;
     }
 
+    /// Keeps the panel on the project that is on screen: another project means its own poms, read again.
+    pub fn sync_to(&mut self, root: &Path) {
+        if self.is_open_on(root) {
+            return;
+        }
+        self.open(root);
+    }
+
     pub fn reload(&mut self) {
         let Some(root) = self.root.clone() else { return };
         self.tree = maven::Reader::read_all(&root, 4);

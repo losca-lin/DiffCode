@@ -107,6 +107,11 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
         ui.request_repaint();
     }
     let project = app.current_project().map(|p| p.id);
+    if app.maven.shown {
+        if let Some(url) = app.current_project().map(|p| p.url.clone()) {
+            app.maven.sync_to(&url);
+        }
+    }
     let maven_w = if app.maven.shown && project.is_some() { app.maven.width_or_default().min(content.w * 0.5).max(t.s(260.0)) } else { 0.0 };
     let content = Rect::new(content.x, content.y, content.w - maven_w, content.h);
     // The viewer's header is as tall as the interface is big (#99): `viewer_panel` takes it, and the line under it.
