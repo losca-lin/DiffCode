@@ -346,7 +346,8 @@ pub struct Run {
     /// Set when the run is over, with how it went.
     pub finished: Arc<AtomicBool>,
     pub status: Arc<Mutex<Option<i32>>>,
-    child: Option<Child>,
+    /// The child, handed to the thread that waits for it — and kept reachable so Stop can end it.
+    child: Arc<Mutex<Option<Child>>>,
 }
 
 impl Run {
@@ -375,6 +376,12 @@ impl Run {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
+        #[cfg(unix)]
+        {
+            // Its own process group, so Stop ends Maven's children with it: `mvn` is a shell script that starts java.
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         let mut child = command.spawn().map_err(|e| format!("Maven did not start: {e}"))?;
         let lines = Arc::new(Mutex::new(String::new()));
         let finished = Arc::new(AtomicBool::new(false));
@@ -400,15 +407,17 @@ impl Run {
         }
         let status_clone = Arc::clone(&status);
         let finished_clone = Arc::clone(&finished);
-        let mut waited = child;
+        let shared = Arc::new(Mutex::new(Some(child)));
+        let waiter = Arc::clone(&shared);
         std::thread::spawn(move || {
-            let code = waited.wait().ok().and_then(|s| s.code());
+            let taken = waiter.lock().ok().and_then(|mut slot| slot.take());
+            let code = taken.and_then(|mut waited| waited.wait().ok()).and_then(|s| s.code());
             if let Ok(mut slot) = status_clone.lock() {
                 *slot = code;
             }
             finished_clone.store(true, Ordering::SeqCst);
         });
-        Ok(Run { lines, finished, status, child: None })
+        Ok(Run { lines, finished, status, child: shared })
     }
 
     /// What Maven has printed so far.
@@ -424,9 +433,33 @@ impl Run {
         self.status.lock().ok().and_then(|s| *s)
     }
 
-    /// Nothing to kill: the child is waited on by its own thread. Kept for the stop button's sake.
-    pub fn stop(&mut self) {
-        self.child = None;
+    /// Ends the run: the whole process group where there is one, so Maven's java does not outlive it.
+    pub fn stop(&self) -> bool {
+        let Some(mut child) = self.child.lock().ok().and_then(|mut slot| slot.take()) else { return false };
+        let pid = child.id();
+        #[cfg(windows)]
+        {
+            // `mvn.cmd` starts java as a child of its own: taskkill /T takes the tree.
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill")
+                .args(["-TERM", &format!("-{pid}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _ = child.kill();
+        if let Ok(mut slot) = self.status.lock() {
+            *slot = Some(-15);
+        }
+        self.finished.store(true, Ordering::SeqCst);
+        true
     }
 }
 

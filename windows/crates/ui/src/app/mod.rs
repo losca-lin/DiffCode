@@ -101,8 +101,6 @@ pub enum Popup {
     Outline,
     Keymap,
     Settings,
-    /// The Maven tool window: a project's modules, goals, plugins and dependencies, and what Maven printed.
-    Maven,
     /// Branches and the commit graph, dropped down from the branch button.
     GitGraph,
     /// A question or notice (`App::dialog`).
@@ -2360,16 +2358,28 @@ impl App {
     }
 
     /// Alt+F1: select the file on screen in the tree, with its folders opened and scrolled into view.
-    /// The Maven tool window for the project on screen: its modules, their goals, plugins and dependencies.
-    pub fn open_maven(&mut self) {
+    /// The Maven panel for the project on screen: its modules, their goals, plugins and dependencies. It stays
+    /// where it is put, beside the terminal, until it is asked to go away.
+    pub fn toggle_maven(&mut self) {
+        if self.maven.shown {
+            self.maven.shown = false;
+            return;
+        }
         let Some(p) = self.selected.and_then(|id| self.project(id)) else { return };
         if crate::core::ssh::is_remote(&p.url) {
             self.show_toast(l("The Maven window needs a project on this Mac.", "Maven 窗口只支持本机上的项目。"));
             return;
         }
         let root = p.url.clone();
-        self.maven.open(&root);
-        self.present(Popup::Maven);
+        if !self.maven.is_open_on(&root) {
+            self.maven.open(&root);
+        }
+        self.maven.shown = true;
+    }
+
+    /// The Maven panel on or off, for the project on screen.
+    pub fn maven_available(&self) -> bool {
+        self.selected.and_then(|id| self.project(id)).is_some_and(|p| !crate::core::ssh::is_remote(&p.url))
     }
 
     pub fn locate_in_tree(&mut self) {

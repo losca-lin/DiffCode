@@ -38,10 +38,19 @@ fn terminal_button(app: &App, terminal: bool) -> bool {
     terminal && app.has_terminal() && app.selected.is_some()
 }
 
-/// How wide the layout button is, with the terminal's button beside it when it has one.
+/// Whether the Maven panel's button goes beside the terminal's: it is opened and closed all the time too, and only
+/// where a project is on screen that has poms to read.
+fn maven_button(app: &App, terminal: bool) -> bool {
+    terminal && app.maven_available() && app.maven.tree.is_some()
+}
+
+/// How wide the layout button is, with the terminal's and the Maven panel's buttons beside it.
 pub fn width(app: &App, ui: &Ui, terminal: bool) -> f32 {
     let w = button_size(ui).w;
-    if terminal_button(app, terminal) { w * 2.0 + ui.theme.s(2.0) } else { w }
+    let mut total = w;
+    if terminal_button(app, terminal) { total += w + ui.theme.s(2.0) }
+    if maven_button(app, terminal) { total += w + ui.theme.s(2.0) }
+    total
 }
 
 /// Draws the layout button, and the terminal's button right of it unless `terminal` is false, ending at `right`,
@@ -58,6 +67,15 @@ pub fn button(app: &mut App, ui: &mut Ui, right: f32, cy: f32, terminal: bool) -
         }
         if !visible && app.selected.is_some_and(|p| app.terminals.needs_attention(p)) {
             attention_dot(ui, r);
+        }
+        right = r.x - ui.theme.s(2.0);
+    }
+    if maven_button(app, terminal) {
+        let r = Rect::new(right - size.w, cy - size.h / 2.0, size.w, size.h);
+        let shown = app.maven.shown;
+        let tip = if shown { l("Hide the Maven panel", "收起 Maven 面板") } else { l("Show the Maven panel", "显示 Maven 面板") };
+        if icon_button(ui, Id::new("maven-toggle"), r, Icon::TextBulletListTree, &tip, true, shown).clicked {
+            app.toggle_maven();
         }
         right = r.x - ui.theme.s(2.0);
     }

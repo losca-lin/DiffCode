@@ -15,13 +15,12 @@ use crate::widgets::{icon_button, scroll_area};
 const ROW_HEIGHT: f32 = 24.0;
 
 pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rect) {
-    let t = ui.theme;
     // What Maven printed arrives on its own thread; take it, and keep the frames coming while it runs.
     app.maven.poll();
     if app.maven.running {
         ui.request_repaint();
     }
-    let panel = Rect::new(room.x, room.y, room.w, room.h.min(t.s(640.0))).snapped(ui.painter.scale());
+    let panel = Rect::new(room.x, room.y, room.w, room.h).snapped(ui.painter.scale());
     let t2 = ui.theme;
     ui.round(panel, t2.s(10.0), t2.panel);
     ui.hline(panel.x, panel.y, panel.w, t2.hairline);
@@ -38,8 +37,8 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
     );
     // The close button, at the far right.
     let close = Rect::new(header.right() - t2.s(38.0), cy - t2.s(12.0), t2.s(26.0), t2.s(24.0));
-    if icon_button(ui, Id::new("maven-close"), close, Icon::Dismiss, &l("Close", "关闭"), true, false).clicked {
-        app.dismiss_popup(true);
+    if icon_button(ui, Id::new("maven-close"), close, Icon::Dismiss, &l("Hide the Maven panel", "收起 Maven 面板"), true, false).clicked {
+        app.maven.shown = false;
         return;
     }
 
@@ -57,7 +56,13 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
     if icon_button(ui, Id::new("maven-run"), run, Icon::Play, &l("Run the last goal", "运行上一次的目标"), can_run, app.maven.running).clicked {
         app.maven.run_default();
     }
-    x = run.right() + t2.s(8.0);
+    x = run.right() + t2.s(2.0);
+    // Stop: ends the run in flight, java and all.
+    let stop = Rect::new(x, bar.y + t2.s(7.0), b, t2.s(24.0));
+    if icon_button(ui, Id::new("maven-stop"), stop, Icon::SubtractCircle, &l("Stop the run", "停止运行"), app.maven.running, false).clicked {
+        app.maven.stop();
+    }
+    x = stop.right() + t2.s(8.0);
     let skip = Rect::new(x, bar.y + t2.s(7.0), b, t2.s(24.0));
     let skipping = app.maven.skip_tests;
     if icon_button(ui, Id::new("maven-skip"), skip, if skipping { Icon::CheckmarkCircle } else { Icon::Circle }, &l("Skip tests", "跳过测试"), true, skipping).clicked {
@@ -133,6 +138,18 @@ fn tree(app: &mut App, ui: &mut Ui, rect: Rect) {
                 let color = if row.kind == MavenKind::Module { t.accent } else { t.text3 };
                 ui.icon(icon, Rect::new(tx, row_rect.center().y - s / 2.0, s, s), color);
                 tx += s + t.s(6.0);
+            }
+            let skipped = matches!(row.goal.as_ref(), Some((_, goal)) if app.maven.is_skipped(goal));
+            if skipped {
+                // Nothing of this goal runs while tests are skipped: say so, and draw it as the unfinished thing it is.
+                ui.label_with(
+                    Rect::new(row_rect.right() - t.s(52.0), row_rect.y, t.s(44.0), row_rect.h),
+                    &l("skipped", "跳过"),
+                    t.font(10.0),
+                    t.text3,
+                    Align::Right,
+                    Overflow::Clip,
+                );
             }
             let label_w = (row_rect.right() - t.s(10.0) - tx).max(0.0);
             let show_detail = !row.detail.is_empty() && label_w > t.s(160.0);

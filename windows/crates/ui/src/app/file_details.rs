@@ -75,14 +75,15 @@ pub fn date_text(time: SystemTime) -> String {
 
 // MARK: For the rows
 
-/// Puts what has been read on the rows of files, and asks for what has not. Ignored files are left out: git never names
-/// them in its status, so nothing would tell that their numbers are old.
+/// Puts what has been read on the rows of files, and asks for what has not. Ignored files get a size and a write time
+/// too — they are files on this disk like any other — but never a commit time: git does not track them, so there is
+/// none to show.
 pub fn fill(rows: &mut [TreeRow], root: &Path, waker: Option<Waker>) {
     let mut missing = Vec::new();
     {
         let guard = lock();
         let known = guard.as_ref().and_then(|all| all.get(root));
-        for row in rows.iter_mut().filter(|r| !r.is_directory && !r.ignored) {
+        for row in rows.iter_mut().filter(|r| !r.is_directory) {
             match known.and_then(|k| k.facts.get(&row.path)) {
                 Some(Some((size, modified))) => {
                     let committed = known.and_then(|k| k.commits.as_ref()).and_then(|dates| dates.get(&row.path).copied());
@@ -332,12 +333,13 @@ mod tests {
         std::fs::write(root.join("HELP.md"), "# help\n").unwrap();
         commit(root);
         std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        std::fs::write(root.join("debug.log"), "log\n").unwrap();
         let (sender, woken) = std::sync::mpsc::channel();
         let sender = Mutex::new(sender);
         let waker: Waker = Arc::new(move || {
             let _ = sender.lock().unwrap().send(());
         });
-        let mut rows = vec![row("HELP.md"), row("new.txt"), TreeRow { ignored: true, ..row("HELP.md") }];
+        let mut rows = vec![row("HELP.md"), row("new.txt"), TreeRow { ignored: true, ..row("debug.log") }];
         fill(&mut rows, root, Some(waker.clone()));
         assert!(rows.iter().all(|r| r.detail.is_none()), "nothing is read while rows are made");
         while rows[0].detail.is_none_or(|d| d.committed.is_none()) || rows[1].detail.is_none() {
@@ -346,7 +348,8 @@ mod tests {
         }
         assert_eq!([0, 1].map(|i| rows[i].detail.unwrap().size), [7, 4]);
         assert!(rows[1].detail.unwrap().committed.is_none(), "not committed yet");
-        assert!(rows[2].detail.is_none(), "git never says that an ignored file changed");
+        assert_eq!(rows[2].detail.map(|d| d.size), Some(4), "an ignored file has a size like any other");
+        assert!(rows[2].detail.unwrap().committed.is_none(), "git tracks no commit time for an ignored file");
         fill(&mut rows, root, Some(waker));
         assert!(woken.recv_timeout(Duration::from_millis(100)).is_err(), "all there: no more frames");
     }

@@ -35,6 +35,8 @@ pub enum MavenKind {
 /// The window's state: opened for a project, reloadable, with one run at a time.
 #[derive(Default)]
 pub struct MavenState {
+    /// Whether the panel is on screen. It stays where it was left, like the terminal's (#Maven as a panel).
+    pub shown: bool,
     pub root: Option<PathBuf>,
     pub tree: Option<MavenProject>,
     /// Folded keys, the other way round from the tree's own sets: what the user closed.
@@ -110,6 +112,21 @@ impl MavenState {
             self.running = false;
             self.run = None;
         }
+    }
+
+    /// Ends the run in flight, and says so in the output.
+    pub fn stop(&mut self) {
+        let Some(run) = self.run.take() else { return };
+        let stopped = run.stop();
+        if stopped {
+            self.output.push_str(&lf!("[stopped]\n", "[已停止]\n"));
+        }
+        self.running = false;
+    }
+
+    /// Whether a goal is one the skip-tests switch leaves nothing to do in.
+    pub fn is_skipped(&self, goal: &str) -> bool {
+        self.skip_tests && (goal == "test" || goal == "clean install" || goal.starts_with("verify"))
     }
 
     pub fn is_open_on(&self, root: &Path) -> bool {
