@@ -9,6 +9,7 @@ mod dialog;
 mod file_tree;
 mod folder_comparison;
 mod git_graph;
+mod maven_window;
 mod menu;
 mod popups;
 mod project_rail;

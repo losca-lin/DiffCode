@@ -56,6 +56,7 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                     Popup::Outline => 480.0,
                     Popup::Keymap => 720.0,
                     Popup::Settings => 660.0,
+                    Popup::Maven => 900.0,
                     _ => 460.0,
                 };
                 let w = t.s(width).min(bounds.w - 48.0);
@@ -68,6 +69,7 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                     Popup::Outline => outline(app, ui, platform, room),
                     Popup::Keymap => keymap(app, vs, ui, platform, room),
                     Popup::Settings => settings(app, vs, ui, platform, room),
+                    Popup::Maven => super::maven_window::maven(app, ui, platform, room),
                     _ => {}
                 }
             });

@@ -20,6 +20,7 @@ pub mod markdown;
 pub mod markdown_assets;
 pub mod markdown_html;
 pub mod math;
+pub mod maven;
 pub mod mermaid;
 pub mod text_editing;
 pub mod diff;

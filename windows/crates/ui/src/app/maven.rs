@@ -1,0 +1,231 @@
+//! The Maven tool window's state: the project's modules and their groups, what Maven printed, and the run in flight.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::core::lf;
+use crate::core::maven::{self, MavenProject, Run};
+use crate::widgets::Scroll;
+
+/// One line of the window's tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MavenRow {
+    /// What a fold remembers.
+    pub key: String,
+    pub depth: usize,
+    pub label: String,
+    /// The artifact's coordinate, or a dependency's group and scope.
+    pub detail: String,
+    pub kind: MavenKind,
+    pub foldable: bool,
+    pub open: bool,
+    /// The goal a click runs, and on which pom.
+    pub goal: Option<(PathBuf, String)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MavenKind {
+    Module,
+    Group,
+    Goal,
+    Plugin,
+    Dependency,
+}
+
+/// The window's state: opened for a project, reloadable, with one run at a time.
+#[derive(Default)]
+pub struct MavenState {
+    pub root: Option<PathBuf>,
+    pub tree: Option<MavenProject>,
+    /// Folded keys, the other way round from the tree's own sets: what the user closed.
+    pub closed: HashSet<String>,
+    pub output: String,
+    pub running: bool,
+    pub skip_tests: bool,
+    /// The goal the toolbar's Run button repeats.
+    pub last_goal: Option<String>,
+    pub scroll: Scroll,
+    pub output_scroll: Scroll,
+    /// The `$ mvn …` line the output pane starts with.
+    header: String,
+    run: Option<Run>,
+}
+
+impl MavenState {
+    /// Opens the window on a project: its poms read now, the groups above its modules open.
+    pub fn open(&mut self, root: &Path) {
+        self.root = Some(root.to_path_buf());
+        self.reload();
+        self.skip_tests = true;
+    }
+
+    pub fn reload(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        self.tree = maven::Reader::read_all(&root, 4);
+    }
+
+    /// Runs a goal on a pom, if nothing else is running.
+    pub fn run_goal(&mut self, pom: &Path, goal: &str) {
+        if self.running {
+            return;
+        }
+        let goals: Vec<String> = goal.split_whitespace().map(str::to_string).collect();
+        if goals.is_empty() {
+            return;
+        }
+        self.last_goal = Some(goal.to_string());
+        let skip = if self.skip_tests { " -DskipTests" } else { "" };
+        self.header = format!("$ mvn -B -f {} {}{}\n", pom.display(), goals.join(" "), skip);
+        self.output = self.header.clone();
+        match Run::start(pom, &goals, self.skip_tests) {
+            Ok(run) => {
+                self.run = Some(run);
+                self.running = true;
+            }
+            Err(message) => {
+                self.output.push_str(&format!("\n{message}\n"));
+                self.running = false;
+            }
+        }
+    }
+
+    /// Runs the goal the toolbar last ran, or `validate` the first time.
+    pub fn run_default(&mut self) {
+        let Some(tree) = self.tree.clone() else { return };
+        let goal = self.last_goal.clone().unwrap_or_else(|| "validate".to_string());
+        self.run_goal(&tree.pom.path, &goal);
+    }
+
+    /// Takes what Maven printed since the last frame, and notices the end of the run.
+    pub fn poll(&mut self) {
+        let Some(run) = &self.run else { return };
+        let text = run.output();
+        if !text.is_empty() {
+            self.output = format!("{}{}", self.header, text);
+        }
+        if run.is_finished() {
+            let code = run.exit_code().unwrap_or(-1);
+            let line = lf!("[finished with status {code}]\n", "[结束，退出码 {code}]\n");
+            self.output.push_str(&line);
+            self.running = false;
+            self.run = None;
+        }
+    }
+
+    pub fn is_open_on(&self, root: &Path) -> bool {
+        self.root.as_deref() == Some(root)
+    }
+
+    pub fn is_closed(&self, key: &str) -> bool {
+        self.closed.contains(key)
+    }
+
+    pub fn toggle(&mut self, key: &str) {
+        if !self.closed.remove(key) {
+            self.closed.insert(key.to_string());
+        }
+    }
+
+    /// The tree as lines, in the order the window shows them.
+    pub fn rows(&self) -> Vec<MavenRow> {
+        let Some(tree) = &self.tree else { return Vec::new() };
+        let mut out = Vec::new();
+        self.push_module(tree, 0, &mut out);
+        out
+    }
+
+    fn push_module(&self, project: &MavenProject, depth: usize, out: &mut Vec<MavenRow>) {
+        let pom = &project.pom;
+        let key = format!("m:{}", pom.path.display());
+        let open = !self.is_closed(&key);
+        out.push(MavenRow {
+            key: key.clone(),
+            depth,
+            label: pom.label(),
+            detail: pom.coordinate(),
+            kind: MavenKind::Module,
+            foldable: true,
+            open,
+            goal: None,
+        });
+        if !open {
+            return;
+        }
+        for (group, title) in [
+            ("lifecycle", crate::core::lang::l("Lifecycle", "生命周期")),
+            ("plugins", crate::core::lang::l("Plugins", "插件")),
+            ("dependencies", crate::core::lang::l("Dependencies", "依赖项")),
+        ] {
+            let empty = match group {
+                "plugins" => pom.plugins.is_empty(),
+                "dependencies" => pom.dependencies.is_empty(),
+                _ => false,
+            };
+            if empty {
+                continue;
+            }
+            let group_key = format!("g:{}|{group}", pom.path.display());
+            let group_open = !self.is_closed(&group_key);
+            out.push(MavenRow {
+                key: group_key.clone(),
+                depth: depth + 1,
+                label: title.to_string(),
+                detail: String::new(),
+                kind: MavenKind::Group,
+                foldable: true,
+                open: group_open,
+                goal: None,
+            });
+            if !group_open {
+                continue;
+            }
+            match group {
+                "lifecycle" => {
+                    for goal in maven::PHASES.iter().chain(maven::EXTRA_GOALS.iter()) {
+                        out.push(MavenRow {
+                            key: format!("{group_key}|{goal}"),
+                            depth: depth + 2,
+                            label: (*goal).to_string(),
+                            detail: String::new(),
+                            kind: MavenKind::Goal,
+                            foldable: false,
+                            open: false,
+                            goal: Some((pom.path.clone(), (*goal).to_string())),
+                        });
+                    }
+                }
+                "plugins" => {
+                    for (i, plugin) in pom.plugins.iter().enumerate() {
+                        out.push(MavenRow {
+                            key: format!("{group_key}|{i}"),
+                            depth: depth + 2,
+                            label: plugin.clone(),
+                            detail: String::new(),
+                            kind: MavenKind::Plugin,
+                            foldable: false,
+                            open: false,
+                            goal: None,
+                        });
+                    }
+                }
+                _ => {
+                    for (i, dependency) in pom.dependencies.iter().enumerate() {
+                        out.push(MavenRow {
+                            key: format!("{group_key}|{i}"),
+                            depth: depth + 2,
+                            label: dependency.label(),
+                            detail: dependency.detail(),
+                            kind: MavenKind::Dependency,
+                            foldable: false,
+                            open: false,
+                            goal: None,
+                        });
+                    }
+                }
+            }
+        }
+        for child in &project.children {
+            self.push_module(child, depth + 1, out);
+        }
+    }
+}

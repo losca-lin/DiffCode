@@ -1402,6 +1402,16 @@ final class AppStore {
         currentProject?.loadTree()
     }
 
+    /// The Maven tool window for the project on screen: its modules, their goals, plugins and dependencies.
+    func openMavenWindow() {
+        guard let project = currentProject else { return }
+        guard !project.isRemote else {
+            showToast(L("The Maven window needs a project on this Mac.", "Maven 窗口只支持本机上的项目。"))
+            return
+        }
+        MavenWindows.shared.show(project: project.url)
+    }
+
     /// ⌥F1: select the file on screen in the tree, with its folders opened and scrolled into view.
     func locateInTree() {
         guard let project = currentProject else { return }

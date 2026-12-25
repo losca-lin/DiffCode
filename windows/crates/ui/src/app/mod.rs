@@ -17,6 +17,7 @@ pub mod dialog;
 pub mod editor_actions;
 pub mod edits;
 pub mod file_details;
+pub mod maven;
 pub mod file_tree;
 pub mod git_flow;
 pub mod git_graph;
@@ -100,6 +101,8 @@ pub enum Popup {
     Outline,
     Keymap,
     Settings,
+    /// The Maven tool window: a project's modules, goals, plugins and dependencies, and what Maven printed.
+    Maven,
     /// Branches and the commit graph, dropped down from the branch button.
     GitGraph,
     /// A question or notice (`App::dialog`).
@@ -419,6 +422,8 @@ pub struct App {
     /// What reaches the AI service (#123); set at the first frame.
     pub ai_web: Option<ai_actions::AiWeb>,
     pub settings_open_section: usize,
+    /// The Maven tool window's state.
+    pub maven: crate::app::maven::MavenState,
     pub quick_open: search::QuickOpen,
     pub find_in_path: search::FindInPath,
     pub git_graph: git_graph::GitGraph,
@@ -574,6 +579,7 @@ impl App {
             avatar_web: None,
             ai_web: None,
             settings_open_section: 0,
+            maven: Default::default(),
             quick_open: Default::default(),
             find_in_path: Default::default(),
             git_graph: Default::default(),
@@ -2354,6 +2360,18 @@ impl App {
     }
 
     /// Alt+F1: select the file on screen in the tree, with its folders opened and scrolled into view.
+    /// The Maven tool window for the project on screen: its modules, their goals, plugins and dependencies.
+    pub fn open_maven(&mut self) {
+        let Some(p) = self.selected.and_then(|id| self.project(id)) else { return };
+        if crate::core::ssh::is_remote(&p.url) {
+            self.show_toast(l("The Maven window needs a project on this Mac.", "Maven 窗口只支持本机上的项目。"));
+            return;
+        }
+        let root = p.url.clone();
+        self.maven.open(&root);
+        self.present(Popup::Maven);
+    }
+
     pub fn locate_in_tree(&mut self) {
         let Some(id) = self.selected else { return };
         let url = self.project(id).map(|p| p.url.clone());
