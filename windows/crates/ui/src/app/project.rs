@@ -1655,7 +1655,7 @@ impl Project {
             file_tree::rows_from(self.only_folder().unwrap_or(""), index, &self.tree_expanded, self.changed_files())
         };
         if self.shows_details() {
-            file_details::fill(&mut rows, &self.url, self.jobs.waker());
+            file_details::fill(&mut rows, &self.url, self.jobs.waker(), !self.polls);
         }
         rows
     }

@@ -1213,7 +1213,7 @@ final class Project: Identifiable {
         } else {
             rows = FileTree.rows(from: onlyFolder ?? "", index: index, expanded: treeExpanded, changes: changedFiles)
         }
-        if showsDetails { FileDetails.shared.fill(&rows, root: url) }
+        if showsDetails { FileDetails.shared.fill(&rows, root: url, ignoredTrusted: !isPolled) }
         return rows
     }
 

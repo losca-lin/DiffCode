@@ -88,11 +88,13 @@ final class FileDetails: @unchecked Sendable {
 
     /// Puts what has been read on the rows of files, and asks for what has not. Ignored files get a size and a write
     /// time too — they are files on this disk like any other — but never a commit time: git does not track them.
-    func fill(_ rows: inout [TreeRow], root: URL) {
+    func fill(_ rows: inout [TreeRow], root: URL, ignoredTrusted: Bool = true) {
         var missing: [String] = []
         lock.withLock {
             let known = repositories[root.path]
-            for i in rows.indices where !rows[i].isDirectory {
+            // Ignored files are shown only where the watcher can say they changed: a polled repository has no way to
+            // learn it, and their numbers would stay at whatever they were when first read.
+            for i in rows.indices where !rows[i].isDirectory && (ignoredTrusted || !rows[i].isIgnored) {
                 let path = rows[i].path
                 switch known?.facts[path] {
                 case .some(.some(let facts)):
@@ -131,6 +133,13 @@ final class FileDetails: @unchecked Sendable {
     /// git's status is another one, since a file can be saved twice and be "modified, one line" both times. With HEAD
     /// moved (a commit, a pull, a checkout) any file may be another one, and the commit times are.
     func changed(_ paths: [String], headMoved: Bool, root: URL) {
+        // A build can name tens of thousands of files in one go: past that, forgetting what is known costs one re-read
+        // of the rows on screen, which is cheaper than filtering the list.
+        if paths.count > 2_000 && !headMoved {
+            forget(root: root)
+            Task { @MainActor in Self.onArrive?(root) }
+            return
+        }
         var unread: [String] = []
         var walks = false
         lock.withLock {
