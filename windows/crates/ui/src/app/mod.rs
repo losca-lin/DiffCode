@@ -17,7 +17,6 @@ pub mod dialog;
 pub mod editor_actions;
 pub mod edits;
 pub mod file_details;
-pub mod go_to_path;
 pub mod maven;
 pub mod file_tree;
 pub mod git_flow;
@@ -100,7 +99,6 @@ pub enum Popup {
     FindInPath,
     GoToLine,
     /// ⌘⇧G / Ctrl+Shift+G: a path typed in, to go to it inside the project on screen.
-    GoToPath,
     /// The headings of the Markdown file on screen (#42).
     Outline,
     Keymap,
@@ -430,8 +428,6 @@ pub struct App {
     pub settings_open_section: usize,
     /// The Maven tool window's state.
     pub maven: crate::app::maven::MavenState,
-    /// The path typed into Go to Path.
-    pub go_to_path: go_to_path::GoToPath,
     pub quick_open: search::QuickOpen,
     pub find_in_path: search::FindInPath,
     pub git_graph: git_graph::GitGraph,
@@ -590,7 +586,6 @@ impl App {
             ai_web: None,
             settings_open_section: 0,
             maven: Default::default(),
-            go_to_path: Default::default(),
             quick_open: Default::default(),
             find_in_path: Default::default(),
             git_graph: Default::default(),
@@ -2404,45 +2399,6 @@ impl App {
     }
 
     /// Ctrl+Shift+G: the path field, turned on the project on screen.
-    pub fn open_go_to_path(&mut self) {
-        let Some(id) = self.selected else { return };
-        let Some(root) = self.project(id).map(|p| p.url.clone()) else { return };
-        self.go_to_path.open(&root);
-        self.present(Popup::GoToPath);
-    }
-
-    /// Return: takes the path typed in — or the row picked — as this project's, and goes there.
-    pub fn commit_go_to_path(&mut self) {
-        let Some(id) = self.selected else { return };
-        let Some(root) = self.project(id).map(|p| p.url.clone()) else { return };
-        let typed = self.go_to_path.target();
-        self.dismiss_popup(true);
-        match go_to_path::resolve(&root, &typed) {
-            Some((relative, is_dir)) => {
-                if is_dir {
-                    self.reveal_go_to_path(id, &relative);
-                } else {
-                    self.open_file(id, relative, None);
-                }
-            }
-            None => {
-                self.show_toast(l("That path is not in this project", "这个路径不在当前项目里"));
-            }
-        }
-    }
-
-    /// A folder the path names: its ancestors opened and itself picked in the tree.
-    fn reveal_go_to_path(&mut self, id: ProjectId, path: &str) {
-        if path.is_empty() {
-            if let Some(p) = self.project_mut(id) {
-                p.tree_selected_id = None;
-            }
-            self.focus_tree();
-            return;
-        }
-        self.locate(id, path);
-    }
-
     pub fn locate_in_tree(&mut self) {
         let Some(id) = self.selected else { return };
         let url = self.project(id).map(|p| p.url.clone());

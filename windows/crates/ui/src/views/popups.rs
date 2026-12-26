@@ -51,7 +51,6 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                 }
                 let width = match popup {
                     Popup::QuickOpen => 660.0,
-                    Popup::GoToPath => 620.0,
                     Popup::FindInPath => 900.0,
                     Popup::GoToLine => 320.0,
                     Popup::Outline => 480.0,
@@ -64,7 +63,6 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                 let room = Rect::new((bounds.w - w) / 2.0, top, w, (bounds.h - top - 24.0).max(100.0));
                 match popup {
                     Popup::QuickOpen => quick_open(app, ui, platform, room),
-                    Popup::GoToPath => go_to_path(app, ui, platform, room),
                     Popup::FindInPath => find_in_path(app, ui, platform, room),
                     Popup::GoToLine => go_to_line(app, ui, platform, room),
                     Popup::Outline => outline(app, ui, platform, room),
@@ -133,106 +131,6 @@ fn header_field(ui: &mut Ui, platform: &mut dyn Platform, field: &mut TextField,
 }
 
 // MARK: - Search Everywhere / Go to File
-
-
-/// ⌘⇧G / Ctrl+Shift+G: a path typed in, the folders it could mean below it, Return going there.
-fn go_to_path(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rect) {
-    let t = ui.theme;
-    let header_h = t.s(50.0);
-    let row_h = t.s(24.0);
-    let pad = t.s(6.0);
-    let n = app.go_to_path.matches.len().min(8);
-    let list_h = if n == 0 { 0.0 } else { n as f32 * row_h + pad * 2.0 };
-    let rect = Rect::new(room.x, room.y, room.w, (header_h + 1.0 + list_h).min(room.h)).snapped(ui.painter.scale());
-    panel(ui, rect);
-
-    // The keys the field leaves to the list.
-    if ui.has_focus(ids::popup_field()) {
-        if let Some((key, mods)) = ui.key() {
-            let handled = match key {
-                Key::Down if mods.none() => {
-                    app.go_to_path.move_pick(1);
-                    true
-                }
-                Key::Up if mods.none() => {
-                    app.go_to_path.move_pick(-1);
-                    true
-                }
-                Key::Tab => {
-                    if let Some(root) = app.selected.and_then(|id| app.project(id)).map(|p| p.url.clone()) {
-                        app.go_to_path.complete(&root);
-                    }
-                    true
-                }
-                Key::Enter => {
-                    app.commit_go_to_path();
-                    true
-                }
-                Key::Escape => {
-                    app.dismiss_popup(true);
-                    true
-                }
-                _ => false,
-            };
-            if handled {
-                ui.consume();
-            }
-        }
-    }
-
-    let header = Rect::new(rect.x, rect.y, rect.w, header_h);
-    let cy = header.center().y;
-    let icon = t.s(15.0);
-    ui.icon(Icon::Folder, Rect::new(header.x + t.s(16.0), cy - icon / 2.0, icon, icon), t.text2);
-    let fx = header.x + t.s(16.0) + icon + t.s(10.0);
-    let field_rect = Rect::new(fx, cy - t.s(12.0), header.right() - t.s(16.0) - fx, t.s(24.0));
-    let outcome = header_field(ui, platform, &mut app.go_to_path.field, field_rect,
-                               &l("Path in this project — Tab completes, Return goes", "当前项目里的路径 — Tab 补全，回车跳转"), 15.0);
-    match outcome {
-        FieldOutcome::Changed => {
-            if let Some(root) = app.selected.and_then(|id| app.project(id)).map(|p| p.url.clone()) {
-                app.go_to_path.refresh(&root);
-            }
-        }
-        FieldOutcome::Submit => {
-            app.commit_go_to_path();
-            return;
-        }
-        FieldOutcome::Cancel => {
-            app.dismiss_popup(true);
-            return;
-        }
-        _ => {}
-    }
-
-    if n == 0 {
-        return;
-    }
-    ui.hline(rect.x, header.bottom(), rect.w, t.hairline);
-    for (i, name) in app.go_to_path.matches.iter().take(8).enumerate() {
-        let row = Rect::new(rect.x, header.bottom() + 1.0 + pad + i as f32 * row_h, rect.w, row_h);
-        let picked = i == app.go_to_path.picked;
-        if picked {
-            ui.round(row.inset_xy(t.s(6.0), 0.0), t.s(5.0), t.accent.alpha(if t.dark { 0.16 } else { 0.10 }));
-        }
-        let s_icon = t.s(11.0);
-        let folder = name.ends_with('/');
-        ui.icon(if folder { Icon::Folder } else { Icon::Document },
-                Rect::new(row.x + t.s(16.0), row.center().y - s_icon / 2.0, s_icon, s_icon), t.text3);
-        ui.label_with(Rect::new(row.x + t.s(34.0), row.y, row.w - t.s(48.0), row.h),
-                      name, t.font(12.0), if picked { t.text } else { t.text2 }, Align::Left, Overflow::EllipsisMiddle);
-        let hit = ui.interact(Id::new("go-to-path-row").with(i), row);
-        if hit.clicked {
-            app.go_to_path.field.set_text(name);
-            let root = app.selected.and_then(|id| app.project(id)).map(|p| p.url.clone());
-            if let Some(root) = root {
-                app.go_to_path.refresh(&root);
-            }
-            app.commit_go_to_path();
-            return;
-        }
-    }
-}
 
 fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rect) {
     let t = ui.theme;
@@ -322,7 +220,7 @@ fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
     }
     let placeholder = match scope {
         QuickOpenMode::All => l("Search files and actions", "搜索文件和操作"),
-        QuickOpenMode::Files => l("Go to file — try abbreviations like \"mavm\"", "查找文件 — 支持缩写，例如 mavm"),
+        QuickOpenMode::Files => l("Go to a file or folder — an abbreviation like \"mavm\", or a path", "查找文件或文件夹 — 支持缩写（例如 mavm），也可以粘贴路径"),
         QuickOpenMode::Actions => l("Find an action", "查找操作"),
         QuickOpenMode::Recent => l("Recent files", "最近的文件"),
         QuickOpenMode::Branches => l("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较"),
@@ -361,6 +259,7 @@ fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
             QuickOpenMode::Stashes if app.quick_open.is_indexing => l("Reading stashes…", "正在读取 stash…"),
             QuickOpenMode::Stashes if app.quick_open.field.text.is_empty() => l("No stashes", "没有 stash"),
             _ if app.quick_open.is_indexing => l("Indexing files…", "正在索引文件…"),
+            _ if app.quick_open.is_outside => l("This path is in none of the open projects", "这个路径不在已打开的项目里"),
             _ if app.quick_open.field.text.is_empty() => l("Type to search", "输入以搜索"),
             _ => l("Nothing found", "没有找到"),
         };
@@ -523,12 +422,43 @@ fn quick_row(app: &App, ui: &mut Ui, item: &QuickItem, rect: Rect, current: Opti
             let name = file_name(path);
             let x = rect.x + slot + gap;
             let font = t.font(13.0);
-            let nw = ui.text_width(name, font).ceil().min((right - x).max(0.0));
+            let nw = components::fuzzy_width(ui, name, positions, path.len() - name.len(), font).min((right - x).max(0.0));
             components::fuzzy_label(ui, Rect::new(x, rect.y, nw + 1.0, rect.h), name, positions, path.len() - name.len(), t.status(*kind), font, Overflow::EllipsisMiddle);
             let directory = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
             let dx = x + nw + gap;
             if !directory.is_empty() && right - dx > t.s(20.0) {
                 components::fuzzy_label(ui, Rect::new(dx, rect.y, right - dx - t.s(6.0), rect.h), directory, positions, 0, t.text3, t.font(11.5), Overflow::EllipsisMiddle);
+            }
+        }
+        QuickItem::Place { project, place } => {
+            if place.is_folder {
+                small_icon(ui, Icon::Folder, t.text2);
+            } else {
+                components::file_icon(ui, Rect::new(rect.x, rect.y, slot, rect.h), &place.path, 13.0);
+            }
+            let owner = app.project(*project).map(|p| p.name.as_str()).unwrap_or("");
+            let mut note = |ui: &mut Ui, text: &str| {
+                let w = ui.text_width(text, t.font(10.5)).ceil().min(t.s(140.0));
+                ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), text, t.font(10.5), t.text3, Align::Left, Overflow::Ellipsis);
+                right -= w + t.s(6.0);
+            };
+            if place.is_ignored {
+                note(ui, &l("Ignored", "已忽略"));
+            }
+            if Some(*project) != current && !place.path.is_empty() {
+                note(ui, owner);
+            }
+            let name = if place.path.is_empty() { owner } else { file_name(&place.path) };
+            let x = rect.x + slot + gap;
+            let font = t.font(13.0);
+            let offset = place.path.len().saturating_sub(name.len());
+            let nw = components::fuzzy_width(ui, name, &place.positions, offset, font).min((right - x).max(0.0));
+            let color = if place.is_ignored { t.text2 } else { t.text };
+            components::fuzzy_label(ui, Rect::new(x, rect.y, nw + 1.0, rect.h), name, &place.positions, offset, color, font, Overflow::EllipsisMiddle);
+            let directory = place.path.rsplit_once('/').map_or("", |(directory, _)| directory);
+            let dx = x + nw + gap;
+            if !directory.is_empty() && right - dx > t.s(20.0) {
+                components::fuzzy_label(ui, Rect::new(dx, rect.y, right - dx - t.s(6.0), rect.h), directory, &place.positions, 0, t.text3, t.font(11.5), Overflow::EllipsisMiddle);
             }
         }
         QuickItem::Action { title, english, shortcut, icon, .. } => {
@@ -561,7 +491,7 @@ fn quick_row(app: &App, ui: &mut Ui, item: &QuickItem, rect: Rect, current: Opti
             let font = t.font(13.0);
             let current_label = l("current", "当前");
             let cw = if r.is_head { ui.text_width(&current_label, t.font_w(10.5, Weight::Semibold)).ceil() + gap } else { 0.0 };
-            let nw = ui.text_width(&r.short_name, font).ceil().min((right - x - cw).max(0.0));
+            let nw = components::fuzzy_width(ui, &r.short_name, positions, 0, font).min((right - x - cw).max(0.0));
             components::fuzzy_label(ui, Rect::new(x, rect.y, nw + 1.0, rect.h), &r.short_name, positions, 0, t.text, font, Overflow::EllipsisMiddle);
             if r.is_head {
                 ui.label(Rect::new(x + nw + gap, rect.y, cw, rect.h), &current_label, t.font_w(10.5, Weight::Semibold), t.added);
@@ -596,7 +526,7 @@ fn quick_row(app: &App, ui: &mut Ui, item: &QuickItem, rect: Rect, current: Opti
             let x = rect.x + slot + gap;
             let font = t.font(13.0);
             let title = entry.title();
-            let nw = ui.text_width(title, font).ceil().min((right - x).max(0.0));
+            let nw = components::fuzzy_width(ui, title, positions, 0, font).min((right - x).max(0.0));
             components::fuzzy_label(ui, Rect::new(x, rect.y, nw + 1.0, rect.h), title, positions, 0, t.text, font, Overflow::Ellipsis);
             let mut parts = Vec::new();
             if let Some(b) = entry.branch() {

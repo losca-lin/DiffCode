@@ -626,9 +626,6 @@ enum DebugHooks {
         case "files": store.focusTree()
         case "sidebar": store.toggleSidebar()
         case "locate": store.locateInTree()
-        case "gotopath":
-            // "gotopath:linksight-ws-dao/target/x.jar": what ⌘⇧G does with the text typed.
-            store.goToPath(argument)
         case "expand": store.currentProject?.treeExpanded.insert(argument)
         case "tree":
             // "tree:app/src/Main.kt" selects a file row, as a click would.

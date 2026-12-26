@@ -209,10 +209,6 @@ extension AppStore {
             },
             AppCommand(id: "git.refresh", title: L("Refresh", "刷新"), symbol: "arrow.clockwise", group: .file,
                        key: "r", modifiers: .command) { [weak self] in self?.refreshCurrent() },
-            // A Maven project's modules, goals and dependencies, in a window of their own — IntelliJ's Maven window.
-            AppCommand(id: "maven.window", title: L("Maven Tool Window", "Maven 工具窗口"), symbol: "m.square", group: .file,
-                       key: "m", modifiers: [.command, .option],
-                       isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.openMavenWindow() },
             // The name the project on screen goes by in DiffCode (#127); its folder keeps its own.
             AppCommand(id: "project.rename", title: L("Rename Project…", "重命名项目…"), symbol: "pencil", group: .file,
                        isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.renameCurrentProject() },
@@ -351,10 +347,6 @@ extension AppStore {
                        key: "a", modifiers: [.command, .shift]) { [weak self] in self?.showQuickOpen(.actions) },
             AppCommand(id: "nav.recent", title: L("Recent Files", "最近的文件"), symbol: "clock", group: .navigate,
                        key: "e", modifiers: .command) { [weak self] in self?.showQuickOpen(.recent) },
-            // Finder's ⌘⇧G, for the project on screen: type a path, land on it.
-            AppCommand(id: "file.goToPath", title: L("Go to Path…", "前往路径…"), symbol: "arrow.turn.down.right", group: .navigate,
-                       key: "g", modifiers: [.command, .shift],
-                       isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.present(.goToPath) },
             AppCommand(id: "nav.line", title: L("Go to Line…", "跳转到行…"), symbol: "arrow.right.to.line", group: .navigate,
                        key: "l", modifiers: .command) { [weak self] in
                 guard let self, self.viewer.isTextDocument else { return }
