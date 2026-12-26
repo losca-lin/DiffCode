@@ -7,7 +7,6 @@ enum Popup: Equatable {
     case findInPath
     case goToLine
     /// A path typed in, to go to it in this project (⌘⇧G).
-    case goToPath
     /// The headings of the Markdown file on screen (#42).
     case outline
     case keymap
@@ -179,6 +178,12 @@ final class AppStore {
     @ObservationIgnored var undoStack: [UndoItem] = []
     /// One edit at a time: a second click while git is still working is ignored.
     @ObservationIgnored var isApplyingEdit = false
+    /// What it does is taking one back.
+    var isUndoing = false
+    /// Files being copied over those of the other side of a comparison (#201).
+    var overwriting: OverwritingProgress?
+    /// Closing or quitting was asked for meanwhile: told once that is over whether nothing is left to be said in the window.
+    @ObservationIgnored var afterOverwriting: ((Bool) -> Void)?
     /// The last tick on a new file being carried out (`setTracked`): the next one waits for it.
     @ObservationIgnored var trackingWork: Task<Void, Never>?
     @ObservationIgnored weak var window: NSWindow?
@@ -254,6 +259,21 @@ final class AppStore {
     }
 
     func project(_ id: UUID) -> Project? { projects.first { $0.id == id } }
+
+    /// The innermost project that holds `path`, a whole one on this computer or on `target`, and the path in it.
+    func projectHolding(_ path: String, on target: SSHTarget?) -> (project: Project, path: String)? {
+        func search(_ path: String, _ root: (Project) -> String) -> (project: Project, path: String)? {
+            projects.filter { $0.url.sshTarget == target }
+                .compactMap { project in TypedPath.below(root(project), path).map { (project, $0) } }
+                .min { a, b in a.1.utf8.count != b.1.utf8.count ? a.1.utf8.count < b.1.utf8.count : a.0.id == selectedProjectID }
+        }
+        if let found = search(path, { $0.url.remotePath }) { return found }
+        guard target == nil else { return nil }
+        // By way of a link: /tmp/shop is /private/tmp/shop. One the path itself ends with is not followed.
+        let url = URL(fileURLWithPath: path)
+        let real = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent)
+        return search(real.path) { $0.url.resolvingSymlinksInPath().path }
+    }
 
     // MARK: Lifecycle
 
@@ -357,6 +377,8 @@ final class AppStore {
         reorderTask?.cancel()
         autoFetcher.stop()
         toastWork?.cancel()
+        // What was replaced where there is no Trash is kept until now (#201).
+        if isComparisonWindow { undoStack.forEach { $0.discard() } }
     }
 
     /// The app came to the front or went to the back, or the window was covered or uncovered. Periodic work runs
@@ -1420,76 +1442,6 @@ final class AppStore {
     }
 
     /// ⌥F1: select the file on screen in the tree, with its folders opened and scrolled into view.
-    /// ⌘⇧G: a path typed in, taken as inside the project on screen. A folder is revealed in the tree, a file opens in
-    /// the viewer; anything outside the project is refused — the scope the fork asked for.
-    func goToPath(_ raw: String) {
-        guard let project = currentProject else { return }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        guard !trimmed.isEmpty else { return }
-        let expanded = (trimmed as NSString).expandingTildeInPath
-        let untyped = expanded.hasPrefix("/")
-            ? URL(fileURLWithPath: expanded)
-            : project.url.appendingPathComponent(expanded)
-        let root = project.url.standardizedFileURL.path
-        let target = untyped.standardizedFileURL
-        guard target.path == root || target.path.hasPrefix(root + "/") else {
-            showToast(L("That path is outside this project", "这个路径不在当前项目里"))
-            return
-        }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) else {
-            showToast(L("There is no such path in this project", "当前项目里没有这个路径"))
-            return
-        }
-        let relative = target.path == root ? "" : String(target.path.dropFirst(root.count + 1))
-        if isDirectory.boolValue {
-            goToFolder(relative, in: project)
-        } else {
-            openFile(in: project, path: relative, line: nil)
-            // …and find it in the tree, which is the point of going to a path: the file opens, the tree catches up with
-            // it (an ignored file included, with the switch turned on when that is what hides it).
-            locate(relative, in: project)
-        }
-    }
-
-    /// Reveals a folder in the tree: its ancestors opened, the folder itself picked.
-
-    /// Reveals a path in the tree. The index is not asked whether it knows the path: an ignored file, or one in a folder
-    /// that is not listed yet, is still a row the tree can be taken to. The folders above are opened, the row is picked
-    /// and scrolled to, and picked again once the listing that includes ignored files comes back.
-    @discardableResult
-    func revealIncludingIgnored(_ path: String, in project: Project, flash: Bool) -> Bool {
-        // The tree may be behind the Changes tab or hidden: bring it up first, or there is nothing to look at.
-        showTree()
-        if project.revealInTree(path, flash: flash) { return true }
-        // An ignored path is only listed while that switch is on; turn it on when the index says this one is ignored.
-        if !settings.showIgnoredFiles, project.treeIndex?.isIgnoredPath(path) == true {
-            toggleIgnoredFiles()
-        }
-        for directory in FileTree.ancestors(of: path) { project.treeExpanded.insert(directory) }
-        let id = TreeRow.fileID(path)
-        project.treeSelectedID = id
-        project.treeRevealToken += 1
-        if flash { project.treeFlashID = id }
-        project.pendingRevealPath = path
-        return true
-    }
-
-    func goToFolder(_ path: String, in project: Project) {
-        if path.isEmpty {
-            project.treeSelectedID = nil
-            project.treeRevealToken += 1
-            focusTree()
-            return
-        }
-        if revealIncludingIgnored(path, in: project, flash: true) {
-            if project.treeSelectedID == TreeRow.fileID(path) { focusTree() }
-        } else {
-            showToast(L("That folder is not in the working tree", "这个文件夹不在当前工作区里"))
-        }
-    }
-
     func locateInTree() {
         guard let project = currentProject else { return }
         guard let path = viewer.request.flatMap({ $0.root == project.url ? $0.path : nil }) else {

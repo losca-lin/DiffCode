@@ -3,6 +3,7 @@
 //! files and processes, so all of it is developed and tested on any machine.
 
 pub mod lang;
+pub mod typed_path;
 pub mod util;
 pub mod text_codec;
 pub mod git;
@@ -14,6 +15,7 @@ pub mod script;
 pub mod ssh;
 pub mod host;
 pub mod remote;
+pub mod remote_address;
 pub mod remote_config;
 pub mod syntax;
 pub mod markdown;
@@ -43,6 +45,7 @@ pub mod commit_places;
 pub mod annotations;
 pub mod compared_files;
 pub mod folder_comparison;
+pub mod overwriting;
 pub mod fuzzy;
 pub mod code_blocks;
 pub mod watcher;

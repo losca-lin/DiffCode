@@ -363,8 +363,6 @@ pub fn default_commands(app: &App) -> Vec<Command> {
             .key(Char('a'), CTRL_SHIFT),
         Command::new("nav.recent", l("Recent Files", "最近的文件"), Icon::History, Navigate, |a| a.show_quick_open(QuickOpenMode::Recent))
             .key(Char('e'), CTRL),
-        Command::new("file.goToPath", l("Go to Path…", "前往路径…"), Icon::Folder, Navigate, |a| a.open_go_to_path())
-            .key(Char('g'), CTRL_SHIFT),
         Command::new("nav.line", l("Go to Line…", "跳转到行…"), Icon::ArrowRight, Navigate, |a| a.show_go_to_line()).key(Char('g'), CTRL),
         Command::new("nav.outline", l("Markdown Outline…", "Markdown 大纲…"), Icon::TextBulletListTree, Navigate, |a| a.show_outline()).key(F(12), CTRL),
         Command::new("nav.find", l("Find in File…", "在文件中查找…"), Icon::Search, Navigate, |a| a.show_find()).key(Char('f'), CTRL),
@@ -684,13 +682,15 @@ pub fn handle_shortcuts(app: &mut App, ui: &mut Ui) {
     let in_text = ui.focus_is_text();
     let in_editor = app.viewer_has_focus() && app.viewer.canvas.editor.is_some();
     match (key, mods) {
-        // In text, Ctrl+Z is the text's own; in the editor, its undo first, then the last rollback or delete.
+        // In text, Ctrl+Z is the text's own; in the editor, its undo first, then the last rollback or delete. Of two files
+        // compared the one just replaced comes back first.
         (Key::Char('z'), CTRL) => {
-            if in_text || (in_editor && app.viewer.canvas.can_undo()) {
+            let undoes_overwriting = app.undoes_overwriting();
+            if in_text || (in_editor && !undoes_overwriting && app.viewer.canvas.can_undo()) {
                 return;
             }
             ui.consume();
-            if app.is_comparison_window() {
+            if app.compares_texts() && !undoes_overwriting {
                 return;
             }
             app.undo_in_context();

@@ -913,15 +913,6 @@ fn render_app(args: &[String], out: &str, dark: bool) {
         Some("graph") => app.toggle_git_graph(),
         // The floor plans, as the layout button opens them (for looking at the switches).
         Some("layout") => app.layout_picker = Some(diffcode_ui::geom::Rect::new(0.0, 0.0, 0.0, 0.0)),
-        Some("gotopath") => {
-            app.open_go_to_path();
-            if let Some(prefix) = flag("--gopath") {
-                app.go_to_path.field.set_text(&prefix);
-                if let Some(root) = app.selected.and_then(|id| app.project(id)).map(|p| p.url.clone()) {
-                    app.go_to_path.refresh(&root);
-                }
-            }
-        }
         Some("maven") => {
             app.toggle_maven();
             // For looking at the underline without a Maven to run: `--maven-run running|ok|failed`.

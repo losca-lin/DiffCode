@@ -109,8 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
     }
 
-    /// Folders dropped on the Dock icon and opened with DiffCode in Finder join the main window's list; a
-    /// `diffcode://` link (the `diffcode` command) opens a folder in a window of its own, or the main window.
+    /// Folders dropped on the Dock icon and opened with DiffCode in Finder join the main window's list, and a file opens
+    /// there; two files are compared, in a window of their own. A `diffcode://` link (the `diffcode` command) opens a
+    /// folder in a window of its own, or the main window, or compares.
     func application(_ application: NSApplication, open urls: [URL]) {
         var files: [URL] = []
         for url in urls {
@@ -126,6 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         guard !files.isEmpty else { return }
+        if let pair = ComparedFiles.openedTogether(files) {
+            if launched { compare(pair) } else { pendingComparisons.append(pair) }
+            return
+        }
         if launched { mainStore.addProjects(files) } else { pendingURLs += files }
         window?.makeKeyAndOrderFront(nil)
     }
@@ -168,6 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !quitConfirmed else { return .terminateNow }
         // Asked again while the writes to other computers are being waited for: the wait asks when it ends.
         guard remoteWritesWait == nil else { return .terminateCancel }
+        // Files are not left half copied.
+        if let store = stores.first(where: \.isOverwriting) {
+            store.waitForOverwriting(L("\(appName) quits once the files are copied", "文件复制完就退出 \(appName)")) { [weak self] goesOn in
+                if goesOn { NSApp.terminate(nil) } else { self?.relaunchAfterQuit = false }
+            }
+            return .terminateCancel
+        }
         // Typing not yet written goes to the file; if it cannot (or could not, in a file left since), ask rather than
         // lose it. Every window's; the question goes to the first window that has some.
         var unsaved: [DialogRequest.Item] = []
@@ -306,11 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func undoTypingOrEdit(_ sender: Any?) {
         if let manager = textUndoManager {
             if manager.canUndo { manager.undo() }
-        } else if let canvas = editingCanvas, canvas.canUndoTyping {
+        } else if let canvas = editingCanvas, canvas.canUndoTyping, !store.undoesOverwriting {
             // Typing in the diff, and changes rolled back there.
             store.viewer.markdownView?.textView.commitComposition()
             canvas.undoTyping()
-        } else {
+        } else if !store.comparesTexts || store.undoesOverwriting {
             store.undoEdit()
         }
     }
@@ -482,13 +494,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// `diffcode a b` in a terminal (#198): two folders of this Mac, or two files.
+    /// `diffcode a b` in a terminal (#198): two folders of this Mac, or two files; and two files opened in Finder.
     private func compare(_ pair: [URL]) {
         let areFolders = pair.allSatisfy { url in
             var isDirectory: ObjCBool = false
             return url.isFileURL && FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
         }
         if areFolders { openFolderComparison(of: pair) } else { openTextComparison(of: pair) }
+        #if DEBUG || DIF_HOOKS
+        if DebugHooks.staysBehind { return }
+        #endif
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -559,6 +574,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self, let sender else { return }
             self.closeAgreed.insert(ObjectIdentifier(sender))
             sender.close()
+        }
+        if store.isOverwriting {
+            store.waitForOverwriting(L("The window closes once the files are copied", "文件复制完就关闭窗口")) { [weak sender] in if $0 { sender?.performClose(nil) } }
+            return false
         }
         let unsaved = unsavedTexts(in: store)
         if !unsaved.isEmpty {
@@ -830,9 +849,9 @@ extension AppDelegate: NSMenuItemValidation {
         // ⌘Z typed into a terminal is the terminal's, and not a request to change files.
         if store.terminals.focusedID != nil { return false }
         if let manager = textUndoManager { return manager.canUndo }
-        if let canvas = editingCanvas, canvas.canUndoTyping { return true }
-        guard store.canUndoEdit else { return false }
-        item.title = L("Undo Rollback / Delete", "撤销回滚 / 删除")
+        if let canvas = editingCanvas, canvas.canUndoTyping, !store.undoesOverwriting { return true }
+        guard store.canUndoEdit, !store.comparesTexts || store.undoesOverwriting else { return false }
+        item.title = store.isComparisonWindow ? L("Undo Replacing Files", "撤销覆盖") : L("Undo Rollback / Delete", "撤销回滚 / 删除")
         return true
     }
 }
