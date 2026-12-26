@@ -45,7 +45,13 @@ public enum Edition: Sendable {
     static let tooltipDelay = 600
 
     static func registerDefaults() {
-        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": tooltipDelay])
+        UserDefaults.standard.register(defaults: [
+            "NSInitialToolTipDelay": tooltipDelay,
+            // The first versions of macOS 26 watch the text being typed in for something to fill in, such as a code that came by
+            // message, and that has slowed apps with a terminal down until they could not be used; Ghostty and Zed turned it off this
+            // way too (#207). It is for them only: 26.7.3 and 27.0.1 do the same with and without this setting.
+            "NSAutoFillHeuristicControllerEnabled": false,
+        ])
     }
 }
 

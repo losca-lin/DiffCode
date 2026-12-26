@@ -111,7 +111,7 @@ struct RootView: View {
                             .zIndex(6)
                     }
                 }
-            } else {
+            } else if store.hasStarted {
                 WelcomeView().placed(in: viewerRect)
             }
             if !store.terminals.isMaximized {

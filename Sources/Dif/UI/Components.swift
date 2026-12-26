@@ -760,13 +760,11 @@ private struct RowMenuCatcher: NSViewRepresentable {
         private func beginDrag(_ urls: [URL], event: NSEvent, from point: NSPoint) {
             let items = urls.enumerated().map { index, url -> NSDraggingItem in
                 let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-                let icon = NSWorkspace.shared.icon(forFile: url.path)
-                let size = NSSize(width: 32, height: 32)
-                icon.size = size
+                let icon = FileIcon.picture(of: url)
                 // Fanned out a little, so several files look like several.
                 let offset = CGFloat(min(index, 4)) * 4
-                item.setDraggingFrame(NSRect(x: point.x - 16 + offset, y: point.y - 16 + offset, width: size.width, height: size.height),
-                                      contents: icon)
+                item.setDraggingFrame(NSRect(x: point.x - icon.size.width / 2 + offset, y: point.y - icon.size.height / 2 + offset,
+                                             width: icon.size.width, height: icon.size.height), contents: icon)
                 return item
             }
             RowDrag.current = (list, urls)
@@ -995,6 +993,23 @@ struct FileIcon: View {
             .font(.ui(size: size))
             .foregroundStyle(Color(NSColor(hex: entry.1)))
             .frame(width: UI.s(size + 5), height: UI.s(size + 4))
+    }
+
+    /// The same, large, for a file or a folder that is dragged. The icons Finder shows come from a service of macOS that can be slow
+    /// to answer, and a click that slips a little would have the window wait for it (#207).
+    static func picture(of url: URL) -> NSImage {
+        let entry = url.hasDirectoryPath ? ("folder.fill", 0x7C9CCB) : table[url.pathExtension.lowercased()] ?? ("doc.fill", 0x8C93A1)
+        guard let shape = NSImage(systemSymbolName: entry.0, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 24, weight: .regular)) else { return NSImage() }
+        let color = NSColor(hex: entry.1)
+        // Its shape filled with the color, as in the lists: given a color of its own to draw with, the letter of an icon like
+        // Kotlin's got that color as well, and only a square was left.
+        return NSImage(size: shape.size, flipped: false) { bounds in
+            shape.draw(in: bounds)
+            color.set()
+            bounds.fill(using: .sourceAtop)
+            return true
+        }
     }
 }
 

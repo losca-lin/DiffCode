@@ -891,7 +891,7 @@ impl App {
     }
 
     /// Runs what finished in the background and what models asked for. Returns when something next wants to run.
-    fn tick(&mut self) -> Option<Instant> {
+    pub(crate) fn tick(&mut self) -> Option<Instant> {
         Jobs::run(self, |a| &mut a.jobs);
         self.ask_next();
         self.tick_updates();
@@ -1037,7 +1037,7 @@ impl App {
             }
             // Typing in the preview tab keeps it open (#120); each tab comes back scrolled where it was left.
             ViewerEvent::Edited => self.pin_preview(),
-            ViewerEvent::Left(request, origin) => self.note_tab_origin(&request, origin),
+            ViewerEvent::Left(request, place) => self.note_tab_place(&request, place),
         }
     }
 

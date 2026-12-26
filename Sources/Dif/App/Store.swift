@@ -165,6 +165,8 @@ final class AppStore {
     var isFullScreen = false
     /// The App Store edition found no git it may run (the developer tools are not installed).
     var gitMissing = false
+    /// What this window is for has been read: before that, no projects does not mean there are none.
+    private(set) var hasStarted = false
     /// The question on screen, while `popup == .dialog`.
     var dialog: DialogRequest?
     /// A question was asked while the Git graph was open (#84): the graph stays under it, and comes back when it is
@@ -263,7 +265,7 @@ final class AppStore {
         viewer.onExportMarkdown = { [weak self] format in self?.presentMarkdownExport(format) }
         // Typing in the preview tab keeps it open (#120); each tab comes back scrolled where it was left.
         viewer.onEdit = { [weak self] in self?.pinPreview() }
-        viewer.onLeave = { [weak self] request, origin in self?.noteTabOrigin(request, origin) }
+        viewer.onLeave = { [weak self] request, place in self?.noteTabPlace(request, place) }
         FileDetails.onArrive = { [weak self] _ in self?.detailsArrived += 1 }
         quickOpen.store = self
         finder.store = self
@@ -297,6 +299,7 @@ final class AppStore {
     // MARK: Lifecycle
 
     func bootstrap() {
+        defer { hasStarted = true }
         gitMissing = !Git.isAvailable
         // Two texts (#135): no projects, no terminals, nothing to fetch.
         guard !comparesTexts else { return viewer.compareTexts() }
