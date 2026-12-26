@@ -201,9 +201,10 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
     /// The room left of the text for the bars that mark changes, and at least this much on its right.
     static let margin: CGFloat = 28
 
-    /// Puts the column of text in the middle of the view, no wider than reads well.
+    /// Puts the column of text in the middle of the view, no wider than reads well. SwiftUI takes all the room from a view
+    /// while it puts it in its place: the text is not laid out for that.
     private func placeColumn() {
-        guard let container = textContainer else { return }
+        guard let container = textContainer, bounds.width > 1 else { return }
         let column = max(120, min(metrics.maxWidth, bounds.width - Self.margin * 2))
         let inset = NSSize(width: max(Self.margin, ((bounds.width - column) / 2).rounded(.down)), height: 30)
         if textContainerInset != inset { textContainerInset = inset }
@@ -232,8 +233,20 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
 
     // MARK: Text
 
-    /// The source.
+    /// The source; where the page is only read, without what is too long for it (`excerpt`).
     var source: String { storage.string }
+
+    /// What the text to come next leaves out: set just before that text, and never for a page that is typed in.
+    var excerpt: MarkdownExcerpt? {
+        didSet { images.data = excerpt?.data ?? [:] }
+    }
+
+    /// What is copied (or dragged out) is the file's text, also where the page holds less of it.
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, let excerpt else { return super.writeSelection(to: pasteboard, type: type) }
+        let page = storage.string as NSString
+        return pasteboard.setString(selectedRanges.map { excerpt.whole($0.rangeValue, of: page) }.joined(separator: "\n"), forType: .string)
+    }
 
     /// Shows a new document.
     /// - Parameter revision: the commit the document is the version of, whose pictures it shows; nil for the
@@ -1763,9 +1776,11 @@ final class MarkdownView: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(theme: MarkdownTheme, metrics: MarkdownMetrics) {
+    /// - Parameter width: how wide the view is going to be, if that is known: text it gets before it has its place is laid out
+    ///   for that width at once, and not a second time.
+    init(theme: MarkdownTheme, metrics: MarkdownMetrics, width: CGFloat = 0) {
         textView = MarkdownTextView(theme: theme, metrics: metrics)
-        super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        super.init(frame: NSRect(x: 0, y: 0, width: width > 1 ? width : 600, height: 400))
         scrollView.drawsBackground = true
         scrollView.backgroundColor = theme.background
         scrollView.borderType = .noBorder
