@@ -861,6 +861,10 @@ fn render_app(args: &[String], out: &str, dark: bool) {
     if let Some(folders) = named("--compare-folders") {
         app.open_folder_comparison(folders);
     }
+    // What Codex did to a file (#206): `--codex-turns <project> <path in it>`, its records in `CODEX_HOME`.
+    if let Some([root, path]) = named("--codex-turns").and_then(|named| <[PathBuf; 2]>::try_from(named).ok()) {
+        app.open_codex_turns(root, path.to_string_lossy().into_owned());
+    }
     // A file in a window of its own: `--file <path>`.
     if let Some(file) = flag("--file") {
         app.open_file_window(diffcode_ui::app::file_window::SingleFile::new(PathBuf::from(file)));
@@ -1187,7 +1191,7 @@ fn render_app(args: &[String], out: &str, dark: bool) {
 fn main() {
     use diffcode_ui::app::launch::{self, Launch, Shares};
     use diffcode_ui::app::settings::Settings;
-    use diffcode_ui::app::App;
+    use diffcode_ui::app::{codex_turns, App};
     use diffcode_ui::platform::Program as _;
 
     let args: Vec<String> = std::env::args().collect();
@@ -1215,7 +1219,7 @@ fn main() {
     let shares = Shares::of(&args[1..], cwd.as_deref());
     shares.hand_out();
     let launch = launch::decide(&shares.own, cwd.as_deref(), env_path("USERPROFILE").as_deref(), &inside, depth);
-    let (mut single, mut file, mut handed, mut texts, mut folders) = (None, None, Vec::new(), None, None);
+    let (mut single, mut file, mut handed, mut texts, mut folders, mut codex) = (None, None, Vec::new(), None, None, None);
     let instance = match launch {
         Launch::Single(repository) => {
             let Some(instance) = win::single_window(repository.key(), relaunch) else { return };
@@ -1225,6 +1229,11 @@ fn main() {
         Launch::File(named) => {
             let Some(instance) = win::single_window(named.key(), relaunch) else { return };
             file = Some(named);
+            instance
+        }
+        Launch::CodexTurns(root, path) => {
+            let Some(instance) = win::single_window(codex_turns::key(&root, &path), relaunch) else { return };
+            codex = Some((root, path));
             instance
         }
         Launch::Main(paths) => {
@@ -1261,6 +1270,9 @@ fn main() {
     if let Some(named) = file {
         app.open_file_window(named);
     }
+    if let Some((root, path)) = codex {
+        app.open_codex_turns(root, path);
+    }
     if shares.cut {
         app.say_files_were_left_out();
     }
@@ -1278,7 +1290,7 @@ fn main() {
 fn main() {
     use diffcode_ui::app::launch::{self, Launch, Shares};
     use diffcode_ui::app::settings::Settings;
-    use diffcode_ui::app::App;
+    use diffcode_ui::app::{codex_turns, App};
     use diffcode_ui::platform::Program as _;
     use linux::instance::{Instance, Message};
 
@@ -1308,7 +1320,7 @@ fn main() {
     let depth = Settings::load(&dir.join("settings.ini")).scan_depth as usize;
     let shares = Shares::of(&args[1..], cwd.as_deref());
     shares.hand_out();
-    let (mut single, mut file, mut handed, mut texts, mut folders) = (None, None, Vec::new(), None, None);
+    let (mut single, mut file, mut handed, mut texts, mut folders, mut codex) = (None, None, Vec::new(), None, None, None);
     let instance = match launch::decide(&shares.own, cwd.as_deref(), home.as_deref(), &inside, depth) {
         Launch::Single(repository) => {
             let name = format!("folder-{:016x}", repository.key());
@@ -1320,6 +1332,12 @@ fn main() {
             let name = format!("file-{:016x}", named.key());
             let Some(instance) = Instance::take(&name, relaunch, &Message::new(Vec::new())) else { return };
             file = Some(named);
+            Some(instance)
+        }
+        Launch::CodexTurns(root, path) => {
+            let name = format!("codex-{:016x}", codex_turns::key(&root, &path));
+            let Some(instance) = Instance::take(&name, relaunch, &Message::new(Vec::new())) else { return };
+            codex = Some((root, path));
             Some(instance)
         }
         Launch::Main(paths) => {
@@ -1354,6 +1372,9 @@ fn main() {
     }
     if let Some(named) = file {
         app.open_file_window(named);
+    }
+    if let Some((root, path)) = codex {
+        app.open_codex_turns(root, path);
     }
     if shares.cut {
         app.say_files_were_left_out();
