@@ -1,11 +1,11 @@
 ﻿; The Windows installer, built with Inno Setup 6 by .github/workflows/windows.yml:
-;   ISCC /DAppVersion=0.66.0 /DAppBuild=127 windows\installer\DiffCode.iss
+;   ISCC /DAppVersion=0.67.0 /DAppBuild=128 windows\installer\DiffCode.iss
 ; after, in windows\, `cargo build -p diffcode --release` and `python installer\notices.py target\THIRD-PARTY-NOTICES.txt`.
 ;
 ; It installs for the current user (no administrator prompt) into %LOCALAPPDATA%\Programs\DiffCode, with a Start
 ; menu entry and, if asked, a desktop shortcut; /ALLUSERS on the command line installs for everyone instead.
 ; A folder opens in a DiffCode window of its own from Explorer's address bar (DiffCode), its context menu and a
-; terminal (DiffCode [folder]), a text or code file in the main window from its Open with, as installed below.
+; terminal (DiffCode [folder]), a text or code file in one too from its Open with, as installed below.
 ; Settings live in %APPDATA%\DiffCode and stay when DiffCode is uninstalled, as they do on the Mac.
 
 #ifndef AppVersion

@@ -20,12 +20,13 @@ use std::sync::Arc;
 use diffcode_ui::geom::{Point, Size};
 use diffcode_ui::input::{Event, Key, Modifiers, MouseButton};
 use diffcode_ui::paint::CursorIcon;
-use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Note, Platform, Program, Thumbnailer, Waker, WindowCommand, WindowPlace};
+use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Note, OpeningSize, Platform, Program, Thumbnailer, Waker, WindowCommand, WindowPlace};
 use diffcode_ui::text_field::Clipboard;
 use diffcode_ui::ui::{Id, Ui, UiState};
 
 use gtk::gdk;
 use gtk::glib;
+use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use paint::{LinuxBackend, LinuxPainter};
 
@@ -89,7 +90,8 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
     if let Some(icon) = decode_icon(paint::APP_ICON_PNG) {
         window.set_icon(Some(&icon));
     }
-    let geometry = gdk::Geometry::new(720, 480, 0, 0, 0, 0, 0, 0, 0.0, 0.0, gdk::Gravity::NorthWest);
+    let (least_width, least_height) = program.least_size();
+    let geometry = gdk::Geometry::new(least_width, least_height, 0, 0, 0, 0, 0, 0, 0.0, 0.0, gdk::Gravity::NorthWest);
     window.set_geometry_hints(Some(&area), Some(&geometry), gdk::WindowHints::MIN_SIZE);
 
     let waker = start_waker(&area);
@@ -98,12 +100,9 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
     let notes = {
         let (window, area, clicked) = (window.clone(), area.clone(), clicked.clone());
         notify::Notes::new(move |note, token| {
-            if let Some(token) = token {
-                window.set_startup_id(&token);
-            }
             clicked.borrow_mut().push(note);
             area.queue_draw();
-            window.present();
+            bring_forward(&window, token.as_deref());
         })
     };
     let platform = LinuxPlatform {
@@ -144,14 +143,23 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
         held: held.clone(),
     }));
 
-    if let Some(p) = shell.borrow().program.window_placement() {
+    let (placement, size) = {
+        let program = &shell.borrow().program;
+        (program.window_placement(), program.window_size())
+    };
+    if let Some(p) = placement {
         window.move_(p.x, p.y);
         window.resize(p.width.max(720), p.height.max(480));
         if p.maximized {
             window.maximize();
         }
     } else {
-        window.set_default_size(1280, 820);
+        // GTK sizes windows in its own units, without the frame the system may put around them.
+        let (OpeningSize::Content(width, height) | OpeningSize::Whole(width, height)) = size;
+        let (most_wide, most_high) = room_for_a_window();
+        let (width, height) = (width.min(most_wide).max(least_width), height.min(most_high).max(least_height));
+        window.set_default_size(width, height);
+        shell.borrow_mut().program.window_opened((width, height));
     }
 
     connect_input(&area, &window, &im_context, &queue, &ime_enabled, &held, &shell);
@@ -170,14 +178,11 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
     if let Some(instance) = &instance {
         let (window, area) = (window.clone(), area.clone());
         instance.listen(move |message| {
-            if let Some(startup) = &message.startup {
-                window.set_startup_id(startup);
-            }
-            if let Some(folder) = message.folder {
-                handed.borrow_mut().push(folder);
+            if !message.paths.is_empty() {
+                handed.borrow_mut().extend(message.paths);
                 area.queue_draw();
             }
-            window.present();
+            bring_forward(&window, message.startup.as_deref());
         });
     }
     gtk::main();
@@ -575,6 +580,31 @@ fn thumbnail_png(bytes: &[u8], pixels: u32) -> Option<Vec<u8>> {
 fn decode_icon(png: &[u8]) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from(png));
     gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, None::<&gtk::gio::Cancellable>).ok()
+}
+
+/// Brings the window to the front. `token`: the desktop's leave to do so, had by the program the user comes from.
+fn bring_forward(window: &gtk::Window, token: Option<&str>) {
+    if let Some(token) = token {
+        let display = window.display();
+        // On Wayland `set_startup_id` does nothing in older versions of GTK (Ubuntu 22.04's). The call for it there is
+        // looked up, as GTK need not have been built for Wayland.
+        type SetToken = unsafe extern "C" fn(*mut gdk::ffi::GdkDisplay, *const std::ffi::c_char);
+        let set_token = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"gdk_wayland_display_set_startup_notification_id".as_ptr()) };
+        match std::ffi::CString::new(token) {
+            Ok(token) if display.type_().name() == "GdkWaylandDisplay" && !set_token.is_null() => unsafe {
+                std::mem::transmute::<*mut libc::c_void, SetToken>(set_token)(display.to_glib_none().0, token.as_ptr());
+            },
+            _ => window.set_startup_id(token),
+        }
+    }
+    window.present();
+}
+
+/// How large a window can be to be on screen as a whole. Some of the height is left over: for its title, which GTK does
+/// not count, and for the desktop's bar, which GTK does not know of on Wayland (GNOME's two take 69 points).
+fn room_for_a_window() -> (i32, i32) {
+    let monitor = gdk::Display::default().and_then(|d| d.primary_monitor().or_else(|| d.monitor(0)));
+    monitor.map_or((i32::MAX, i32::MAX), |m| (m.workarea().width(), m.workarea().height() - 80))
 }
 
 struct Shell {
@@ -1029,6 +1059,14 @@ impl Platform for LinuxPlatform {
         let path = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
         dialog.close();
         path
+    }
+
+    /// As GTK asks for one when it starts a program. Without it a desktop only says that the window is ready.
+    fn activation_token(&mut self) -> Option<String> {
+        let flags = gtk::gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION;
+        let program = gtk::gio::AppInfo::create_from_commandline("diffcode", Some("DiffCode"), flags).ok()?;
+        let token = self.window.display().app_launch_context()?.startup_notify_id(&program, &[])?;
+        Some(token.to_string()).filter(|token| !token.is_empty())
     }
 
     fn open_url(&mut self, url: &str) {

@@ -66,7 +66,31 @@ pub struct WindowPlace {
     pub dpi: u32,
 }
 
+/// Where a program finds its `Platform::activation_token`: on Wayland and on X11.
+pub const ACTIVATION_TOKEN: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+
+/// How large a window opens, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningSize {
+    Content(i32, i32),
+    Whole(i32, i32),
+}
+
+/// Where a window at (x, y, width, height) goes for all of it to be in the work area (left, top, right, bottom): in from
+/// its edges, and no larger than there is room for.
+pub fn kept_inside(window: (i32, i32, i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let ((x, y, width, height), (left, top, right, bottom)) = (window, work);
+    let (w, h) = (width.min(right - left).max(1), height.min(bottom - top).max(1));
+    (x.min(right - w).max(left), y.min(bottom - h).max(top), w, h)
+}
+
 impl WindowPlace {
+    /// Its width and height in points.
+    pub fn size_in_points(&self) -> (i32, i32) {
+        let points = |pixels: i32| (pixels as f32 * 96.0 / if self.dpi > 0 { self.dpi as f32 } else { 96.0 }).round() as i32;
+        (points(self.width), points(self.height))
+    }
+
     /// The place (x, y, width, height) to open at on the monitor whose work area is `work` (left, top, right,
     /// bottom) and whose DPI is `dpi` (#103). Saved at another DPI, the window keeps its size in points rather than
     /// in pixels, so one sized on a 1080p screen is not half as big on a 200 % one; with its monitor gone
@@ -77,13 +101,12 @@ impl WindowPlace {
             return (self.x, self.y, self.width, self.height);
         }
         let scale = |n: i32| if rescale { (n as f64 * dpi as f64 / self.dpi as f64).round() as i32 } else { n };
-        let (left, top, right, bottom) = work;
-        let w = scale(self.width).min(right - left).max(1);
-        let h = scale(self.height).min(bottom - top).max(1);
-        if !on_screen {
-            return (left + (right - left - w) / 2, top + (bottom - top - h) / 2, w, h);
+        let (x, y, w, h) = kept_inside((self.x, self.y, scale(self.width), scale(self.height)), work);
+        if on_screen {
+            return (x, y, w, h);
         }
-        (self.x.min(right - w).max(left), self.y.min(bottom - h).max(top), w, h)
+        let (left, top, right, bottom) = work;
+        (left + (right - left - w) / 2, top + (bottom - top - h) / 2, w, h)
     }
 }
 
@@ -159,25 +182,41 @@ pub trait Platform {
     fn open_folder(&mut self, path: &Path) {
         self.reveal(path);
     }
-    /// Opens a folder's repositories in a DiffCode window of their own: DiffCode started again with the folder. That
-    /// one goes back to this window, with a word, when the folder holds no repository (#27).
-    fn open_window(&mut self, folder: &Path) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg(folder).spawn();
-        }
+    /// Leave for another program's window to come to the front of this one, where a desktop wants to see that (Linux).
+    fn activation_token(&mut self) -> Option<String> {
+        None
     }
-    /// Opens a DiffCode window that compares two texts (#135), or the two `files` named: DiffCode started again, as for
-    /// a folder.
-    fn open_text_comparison(&mut self, files: &[PathBuf]) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg(crate::app::text_comparison::ARGUMENT).args(files).spawn();
+    /// Starts DiffCode again for another window, or to have one that is open come forward: of the kind `argument` tells,
+    /// with these paths.
+    fn start_another(&mut self, argument: Option<&str>, paths: &[PathBuf]) {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let token = self.activation_token();
+        let mut command = std::process::Command::new(exe);
+        for name in ACTIVATION_TOKEN {
+            // Never the one this DiffCode was started with: that is used up.
+            match &token {
+                Some(token) => command.env(name, token),
+                None => command.env_remove(name),
+            };
         }
+        let _ = command.args(argument).args(paths).spawn();
+    }
+    /// Opens a folder's repositories in a DiffCode window of their own, or a file. For a folder that holds no repository
+    /// that one goes back to the main window, with a word (#27).
+    fn open_window(&mut self, path: &Path) {
+        self.start_another(None, &[path.to_path_buf()]);
+    }
+    /// Has the main window, which opens if it is not there, add these folders or show this file in its repository.
+    fn open_in_main_window(&mut self, paths: &[PathBuf]) {
+        self.start_another(Some(crate::app::launch::IN_MAIN), paths);
+    }
+    /// Opens a DiffCode window that compares two texts (#135), or the two `files` named.
+    fn open_text_comparison(&mut self, files: &[PathBuf]) {
+        self.start_another(Some(crate::app::text_comparison::ARGUMENT), files);
     }
     /// Opens a DiffCode window that compares two folders (#146), those named if any are.
     fn open_folder_comparison(&mut self, folders: &[PathBuf]) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg(crate::app::folder_comparison::ARGUMENT).args(folders).spawn();
-        }
+        self.start_another(Some(crate::app::folder_comparison::ARGUMENT), folders);
     }
     fn open_url(&mut self, url: &str);
     /// Shows the file selected in the file manager.
@@ -277,6 +316,19 @@ pub trait Program {
     fn window_placement(&self) -> Option<WindowPlace> {
         None
     }
+    /// The size of a window with no place of its own, in points: its content's, or the whole window's for one that
+    /// opens as large as the last of its kind was made.
+    fn window_size(&self) -> OpeningSize {
+        OpeningSize::Content(1280, 820)
+    }
+    /// The least the window can be made, in points.
+    fn least_size(&self) -> (i32, i32) {
+        (720, 480)
+    }
+    /// The window is up, that large in points: smaller than `window_size` where the screen has no room for that.
+    fn window_opened(&mut self, size: (i32, i32)) {
+        let _ = size;
+    }
     /// The window is closing at this place; it opens there next time.
     fn save_window_placement(&mut self, placement: WindowPlace) {
         let _ = placement;
@@ -345,7 +397,7 @@ pub mod desk {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowPlace;
+    use super::{kept_inside, WindowPlace};
 
     fn place(x: i32, y: i32, width: i32, height: i32, dpi: u32) -> WindowPlace {
         WindowPlace { x, y, width, height, maximized: false, dpi }
@@ -373,6 +425,19 @@ mod tests {
         // The same monitor, its scale changed: the corner stays, the window kept on the work area.
         assert_eq!(place(100, 80, 1280, 820, 96).fitted(monitor, 144, true), (0, 0, 1920, 1040));
         assert_eq!(place(1000, 300, 800, 500, 96).fitted(monitor, 120, true), (920, 300, 1000, 625));
+    }
+
+    /// A new window is on screen as a whole: a laptop's 1280 × 672 points have no room for 820, wherever it starts.
+    #[test]
+    fn a_new_window_is_on_screen_as_a_whole() {
+        let laptop = (0, 0, 1280, 672);
+        assert_eq!(kept_inside((52, 52, 960, 820), laptop), (52, 0, 960, 672));
+        assert_eq!(kept_inside((104, 104, 1296, 828), laptop), (0, 0, 1280, 672));
+        assert_eq!(kept_inside((400, 104, 960, 600), laptop), (320, 72, 960, 600));
+        assert_eq!(kept_inside((52, 52, 960, 600), laptop), (52, 52, 960, 600));
+        // The taskbar on the left, and a monitor left of the first.
+        assert_eq!(kept_inside((10, 10, 960, 820), (62, 0, 1280, 720)), (62, 0, 960, 720));
+        assert_eq!(kept_inside((-100, 200, 960, 820), (-1920, 0, 0, 1040)), (-960, 200, 960, 820));
     }
 
     /// A window whose monitor is gone opens in the middle of the one left, no bigger than its work area.
