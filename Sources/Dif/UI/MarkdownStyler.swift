@@ -19,6 +19,7 @@ final class MarkdownStyler {
     private var htmlHighlights: [Int: [[SyntaxSpan]]] = [:]
     private var tables: [Int: MarkdownTableLayout] = [:]
     private var htmlBlocks: [Int: HTMLBlock] = [:]
+    private var turnedHTML: [Int: Bool] = [:]
     /// The lines whose look depends on the width: those with pictures and tables.
     private(set) var widthDependent: Set<Int> = []
 
@@ -131,7 +132,7 @@ final class MarkdownStyler {
     /// What of line `index` the selection shows as written. Two selections with the same answer draw the line alike.
     func revealKey(_ index: Int, _ reveal: MarkdownReveal) -> [Int] {
         guard reveal.selection != nil || reveal.cell != nil, index < doc.lines.count else { return [] }
-        let line = doc.lines[index]
+        let line = doc.lines[index], reveal = opened(line, reveal)
         var key: [Int] = []
         if reveal.shows(line.range) { key.append(-1) }
         switch line.kind {
@@ -160,6 +161,16 @@ final class MarkdownStyler {
             key.append((hasher.finalize() & 0x3FFF_FFFF_FFFF) + 16)
         }
         return key
+    }
+
+    /// A line with words written from right to left shows all of itself as written while the caret is in it. In which order its words
+    /// stand hangs on what shows of it: with a link opening and closing they would change places under the caret, and an arrow key would
+    /// go back and forth between two of them.
+    private func opened(_ line: MarkdownDocument.Line, _ reveal: MarkdownReveal) -> MarkdownReveal {
+        guard reveal.isCaret, reveal.shows(line.range), turns(line) else { return reveal }
+        var opened = reveal
+        opened.whole = line.range
+        return opened
     }
 
     /// The lines a selection may show differently from one that is elsewhere.
@@ -228,7 +239,7 @@ final class MarkdownStyler {
 
     /// Sets the attributes of line `index` in `storage` (which holds the document's text) and returns its look.
     func style(_ index: Int, in storage: NSMutableAttributedString, reveal: MarkdownReveal) -> MarkdownLineLook {
-        let line = doc.lines[index]
+        let line = doc.lines[index], reveal = opened(line, reveal)
         let place = geometry[index]
         let end = line.range.upperBound
         let hasBreak = end < text.length
@@ -383,7 +394,7 @@ final class MarkdownStyler {
                 widthDependent.insert(index)
                 let layout = tableLayout(table, width: max(120, width - place.indent), reveal: reveal)
                 extras.append {
-                    add(.markdownBox, MarkdownBox(.table(table), size: layout.size), content.lowerBound..<(content.lowerBound + 1))
+                    add(.markdownBox, MarkdownBox(.table(table), size: NSSize(width: layout.room, height: layout.size.height)), content.lowerBound..<(content.lowerBound + 1))
                     hide((content.lowerBound + 1)..<end)
                 }
             } else {
@@ -444,8 +455,11 @@ final class MarkdownStyler {
         paragraph.headIndent = place.indent + padding
         paragraph.tailIndent = -padding
         paragraph.alignment = alignment
+        // An item of a list, a quote or code goes from left to right whatever it starts with: its room is on the left, for the bullet or the bar.
+        if place.indent + padding > 0 { paragraph.baseWritingDirection = .leftToRight }
         paragraph.lineBreakMode = .byWordWrapping
         storage.setAttributes([.font: font, .foregroundColor: color, .paragraphStyle: paragraph], range: full)
+        if turns(line) { storage.addAttribute(.markdownTurned, value: true, range: full) }
 
         // What stands before the text never shows as written: the caret does not go there.
         if content.lowerBound > line.range.lowerBound {
@@ -459,6 +473,15 @@ final class MarkdownStyler {
             storage.addAttribute(.markdownBox, value: MarkdownBox(.anchor), range: first)
         }
         return look
+    }
+
+    /// Whether the paragraph a line is in has words written from right to left. The lines of a block of HTML can flow on in one.
+    private func turns(_ line: MarkdownDocument.Line) -> Bool {
+        guard case .html(let number) = line.kind else { return MarkdownTypesetter.turns(text, in: NSRange(line.range)) }
+        if let known = turnedHTML[number] { return known }
+        let turned = MarkdownTypesetter.turns(text, in: NSRange(htmlRange(number)))
+        turnedHTML[number] = turned
+        return turned
     }
 
     // MARK: Code
@@ -591,7 +614,7 @@ final class MarkdownStyler {
                     return MarkdownTableLayout.Cell(text: cellText(range, font: font), picture: cellPicture(range))
                 })
             }
-            layout = MarkdownTableLayout(cells: rows, alignments: info.alignments, images: images, open: open)
+            layout = MarkdownTableLayout(cells: rows, alignments: info.alignments, images: images, base: metrics.base, open: open)
             tables[table] = layout
         }
         layout.layout(width: width)

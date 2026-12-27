@@ -119,6 +119,10 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
 
     // MARK: The table cell being edited (#42)
 
+    /// How far tables wider than the page are scrolled to the right, by their numbers; where a gesture goes; and the bars.
+    var tablesAcross: [Int: CGFloat] = [:]
+    var gesture = Gesture.page
+    var tableBars: [Int: MarkdownTableBar] = [:]
     /// The field the table cell being edited is typed in, over the cell; the cell (its table, row and column); and the
     /// part of the source the field holds: the cell's text, with any spaces typed at its ends that the cell leaves out.
     var cellEditor: MarkdownCellEditor?
@@ -208,6 +212,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         selectedTextAttributes = [.backgroundColor: theme.selection]
         typingAttributes = [.font: metrics.body, .foregroundColor: theme.text]
         cellEditor?.setLook(text: theme.text, selection: theme.selection)
+        redrawTableBars()
     }
 
     /// The room left of the text for the bars that mark changes, and at least this much on its right.
@@ -236,7 +241,19 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
 
     override func viewWillDraw() {
         if cellEditor != nil { positionCellEditor() }
+        placeTableBars()
         super.viewWillDraw()
+    }
+
+    // The text's own cursor stays off the bar of a table, here and in `mouseMoved`.
+    override func cursorUpdate(with event: NSEvent) {
+        if isOnTableBar(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+    }
+
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+    override func scrollWheel(with event: NSEvent) {
+        for event in eventsForPage(event) { super.scrollWheel(with: event) }
     }
 
     override var isEditable: Bool {
@@ -265,6 +282,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
     ///   working tree's.
     func setSource(_ string: String, base: URL?, root: URL?, revision: MarkdownImages.Revision? = nil) {
         if cellEditor != nil { closeCellEditor(focusPage: window?.firstResponder === cellEditor) }
+        tablesAcross = [:]
         images.base = base
         images.root = root
         images.revision = revision
@@ -329,6 +347,11 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         if !isSyncing { extendPending(editedRange, delta: delta) }
         characterEdit = (editedRange, delta)
         read(edited: editedRange, delta: delta)
+    }
+
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange,
+                     changeInLength delta: Int) {
+        (manager.typesetter as? MarkdownTypesetter)?.textChanged()
     }
 
     /// Where the selection belongs once the change being processed is made. The text system moves it to the end
@@ -462,6 +485,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         let oldCount = document.lines.count
         let oldSignatures = signatures
         let oldWidthDependent = self.styler?.widthDependent ?? []
+        let scrolled = scrolledTables()
         document = MarkdownDocument.parse(units)
         let styler = MarkdownStyler(doc: document, text: string as NSString, theme: theme, metrics: metrics, images: images,
                                     width: textContainer?.size.width ?? 600)
@@ -491,6 +515,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
             if line >= oldCount - kept.after, line < oldCount { return line + count - oldCount }
             return nil
         })
+        restoreScrolledTables(scrolled, edited: edited, delta: delta)
         // The caret will most likely stand after what was typed.
         let caret = NSMaxRange(edited)
         var predicted = shouldReveal && tableIndex(at: caret) == nil ? MarkdownReveal(selection: caret..<caret) : MarkdownReveal()
@@ -600,6 +625,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
             // The caret in a table goes into the field over its cell: the table stays drawn (#42).
             if !(selection.length == 0 && tableIndex(at: selection.location) != nil) {
                 next.selection = selection.location..<NSMaxRange(selection)
+                next.isCaret = true
             }
         } else if let found {
             next.selection = found
@@ -718,6 +744,10 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
             // Leftwards from the start of the text is the end of the line above.
             if byKeyboard, !staysOnLine, old.length == 0, old.location == content, start > 0 {
                 return NSRange(location: start - 1, length: 0)
+            }
+            // A word written from right to left that the line starts with has its last letter there.
+            if case .sideways(forward: false) = tableEntry, old.location > content, old.location <= document.lines[index].range.upperBound {
+                return NSRange(location: start > 0 ? start - 1 : old.location, length: 0)
             }
             return NSRange(location: content, length: 0)
         }
@@ -940,14 +970,15 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         let storage = self.storage
         let count = glyphRange.length
         var changed: [NSLayoutManager.GlyphProperty]?
-        var hiddenUntil = 0, hiddenValue = false
+        var hiddenUntil = 0, hiddenValue: NSLayoutManager.GlyphProperty?
         var boxUntil = 0, boxValue = false
         for position in 0..<count {
             let index = characterIndexes[position]
             guard index < storage.length else { continue }
             if index >= hiddenUntil || index < hiddenUntil - 4096 {
                 var range = NSRange()
-                hiddenValue = storage.attribute(.markdownHidden, at: index, effectiveRange: &range) != nil
+                hiddenValue = storage.attribute(.markdownHidden, at: index, effectiveRange: &range) == nil ? nil
+                    : storage.attribute(.markdownTurned, at: index, effectiveRange: nil) == nil ? .null : MarkdownTypesetter.hidden
                 hiddenUntil = NSMaxRange(range)
             }
             if index >= boxUntil || index < boxUntil - 4096 {
@@ -955,9 +986,9 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
                 boxValue = storage.attribute(.markdownBox, at: index, effectiveRange: &range) != nil
                 boxUntil = NSMaxRange(range)
             }
-            guard hiddenValue || boxValue else { continue }
+            guard let value = boxValue ? .controlCharacter : hiddenValue else { continue }
             if changed == nil { changed = Array(UnsafeBufferPointer(start: properties, count: count)) }
-            changed![position] = boxValue ? .controlCharacter : .null
+            changed![position] = value
         }
         guard let changed else { return 0 }
         changed.withUnsafeBufferPointer { buffer in
@@ -971,6 +1002,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         guard charIndex < storage.length else { return action }
         if storage.attribute(.markdownBox, at: charIndex, effectiveRange: nil) != nil { return .whitespace }
         if storage.attribute(.markdownJoin, at: charIndex, effectiveRange: nil) != nil { return .whitespace }
+        if storage.attribute(.markdownHidden, at: charIndex, effectiveRange: nil) != nil { return .zeroAdvancement } // `MarkdownTypesetter.hidden`
         return action
     }
 
@@ -1228,13 +1260,13 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
                 let fragment = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &inFragment)
                 let part = NSIntersectionRange(run, inFragment)
                 guard part.length > 0 else { break }
-                let bounds = manager.boundingRect(forGlyphRange: part, in: container)
+                let bounds = extent(of: part, in: container), width = bounds.upperBound - bounds.lowerBound
                 let baseline = fragment.minY + manager.location(forGlyphAt: part.location).y
                 let top = baseline - font.ascender - 2, bottom = baseline - font.descender + 2
-                if bounds.width > 0.5 {
+                if width > 0.5 {
                     theme.chipBackground.setFill()
                     let pad = Self.chipPadding
-                    NSBezierPath(roundedRect: NSRect(x: origin.x + bounds.minX - pad, y: origin.y + top, width: bounds.width + pad * 2, height: bottom - top),
+                    NSBezierPath(roundedRect: NSRect(x: origin.x + bounds.lowerBound - pad, y: origin.y + top, width: width + pad * 2, height: bottom - top),
                                  xRadius: 4, yRadius: 4).fill()
                 }
                 glyph = NSMaxRange(inFragment)
@@ -1327,7 +1359,8 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
             let height = ceil(MarkdownStyler.placeholderFont.ascender - MarkdownStyler.placeholderFont.descender)
             (name as NSString).draw(in: NSRect(x: x, y: rect.midY - height / 2, width: rect.maxX - x - 6, height: height), withAttributes: withStyle)
         case .table(let table):
-            styler?.layout(ofTable: table, reveal: reveal)?.draw(at: rect.origin, theme: theme)
+            guard let layout = styler?.layout(ofTable: table, reveal: reveal) else { return }
+            layout.draw(at: NSPoint(x: rect.minX - across(table, layout), y: rect.minY), in: rect, theme: theme)
         case .formula, .diagram:
             box.figure?.draw(in: rect, theme: theme, mono: metrics.mono)
         }
@@ -1501,7 +1534,9 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
     /// A hand over what a click follows or ticks: a link (with ⌘ while the text can be typed in), a task's box.
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if pointsAtSomethingToClick(point, flags: event.modifierFlags) {
+        if isOnTableBar(point) {
+            NSCursor.arrow.set()
+        } else if pointsAtSomethingToClick(point, flags: event.modifierFlags) {
             NSCursor.pointingHand.set()
         } else {
             super.mouseMoved(with: event)
@@ -1742,14 +1777,52 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
     func link(at point: NSPoint) -> String? {
         guard storage.length > 0, let container = textContainer else { return nil }
         let origin = textContainerOrigin
-        let inContainer = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
-        var fraction: CGFloat = 0
-        let glyph = manager.glyphIndex(for: inContainer, in: container, fractionOfDistanceThroughGlyph: &fraction)
-        guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -1, dy: -1).contains(inContainer)
-                || isInsideBox(glyph: glyph, point: inContainer) else { return nil }
-        let character = manager.characterIndexForGlyph(at: glyph)
+        guard let glyph = glyphShown(at: NSPoint(x: point.x - origin.x, y: point.y - origin.y), in: container) else { return nil }
+        return storage.attribute(.markdownLink, at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? String
+    }
+
+    /// The glyph that shows under a point of the text container.
+    private func glyphShown(at point: NSPoint, in container: NSTextContainer) -> Int? {
+        let glyph = manager.glyphIndex(for: point, in: container), character = manager.characterIndexForGlyph(at: glyph)
         guard character < storage.length else { return nil }
-        return storage.attribute(.markdownLink, at: character, effectiveRange: nil) as? String
+        guard storage.attribute(.markdownTurned, at: character, effectiveRange: nil) != nil else {
+            return manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -1, dy: -1).contains(point)
+                || isInsideBox(glyph: glyph, point: point) ? glyph : nil
+        }
+        // Among words written from right to left the text system can name a hidden character, or the space the row ends with, which stand where
+        // another shows. (That space comes last.)
+        var row = NSRange()
+        let rect = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &row)
+        guard point.y >= rect.minY - 1, point.y <= rect.maxY + 1 else { return nil }
+        var nearest: (glyph: Int, distance: CGFloat)?
+        storage.enumerateAttribute(.markdownHidden, in: manager.characterRange(forGlyphRange: row, actualGlyphRange: nil)) { hidden, range, _ in
+            guard hidden == nil else { return }
+            let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            for candidate in glyphs.location..<NSMaxRange(glyphs) {
+                let room = room(of: candidate, in: rect), distance = max(room.lowerBound - point.x, point.x - room.upperBound, 0)
+                if distance < nearest?.distance ?? 1 { nearest = (candidate, distance) }
+            }
+        }
+        return nearest?.glyph
+    }
+
+    /// Where a glyph stands across its row, and what it takes there.
+    private func room(of glyph: Int, in row: NSRect) -> ClosedRange<CGFloat> {
+        let x = row.minX + manager.location(forGlyphAt: glyph).x, looks = storage.attributes(at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil)
+        if let box = looks[.markdownBox] as? MarkdownBox { return x...(x + box.size.width) }
+        return x...(x + max(0, (looks[.font] as? NSFont)?.advancement(forCGGlyph: manager.cgGlyph(at: glyph)).width ?? 0))
+    }
+
+    /// The room that glyphs of one row take. With words written from right to left in it, `boundingRect` answers with more.
+    private func extent(of glyphs: NSRange, in container: NSTextContainer) -> ClosedRange<CGFloat> {
+        let first = manager.characterIndexForGlyph(at: glyphs.location)
+        guard first < storage.length, storage.attribute(.markdownTurned, at: first, effectiveRange: nil) != nil else {
+            let bounds = manager.boundingRect(forGlyphRange: glyphs, in: container)
+            return bounds.minX...bounds.maxX
+        }
+        let row = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let rooms = (glyphs.location..<NSMaxRange(glyphs)).map { room(of: $0, in: row) }
+        return rooms.map(\.lowerBound).min()!...rooms.map(\.upperBound).max()!
     }
 
     private func isInsideBox(glyph: Int, point: NSPoint) -> Bool {
@@ -1818,7 +1891,10 @@ final class MarkdownView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    @objc private func clipBoundsChanged() { onScrolled?() }
+    @objc private func clipBoundsChanged() {
+        textView.placeTableBars()
+        onScrolled?()
+    }
 
     @objc private func scrolledByHand() { onUserScroll?() }
 

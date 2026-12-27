@@ -13,6 +13,8 @@ extension NSAttributedString.Key {
     static let markdownLink = NSAttributedString.Key("DifMarkdownLink")
     /// On a line break that is laid out as a space, so that the next source line flows on.
     static let markdownJoin = NSAttributedString.Key("DifMarkdownJoin")
+    /// On a whole paragraph with words written from right to left in it (see `MarkdownTypesetter`).
+    static let markdownTurned = NSAttributedString.Key("DifMarkdownTurned")
 }
 
 extension NSRange {
@@ -136,6 +138,8 @@ struct MarkdownReveal: Equatable {
     }
 
     var selection: Range<Int>?
+    /// The selection is the caret's, and not the match Find is at.
+    var isCaret = false
     /// Everything inside it shows as written: the text of the cell being edited.
     var whole: Range<Int>?
     var cell: Cell?

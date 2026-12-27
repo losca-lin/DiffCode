@@ -30,7 +30,7 @@ use crate::paint::{CursorIcon, Font, Placement, TextStyle, VectorPath, Weight};
 use crate::text_field::Clipboard;
 use crate::theme::Theme;
 use crate::ui::{Id, Ui};
-use crate::widgets::{vscrollbar, Scroll};
+use crate::widgets::{hscrollbar, vscrollbar, Scroll};
 
 /// The room left of the text for the bars that mark changes, and at least this much on its right.
 const MARGIN: f32 = 28.0;
@@ -143,6 +143,8 @@ pub struct MarkdownView {
     /// The caret was put somewhere, with the mouse or a key. Until then (a file just opened) nothing shows as it
     /// is written: the page is read first, and what happens to stand at its start does not open by itself.
     placed: bool,
+    /// Laid out for paper, where nothing can be scrolled.
+    paper: bool,
     /// The match Find is at, while nothing is being edited here: it shows as the selection would, so a match in
     /// what is hidden (a link's address) opens the thing it is in.
     found: Option<Range<usize>>,
@@ -211,6 +213,7 @@ impl MarkdownView {
             anchor: 0,
             head: 0,
             placed: false,
+            paper: false,
             found: None,
             goal_x: None,
             scroll: Scroll::default(),
@@ -243,6 +246,7 @@ impl MarkdownView {
         self.found = None;
         self.goal_x = None;
         self.scroll = Scroll::default();
+        self.layout.across.clear();
         self.drag = None;
         self.reveal_pending = false;
         self.going_to = None;
@@ -359,8 +363,18 @@ impl MarkdownView {
         };
         self.anchor = moved(self.anchor);
         self.head = moved(self.head);
+        // So does how far each table is scrolled sideways. (What is put in right before one moves it down.)
+        let across: Vec<(usize, Scroll)> = std::mem::take(&mut self.layout.across).into_iter().filter_map(|(line, scroll)| {
+            let start = self.styler.doc().lines.get(line)?.range.start;
+            Some((if start >= old_end { start - old_end + new_end } else { start.min(new_end) }, scroll))
+        }).collect();
         self.styler.set_text(Arc::from(text));
         self.text_revision += 1;
+        let doc = self.styler.doc();
+        self.layout.across = across.into_iter().filter_map(|(start, scroll)| {
+            let line = doc.line_index(start.min(doc.lines.last()?.range.end));
+            doc.tables.iter().find(|table| table.lines.contains(&line)).map(|table| (table.lines.start, scroll))
+        }).collect();
         if take_caret {
             self.take_canvas_caret(canvas);
         }
@@ -424,12 +438,14 @@ impl MarkdownView {
         }
         if self.laid.as_ref().is_some_and(|l| l.pictures != laid.pictures || l.look != laid.look) {
             // Lines are kept by what they say, and a picture's file or the look is not part of that.
+            let across = std::mem::take(&mut self.layout.across);
             self.layout = DocLayout::default();
+            self.layout.across = across;
         }
         self.reveal = reveal;
         let metrics = *self.styler.metrics();
         let mut loader = PictureLoader { store: &mut self.pictures, backend: ui.backend };
-        let mut cx = LayoutContext { backend: ui.backend, measures: &mut self.measures, pictures: &mut loader, metrics: &metrics, math: &mut self.math };
+        let mut cx = LayoutContext { backend: ui.backend, measures: &mut self.measures, pictures: &mut loader, metrics: &metrics, math: &mut self.math, paper: self.paper };
         self.layout.update(&mut self.styler, &self.reveal, self.column_w, &mut cx);
         self.laid = Some(laid);
     }
@@ -446,6 +462,7 @@ impl MarkdownView {
         }
         self.editable = false;
         self.placed = false;
+        self.paper = true;
         self.bounds = column;
         self.column_x = column.x;
         self.column_w = column.w.floor();
@@ -649,8 +666,23 @@ impl MarkdownView {
         if std::mem::take(&mut self.reveal_pending) && !self.layout.blocks.is_empty() {
             let place = self.layout.caret(self.head);
             self.scroll.reveal(TOP + place.top - 14.0, place.height + 28.0, view);
+            self.reveal_across(self.head);
         }
         self.scroll.clamp(self.content_height(), view);
+    }
+
+    /// A place in a table wider than the page: its cell comes into view.
+    fn reveal_across(&mut self, offset: usize) {
+        let Some((block, _, table)) = self.layout.table_at(offset).filter(|(_, _, table)| table.is_wide()) else { return };
+        let Some((row, column)) = table.cell_of(offset - self.layout.starts[block]) else { return };
+        let (cell, room) = (table.cell_rect(row, column), table.room);
+        self.layout.scroll_table(block, |scroll| scroll.reveal(cell.x, cell.w.min(room), room));
+    }
+
+    /// The block of the table wider than the page that shows at a point given from the layout's top left.
+    fn wide_table_at(&self, p: Point) -> Option<usize> {
+        let block = self.layout.block_at(p.y.max(0.0));
+        self.layout.table_window(block).filter(|(window, table)| table.is_wide() && window.contains(p)).map(|_| block)
     }
 
     /// Keeps a place out of the markers before a line's text, which are not shown.
@@ -1699,6 +1731,7 @@ impl MarkdownView {
                 ui.request_repaint();
             }
             self.scroll.clamp(self.content_height(), self.bounds.h);
+            self.follow_drag_across(ui, drag.origin.start);
             let offset = self.layout.offset_at(self.in_layout(mouse));
             let reach = match drag.grain {
                 Grain::Character => offset..offset,
@@ -1722,6 +1755,18 @@ impl MarkdownView {
             // The button was let go: what the selection is in shows as written now.
             self.selection_moved(canvas);
             self.reveal_pending = false;
+        }
+    }
+
+    /// Text dragged over in a table wider than the page: past the edge of what shows, the table follows the mouse.
+    fn follow_drag_across(&mut self, ui: &mut Ui, from: usize) {
+        let Some(block) = self.layout.table_at(from).map(|(block, _, _)| block) else { return };
+        let Some((window, _)) = self.layout.table_window(block) else { return };
+        let x = self.in_layout(ui.mouse()).x;
+        let past = if x < window.x { x - window.x } else { (x - window.right()).max(0.0) };
+        if past != 0.0 && self.layout.scroll_table(block, |scroll| scroll.offset += past.signum() * (past.abs() * 0.4).clamp(2.0, 40.0)) {
+            self.goal_x = None;
+            ui.request_repaint();
         }
     }
 
@@ -1753,6 +1798,12 @@ impl MarkdownView {
                 if delta.y.abs() > 0.5 {
                     self.actions.push(MdAction::Zoom(if delta.y < 0.0 { 1 } else { -1 }));
                 }
+            } else if delta.x.abs() > delta.y.abs() {
+                // Sideways there is only a table wider than the page to scroll.
+                if let Some(block) = self.wide_table_at(self.in_layout(ui.mouse())) {
+                    self.layout.scroll_table(block, |scroll| scroll.offset += delta.x);
+                    self.goal_x = None;
+                }
             } else {
                 self.scroll.offset += delta.y;
                 self.actions.push(MdAction::UserScrolled);
@@ -1769,7 +1820,10 @@ impl MarkdownView {
         self.apply_pending_scroll();
 
         let focused = ui.has_focus(id);
-        ui.clipped(rect, |ui| self.draw(ui, focused, canvas));
+        ui.clipped(rect, |ui| {
+            self.draw(ui, focused, canvas);
+            self.draw_table_bars(ui, id);
+        });
         let before = self.scroll.offset;
         vscrollbar(ui, id.with("bar"), rect, self.content_height(), &mut self.scroll);
         if self.scroll.offset != before {
@@ -1811,11 +1865,13 @@ impl MarkdownView {
         if self.layout.blocks.is_empty() {
             return;
         }
-        let place = self.layout.caret(self.offset_of(TextPosition::new(found.line, found.range.start)));
+        let offset = self.offset_of(TextPosition::new(found.line, found.range.start));
+        let place = self.layout.caret(offset);
         let (top, view) = (TOP + place.top, self.bounds.h);
         if top < self.scroll.offset + 20.0 || top + place.height > self.scroll.offset + view - 40.0 {
             self.scroll.offset = (top - view * 0.3).max(0.0);
         }
+        self.reveal_across(offset);
     }
 
     // MARK: Drawing
@@ -1912,6 +1968,7 @@ impl MarkdownView {
                 self.draw_marker(ui, marker, look, *index, baseline);
             }
             let start = self.layout.starts[*index];
+            let across = self.layout.table_in(*index).map_or(0.0, |(frame, _)| frame.x);
             for row in &block.flow.rows {
                 for frag in &block.flow.frags[row.frags.start as usize..row.frags.end as usize] {
                     let piece = &block.flow.pieces[frag.piece as usize];
@@ -1919,7 +1976,7 @@ impl MarkdownView {
                     match &piece.kind {
                         PieceKind::Box(boxed) => self.draw_box(ui, boxed, rect, &theme),
                         // A table keeps its cells' places from where its block starts.
-                        PieceKind::Table(table) => draw_table(ui, table, rect.origin(), &text[start..], &theme, &mut self.pictures, bounds),
+                        PieceKind::Table(table) => draw_table(ui, table, rect, origin.x + across, &text[start..], &theme, &mut self.pictures, bounds),
                         PieceKind::Figure(figure) => figure::draw(ui, figure, rect, &theme, self.styler.metrics().mono, &mut self.math),
                         _ => continue,
                     }
@@ -1936,6 +1993,30 @@ impl MarkdownView {
         // No caret before it was put somewhere: a file just opened is a page, and its first line may not even show.
         if focused && self.editable && self.placed {
             self.draw_caret(ui, &theme, &metrics);
+        }
+    }
+
+    /// A bar on every table wider than the page: in the room under its last row, or at the bottom of what shows of a table that goes on.
+    fn draw_table_bars(&mut self, ui: &mut Ui, id: Id) {
+        if self.layout.blocks.is_empty() {
+            return;
+        }
+        let (origin, bounds) = (self.origin(), self.bounds);
+        for block in self.layout.blocks_between(bounds.y - origin.y, bounds.bottom() - origin.y) {
+            let Some((window, table)) = self.layout.table_window(block).filter(|(_, table)| table.is_wide()) else { continue };
+            let (window, room, width) = (window.offset(origin.x, origin.y), table.room, table.size.w);
+            let bottom = window.bottom().min(bounds.bottom());
+            // (On the first line of a table that only just comes into view it would be over the text.)
+            if window.bottom() > bounds.bottom() && bottom - window.y < 64.0 {
+                continue;
+            }
+            let track = Rect::new(window.x + 6.0, bottom - 9.0, window.w - 12.0, 8.0);
+            let line = self.layout.first_lines[block];
+            let moved = self.layout.scroll_table(block, |scroll| hscrollbar(ui, id.with(("across", line)), track, room, width, scroll));
+            if moved {
+                self.goal_x = None;
+                ui.request_repaint();
+            }
         }
     }
 
@@ -2160,6 +2241,11 @@ impl MarkdownView {
         let rect = Rect::new((origin.x + place.x - 1.0).round(), origin.y + top, 2.0, bottom - top);
         let elapsed = self.blink_from.elapsed().as_millis() as u64;
         let on = elapsed < 550 || ((elapsed - 550) / 530) % 2 == 1;
+        // In a table wider than the page it can be in a part that does not show.
+        let window = self.layout.table_at(self.head).and_then(|(block, _, _)| self.layout.table_window(block));
+        if window.is_some_and(|(window, _)| place.x < window.x || place.x > window.right()) {
+            return;
+        }
         if on && self.anchor == self.head {
             ui.fill(rect, theme.text);
         }
@@ -2237,16 +2323,17 @@ fn draw_text(ui: &mut Ui, flow: &Flow, text: &str, base: usize, origin: Point, t
     }
 }
 
-/// Draws a table with its top left corner at `origin`.
-fn draw_table(ui: &mut Ui, table: &TableLayout, origin: Point, text: &str, theme: &MdTheme, pictures: &mut PictureStore, bounds: Rect) {
-    let frame = Rect::new(origin.x, origin.y, table.size.w, table.size.h);
+/// Draws the part of a table that shows in `frame`, all of it starting at `left`.
+#[allow(clippy::too_many_arguments)]
+fn draw_table(ui: &mut Ui, table: &TableLayout, frame: Rect, left: f32, text: &str, theme: &MdTheme, pictures: &mut PictureStore, bounds: Rect) {
     if frame.bottom() < bounds.y || frame.y > bounds.bottom() || table.size.w < 1.0 {
         return;
     }
+    let origin = Point::new(left, frame.y);
     const RADIUS: f32 = 6.0;
     let mut y = origin.y;
     for (index, height) in table.rows.iter().enumerate() {
-        let rect = Rect::new(origin.x, y, table.size.w, *height);
+        let rect = Rect::new(frame.x, y, frame.w, *height);
         if *height > 0.0 {
             let color = if index == 0 && !table.empty_header {
                 Some(theme.table_header)
@@ -2267,32 +2354,44 @@ fn draw_table(ui: &mut Ui, table: &TableLayout, origin: Point, text: &str, theme
     for height in table.rows.iter().take(table.rows.len().saturating_sub(1)) {
         if *height > 0.0 {
             y += height;
-            ui.fill(Rect::new(origin.x, y - 0.5, table.size.w, 1.0), theme.hairline);
+            ui.fill(Rect::new(frame.x, y - 0.5, frame.w, 1.0), theme.hairline);
         }
     }
     let mut x = origin.x;
     for width in table.columns.iter().take(table.columns.len().saturating_sub(1)) {
         x += width;
-        ui.fill(Rect::new(x - 0.5, origin.y, 1.0, table.size.h), theme.hairline);
+        if x > frame.x + 1.0 && x < frame.right() - 1.0 {
+            ui.fill(Rect::new(x - 0.5, origin.y, 1.0, table.size.h), theme.hairline);
+        }
     }
     ui.painter.stroke_round_rect(frame.inset(0.5), RADIUS, 1.0, theme.border);
-
     // The cell being edited.
     if let Some((row, column)) = table.open {
         let cell = table.cell_rect(row, column).offset(origin.x, origin.y);
         if cell.h > 0.0 {
-            ui.painter.stroke_round_rect(cell.inset(1.0), 3.0, 2.0, theme.accent);
+            ui.clipped(frame, |ui| ui.painter.stroke_round_rect(cell.inset(1.0), 3.0, 2.0, theme.accent));
         }
     }
+    if table.is_wide() {
+        // What is past the sides goes out of sight under the outline.
+        ui.clipped(frame.inset_xy(1.0, 0.0), |ui| draw_cells(ui, table, frame, origin, text, theme, pictures, bounds));
+    } else {
+        draw_cells(ui, table, frame, origin, text, theme, pictures, bounds);
+    }
+}
 
+/// Draws what is in the cells of a table that show in `frame`.
+#[allow(clippy::too_many_arguments)]
+fn draw_cells(ui: &mut Ui, table: &TableLayout, frame: Rect, origin: Point, text: &str, theme: &MdTheme, pictures: &mut PictureStore, bounds: Rect) {
     let mut y = origin.y;
     for (index, row) in table.cells.iter().enumerate() {
         let height = table.rows[index];
         let mut x = origin.x;
         for (column, cell) in row.iter().enumerate() {
             let width = table.columns[column];
-            if height > 0.0 {
-                let inner = Rect::new(x + TableLayout::PADDING_X, y + TableLayout::PADDING_Y, width - TableLayout::PADDING_X * 2.0, height - TableLayout::PADDING_Y * 2.0);
+            if height > 0.0 && x < frame.right() && x + width > frame.x {
+                let (across, down) = table.padding;
+                let inner = Rect::new(x + across, y + down, width - across * 2.0, height - down * 2.0);
                 match &cell.picture {
                     Some((path, size)) => {
                         let fitted = TableLayout::fitted(*size, inner.w);
@@ -2951,6 +3050,247 @@ mod tests {
         h.select(from..to);
         h.typing("z");
         assert_eq!(h.hat_state(), "| Name | Count |\n|------|------:|\n| z^ |  |\n|  | 2 |");
+    }
+
+    /// A page with a table of 14 columns, more than there is room for, between two lines of text; the caret where `^` is.
+    fn wide(marked: &str) -> Harness {
+        let row = |cell: &dyn Fn(usize) -> String| format!("|{}\n", (0..14).map(|n| format!(" {} |", cell(n))).collect::<String>());
+        let table = row(&|n| format!("Heading {n:02}")) + &row(&|_| "---".into()) + &row(&|n| format!("words of cell {n:02}")) + &row(&|n| format!("{n:02}"));
+        Harness::hat(&marked.replace("TABLE\n", &table))
+    }
+
+    impl Harness {
+        fn wheel(&mut self, at: Point, x: f32, y: f32) -> &mut Harness {
+            self.frame(Some(Event::Wheel { pos: at, delta: Point::new(x, y), mods: Modifiers::NONE }));
+            self
+        }
+
+        /// How far its first table is scrolled to the right, and how far that goes.
+        fn across(&self) -> (f32, f32) {
+            let layout = &self.view.layout;
+            let block = (0..layout.blocks.len()).find(|b| layout.table_in(*b).is_some()).expect("a table");
+            let ((frame, table), (window, _)) = (layout.table_in(block).unwrap(), layout.table_window(block).unwrap());
+            (window.x - frame.x, table.size.w - window.w)
+        }
+
+        /// The first table in the window.
+        fn table_rect(&self) -> Rect {
+            let (layout, origin) = (&self.view.layout, self.view.origin());
+            (0..layout.blocks.len()).find_map(|b| layout.table_window(b)).expect("a table").0.offset(origin.x, origin.y)
+        }
+
+        fn drag(&mut self, from: Point, to: Point) -> &mut Harness {
+            let button = crate::input::MouseButton::Left;
+            self.frame(Some(Event::MouseMove(from)));
+            self.frame(Some(Event::MouseDown { pos: from, button, clicks: 1, mods: Modifiers::NONE }));
+            self.frame(Some(Event::MouseMove(to)));
+            self
+        }
+
+        fn let_go(&mut self, at: Point) -> &mut Harness {
+            self.frame(Some(Event::MouseUp { pos: at, button: crate::input::MouseButton::Left, mods: Modifiers::NONE }));
+            self
+        }
+    }
+
+    #[test]
+    fn a_table_wider_than_the_page_is_scrolled_sideways() {
+        let mut h = wide(&format!("Bef^ore\n\nTABLE\n\nAfter{}", "\n\nmore".repeat(30)));
+        let rect = h.table_rect();
+        let (block, table) = (0..h.view.layout.blocks.len()).find_map(|b| h.view.layout.table_window(b).map(|(_, table)| (b, table))).unwrap();
+        assert!(table.is_wide() && rect.right() <= h.view.column_x + h.view.column_w + 0.01, "{rect:?}");
+        assert!(table.columns.iter().all(|w| *w > 70.0), "its columns can be read: {:?}", table.columns);
+        assert_eq!(h.view.layout.blocks[block].flow.rows.len(), 1);
+        let (at, most) = (rect.center(), h.across().1);
+        assert!(most > 300.0);
+        h.wheel(at, 60.0, 3.0);
+        assert_eq!((h.across().0, h.view.scroll.offset), (60.0, 0.0), "sideways the table moves");
+        h.wheel(at, 5.0, 36.0);
+        assert_eq!((h.across().0, h.view.scroll.offset), (60.0, 36.0), "and up and down the page");
+        h.wheel(at, 9000.0, 0.0);
+        assert_eq!(h.across().0, most, "no farther than its last column");
+        h.wheel(Point::new(at.x, 10.0), -50.0, 0.0);
+        assert_eq!(h.across().0, most, "only with the mouse on it");
+        // In the last column now: a click there, and what is selected of it.
+        let text = h.file();
+        let cell = text.find("words of cell 13").unwrap();
+        let place = h.place(cell + 6);
+        assert!(h.table_rect().contains(place), "{place:?}");
+        h.click(place, 1);
+        assert_eq!(h.view.head, cell + 6);
+        // The first column is out of sight: neither what is selected of it nor the caret shows.
+        assert!(h.view.layout.range_rects(text.find("Heading 00").unwrap()..text.find("Heading 01").unwrap()).is_empty());
+        let shown = h.view.layout.range_rects(0..text.len());
+        assert!(shown.iter().all(|r| r.x > -1.0 && r.right() <= h.view.column_w + 6.1), "{shown:?}");
+        h.wheel(at, -9000.0, 0.0);
+        assert_eq!(h.across().0, 0.0);
+        // Beside it, in the margin, the last column that shows is the nearest.
+        let right = h.table_rect().right();
+        let near = h.view.layout.offset_at(h.view.in_layout(Point::new(right + 20.0, place.y)));
+        assert!(h.place(near).x <= right, "{near}");
+    }
+
+    /// Nothing can be scrolled on paper.
+    #[test]
+    fn a_table_with_many_columns_fits_on_paper() {
+        let table = |columns: usize| {
+            let row = |what: &str| (0..columns).map(|n| format!("| {what} {n} ")).collect::<String>() + "|\n";
+            row("Heading of") + &"|---".repeat(columns) + "|\n" + &row("words in the cell") + &row("x")
+        };
+        let theme = Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+        let mut st = UiState::default();
+        let mut sizes = Vec::new();
+        for columns in [3, 6, 12, 40] {
+            let mut view = MarkdownView::new(&theme);
+            let mut painter = NoPainter;
+            let mut ui = Ui::begin(&mut st, &mut painter, &FakeBackend, &theme, None, crate::platform::A4);
+            view.lay_out_for_print(&mut ui, &table(columns), Rect::new(72.0, 72.0, 650.0, 979.0));
+            ui.finish();
+            let (_, laid) = view.layout.table_window(0).unwrap();
+            assert!(!laid.is_wide() && laid.size.w <= 650.0, "{columns} columns: {:?}", laid.size);
+            for (row, cells) in laid.cells.iter().enumerate() {
+                for (column, cell) in cells.iter().enumerate() {
+                    let room = laid.cell_rect(row, column).w - laid.padding.0 * 2.0;
+                    assert!(cell.flow.width <= room + 0.01 || columns == 40, "{columns} columns: {} of {room}", cell.flow.width);
+                }
+            }
+            sizes.push(laid.cells[1][0].flow.pieces[0].font.size);
+        }
+        // Its type gets smaller where it has to, but not too small to be read.
+        assert_eq!(sizes[0], sizes[1]);
+        assert!(sizes[2] < sizes[1] && sizes[2] > sizes[3] && sizes[3] == sizes[0] * 0.4, "{sizes:?}");
+    }
+
+    #[test]
+    fn the_caret_in_a_table_wider_than_the_page_comes_into_view() {
+        let mut h = wide("Before\n\nTABLE\n\nAf^ter");
+        let text = h.file();
+        h.select(text.find("Heading 00").unwrap()..text.find("Heading 00").unwrap());
+        for n in 1..14 {
+            h.press(Key::Tab);
+            assert_eq!(h.view.head, text.find(&format!("Heading {n:02}")).unwrap() + 10);
+            let (place, rect) = (h.place(h.view.head), h.table_rect());
+            assert!(place.x > rect.x && place.x < rect.right(), "column {n}: {place:?} in {rect:?}");
+        }
+        assert_eq!(h.across().0, h.across().1, "at its end");
+        // Down stays in the column, also when the table was moved in between.
+        let cell = |h: &Harness| h.view.cell_at(h.view.head).map(|(_, row, column, _)| (row, column));
+        h.press(Key::Down);
+        assert_eq!(cell(&h), Some((1, 13)));
+        let at = h.table_rect().center();
+        h.wheel(at, -200.0, 0.0).press(Key::Down);
+        assert_eq!(cell(&h), Some((2, 13)));
+        assert_eq!(h.across().0, h.across().1, "and it is back in view");
+        // What is typed is in view, too.
+        h.wheel(at, -9000.0, 0.0);
+        assert_eq!(h.across().0, 0.0);
+        h.typing("7");
+        assert_eq!(cell(&h), Some((2, 13)), "{}", h.file());
+        assert_eq!(h.across().0, h.across().1);
+    }
+
+    /// Find goes from one match to the next, across too.
+    #[test]
+    fn a_match_in_a_table_wider_than_the_page_comes_into_view() {
+        let mut h = wide("Bef^ore\n\nTABLE\n\nAfter");
+        let text = h.file();
+        let place = |what: &str| {
+            let at = text.find(what).unwrap();
+            let line = text[..at].matches('\n').count();
+            let start = at - text[..at].rfind('\n').map_or(0, |end| end + 1);
+            crate::canvas::SearchMatch { side: Side::Right, line, range: start..start + what.len() }
+        };
+        h.canvas.matches = ["cell 02", "cell 13", "cell 12", "cell 00"].map(place).to_vec();
+        let mut across = Vec::new();
+        for index in 0..4 {
+            h.canvas.current_match = Some(index);
+            h.frame(None);
+            across.push(h.across().0);
+        }
+        assert_eq!(across, [0.0, h.across().1, h.across().1, 0.0], "only as far as it takes");
+        // Scrolled by hand after that, it stays where it was put.
+        h.wheel(h.table_rect().center(), 80.0, 0.0);
+        h.frame(None);
+        assert_eq!(h.across().0, 80.0);
+    }
+
+    /// Down into one in a list from a place left of it: into the first column that shows, not into one out of sight.
+    #[test]
+    fn a_table_wider_than_the_page_is_entered_where_it_shows() {
+        let row = |cell: &dyn Fn(usize) -> String| format!("  |{}\n", (0..14).map(|n| format!(" {} |", cell(n))).collect::<String>());
+        let table = row(&|n| format!("Heading {n:02}")) + &row(&|_| "---".into()) + &row(&|n| format!("words of cell {n:02}"));
+        let mut h = Harness::hat(&format!("^Before\n\n- An item\n\n{table}\nAfter"));
+        let columns = (0..h.view.layout.blocks.len()).find_map(|b| h.view.layout.table_window(b)).unwrap().1.columns.clone();
+        let (at, second) = (h.table_rect().center(), columns[0] + columns[1]);
+        h.wheel(at, second + 10.0, 0.0);
+        while h.view.cell_at(h.view.head).is_none() {
+            assert!(h.view.head < h.file().find("After").unwrap(), "past the table: {}", h.hat_state());
+            h.press(Key::Down);
+        }
+        let (_, row, column, _) = h.view.cell_at(h.view.head).unwrap();
+        assert_eq!((row, column), (0, 2));
+        assert!((h.across().0 - second).abs() < 20.0, "all of that column shows now: {} of {second}", h.across().0);
+    }
+
+    #[test]
+    fn a_table_wider_than_the_page_has_a_bar_to_drag() {
+        let mut h = wide("Bef^ore\n\nTABLE\n\nAfter");
+        let (rect, most) = (h.table_rect(), h.across().1);
+        let rows = (0..h.view.layout.blocks.len()).find_map(|b| h.view.layout.table_window(b)).unwrap().1.rows.clone();
+        assert_eq!(rows[2], rows[0] + 5.0, "it is under the text of the last row: {rows:?}");
+        let from = Point::new(rect.x + 30.0, rect.bottom() - 5.0);
+        h.drag(from, Point::new(from.x + 60.0, from.y));
+        let moved = h.across().0;
+        assert!(moved > 60.0 && moved < most, "{moved} of {most}");
+        assert_eq!(h.view.selection(), 3..3, "nothing gets selected");
+        h.frame(Some(Event::MouseMove(Point::new(5000.0, from.y))));
+        assert_eq!(h.across().0, most);
+        h.let_go(Point::new(5000.0, from.y));
+        h.frame(Some(Event::MouseMove(from)));
+        assert_eq!(h.across().0, most, "let go");
+        // Text dragged over: past the edge the table comes along.
+        h.wheel(rect.center(), -9000.0, 0.0);
+        let start = h.file().find("words of cell 00").unwrap();
+        let place = h.place(start);
+        h.drag(place, Point::new(rect.right() + 40.0, place.y));
+        for _ in 0..3 {
+            h.frame(None);
+        }
+        assert!(h.across().0 > 20.0, "{}", h.across().0);
+        assert!(h.view.selection().start == start && h.view.selection().end > start + 60, "{:?}", h.view.selection());
+        h.let_go(Point::new(rect.right() + 40.0, place.y));
+    }
+
+    #[test]
+    fn a_table_stays_where_it_was_scrolled_to_while_the_page_changes() {
+        let mut h = wide("Bef^ore\n\nTABLE\n\nAfter\n\nTABLE\n\nEnd");
+        let at = h.table_rect().center();
+        h.wheel(at, 120.0, 0.0);
+        let state = |h: &Harness| {
+            let layout = &h.view.layout;
+            (0..layout.blocks.len()).filter_map(|b| Some(layout.table_window(b)?.0.x - layout.table_in(b)?.0.x)).collect::<Vec<_>>()
+        };
+        assert_eq!(state(&h), [120.0, 0.0]);
+        h.typing("x");
+        h.press(Key::Enter).press(Key::Enter);
+        assert_eq!(state(&h), [120.0, 0.0], "lines above it");
+        // Right before the table, and right after it.
+        let start = h.file().find("| Heading").unwrap();
+        h.select(start - 1..start - 1);
+        h.typing("Words").press(Key::Enter).press(Key::Enter);
+        assert_eq!(state(&h), [120.0, 0.0], "{}", h.file());
+        let end = h.file().find("After").unwrap();
+        h.select(end..end);
+        h.typing("| a | b |").press(Key::Enter).typing("|---|---|").press(Key::Enter).press(Key::Enter);
+        assert_eq!(state(&h), [120.0, 0.0, 0.0], "a table between the two: {}", h.file());
+        // Shown as written while Find is in it, and drawn again after.
+        let size = h.theme.code_size;
+        h.theme = Theme::new(crate::theme_file::builtin("default").unwrap(), true, 13.0, size);
+        h.frame(None);
+        assert_eq!(state(&h), [120.0, 0.0, 0.0], "other colours");
+        h.view.reset(None, None);
+        h.frame(None);
+        assert_eq!(state(&h), [0.0, 0.0, 0.0], "another file");
     }
 
     #[test]

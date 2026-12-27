@@ -13,7 +13,7 @@ final class MarkdownTableLayoutTests: XCTestCase {
     }
 
     private func table(_ rows: [[Cell]], _ alignments: [MarkdownDocument.Alignment]) -> MarkdownTableLayout {
-        MarkdownTableLayout(cells: rows, alignments: alignments, images: MarkdownImages())
+        MarkdownTableLayout(cells: rows, alignments: alignments, images: MarkdownImages(), base: 15)
     }
 
     /// How tall the rows are when every cell is measured in its column.
@@ -28,7 +28,7 @@ final class MarkdownTableLayoutTests: XCTestCase {
                     height = max(height, ceil(cell.text.boundingRect(with: room, options: [.usesLineFragmentOrigin, .usesFontLeading]).height))
                 }
             }
-            return max(height, 16) + MarkdownTableLayout.paddingY * 2
+            return max(height, 16) + MarkdownTableLayout.paddingY * 2 + (table.isWide && index == table.cells.count - 1 ? MarkdownTableLayout.barRoom : 0)
         }
     }
 
@@ -50,7 +50,10 @@ final class MarkdownTableLayoutTests: XCTestCase {
                 XCTAssertEqual(layout.rows, measured(layout), "\(width) points")
                 XCTAssertEqual(layout.size.height, layout.rows.reduce(0, +))
                 XCTAssertEqual(layout.size.width, layout.columns.reduce(0, +))
-                XCTAssertLessThanOrEqual(layout.size.width, max(width, 4 * 64))
+                // Four columns fit unless there is less than the least room for each: then they are scrolled, and get more.
+                XCTAssertEqual(layout.isWide, width < 4 * 99)
+                XCTAssertLessThanOrEqual(layout.size.width, max(width, 4 * 120))
+                XCTAssertEqual(layout.room, min(width, layout.size.width))
                 // The same as a table that never had another width.
                 let fresh = table(rows, alignments)
                 fresh.layout(width: width)
@@ -64,7 +67,7 @@ final class MarkdownTableLayoutTests: XCTestCase {
         let layout = table([[text("a"), text("b")], [text("longer than its header"), text("c")]], [.left, .right])
         layout.layout(width: 2000)
         let longest = ceil(text("longer than its header").text.size().width) + 1
-        XCTAssertEqual(layout.columns, [longest + 24, 24 + 24])
+        XCTAssertEqual(layout.columns, [longest + 24, CGFloat(48)])
         XCTAssertEqual(layout.rows.count, 2)
         XCTAssertEqual(layout.rows[0], layout.rows[1], "one line each")
     }
@@ -90,7 +93,7 @@ final class MarkdownTableLayoutTests: XCTestCase {
                 for part in parts {
                     context.saveGState()
                     context.clip(to: part)
-                    layout.draw(at: NSPoint(x: 10, y: 10), theme: MarkdownTheme(dark: true))
+                    layout.draw(at: NSPoint(x: 10, y: 10), in: NSRect(origin: NSPoint(x: 10, y: 10), size: layout.size), theme: MarkdownTheme(dark: true))
                     context.restoreGState()
                 }
                 let bytes = try XCTUnwrap(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
@@ -123,7 +126,8 @@ final class MarkdownTableLayoutTests: XCTestCase {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        let drawn = clock.measure { layout.draw(at: NSPoint(x: 0, y: -90_000), theme: MarkdownTheme(dark: true)) }
+        let window = NSRect(origin: NSPoint(x: 0, y: -90_000), size: layout.size)
+        let drawn = clock.measure { layout.draw(at: window.origin, in: window, theme: MarkdownTheme(dark: true)) }
         XCTAssertLessThan(drawn, made / 5, "\(made) to make it, \(drawn) to draw what shows of it")
     }
 }

@@ -876,6 +876,28 @@ enum DebugHooks {
             if let field = CGEventField(rawValue: 51) { cg.setIntegerValueField(field, value: Int64(window.windowNumber)) }
             CGEventSetWindowLocation(cg, CGPoint(x: base.x, y: window.frame.height - base.y))
             if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
+        case "gestureat":
+            // "gestureat:x,y,<dx>,<dy>" two fingers on a trackpad at x,y in window points from the top-left: they go so far in ten steps,
+            // and what they moved runs on a little. Through the app's queue.
+            let v = argument.split(separator: ",").compactMap { Double($0) }
+            guard v.count == 4, let window = store.window, let content = window.contentView else { break }
+            let base = content.convert(NSPoint(x: v[0], y: content.isFlipped ? v[1] : content.bounds.height - v[1]), to: nil)
+            let steps: [(part: Double, phase: Int64, momentum: Int64)] = [(0, 128, 0), (0.1, 1, 0)] + Array(repeating: (0.1, 2, 0), count: 9)
+                + [(0, 4, 0), (0.05, 0, 1), (0.05, 0, 2), (0, 0, 3)]
+            for (index, step) in steps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.012 * Double(index)) {
+                    guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(v[3] * step.part),
+                                           wheel2: Int32(v[2] * step.part), wheel3: 0) else { return }
+                    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
+                    cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: step.momentum)
+                    for number in [51, 91, 92] as [UInt32] {
+                        if let field = CGEventField(rawValue: number) { cg.setIntegerValueField(field, value: Int64(window.windowNumber)) }
+                    }
+                    CGEventSetWindowLocation(cg, CGPoint(x: base.x, y: window.frame.height - base.y))
+                    if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
+                }
+            }
         case "scrollat":
             // "scrollat:x,y" where the scroll view under x,y (window points from the top-left) stands, and how tall
             // its content is.
@@ -2231,6 +2253,14 @@ enum DebugHooks {
         case "mdcmd":
             // "mdcmd:deleteBackward:" sends a standard text command to the rendered view.
             store.viewer.markdownView?.textView.doCommand(by: NSSelectorFromString(argument))
+        case "mdcell":
+            // "mdcell:0,2,1": the cell of the first table in its third row and second column opened for typing.
+            let at = argument.split(separator: ",").compactMap { Int($0) }
+            if at.count == 3 { store.viewer.markdownView?.textView.editCell(table: at[0], row: at[1], column: at[2], at: .end) }
+        case "mdacross":
+            // "mdacross:0,300": the first table scrolled 300 points to the right.
+            let at = argument.split(separator: ",").compactMap { Int($0) }
+            if at.count == 2 { store.viewer.markdownView?.textView.scrollTable(at[0], to: CGFloat(at[1])) }
         case "mdscroll":
             if let view = store.viewer.markdownView {
                 view.scrollView.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(Double(argument) ?? 0)))
@@ -2245,7 +2275,7 @@ enum DebugHooks {
                     .joined(separator: " ")
             }
             let selection = text?.selectedRange() ?? NSRange(location: 0, length: 0)
-            FileHandle.standardError.write(Data("markdown: mode=\(viewer.markdownMode?.rawValue ?? "-") view=\(text != nil) length=\((text?.source as NSString?)?.length ?? -1) lines=\(text?.document.lines.count ?? -1) selection=\(selection.location)+\(selection.length) editable=\(text?.isEditable ?? false) focus=\(text != nil && store.window?.firstResponder === text) caretView=\(caret.isEmpty ? "none" : caret) changes=\(text?.changes.count ?? 0) scroll=\(Int(viewer.markdownView?.scrollView.contentView.bounds.minY ?? 0)) height=\(Int(text?.frame.height ?? 0)) dirty=\(viewer.isDirty)\n".utf8))
+            FileHandle.standardError.write(Data("markdown: mode=\(viewer.markdownMode?.rawValue ?? "-") view=\(text != nil) length=\((text?.source as NSString?)?.length ?? -1) lines=\(text?.document.lines.count ?? -1) selection=\(selection.location)+\(selection.length) editable=\(text?.isEditable ?? false) focus=\(text != nil && store.window?.firstResponder === text) caretView=\(caret.isEmpty ? "none" : caret) changes=\(text?.changes.count ?? 0) scroll=\(Int(viewer.markdownView?.scrollView.contentView.bounds.minY ?? 0)) height=\(Int(text?.frame.height ?? 0)) dirty=\(viewer.isDirty) across=\((text?.tablesAcross ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key):\(Int($0.value))" })\n".utf8))
             if let view = viewer.markdownView, let window = view.window {
                 let scroll = view.scrollView
                 let inWindow = scroll.convert(scroll.bounds, to: nil)

@@ -178,6 +178,8 @@ private extension TokenKind {
 @MainActor
 final class MarkdownPDF: NSObject, WKNavigationDelegate {
     private static var running: Set<MarkdownPDF> = []
+    /// The room to the left and the right of the text.
+    private static let margin: CGFloat = 54
     private let web: WKWebView
     private let window: NSWindow
     private let url: URL
@@ -212,7 +214,33 @@ final class MarkdownPDF: NSObject, WKNavigationDelegate {
     }
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        MainActor.assumeIsolated { print() }
+        MainActor.assumeIsolated {
+            web.evaluateJavaScript(Self.fitTables(into: NSPrintInfo.shared.paperSize.width - 2 * Self.margin)) { _, _ in self.print() }
+        }
+    }
+
+    /// On paper nothing can be scrolled sideways. A table with too many columns for it gets smaller type, 0.4 of the size at the least,
+    /// and where that is not enough its words are broken. (WebKit by itself would make all of the page smaller, and then cut the table off.)
+    private static func fitTables(into width: CGFloat) -> String {
+        """
+        const page = document.querySelector('.markdown-body');
+        // WebKit lays a page out for paper a quarter wider than the paper is.
+        page.style.cssText = 'width: \(Int(width * 1.25))px; max-width: none; padding: 0';
+        for (const table of page.querySelectorAll('table')) {
+            const line = document.createElement('div');
+            table.before(line);
+            const room = line.offsetWidth;
+            line.remove();
+            table.style.cssText = 'display: table; width: auto; max-width: none';
+            // (Small type is spaced wider: it takes a few steps.)
+            for (let size = 1; table.offsetWidth > room && size > 0.4;) {
+                size = Math.max(0.4, size * Math.min(0.98, room / table.offsetWidth));
+                table.style.fontSize = size + 'em';
+            }
+            if (table.offsetWidth > room) table.style.cssText += '; table-layout: fixed; width: 100%; overflow-wrap: anywhere';
+        }
+        page.style.cssText = '';
+        """
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -227,7 +255,7 @@ final class MarkdownPDF: NSObject, WKNavigationDelegate {
         try? FileManager.default.removeItem(at: url)
         let info = NSPrintInfo(dictionary: [.jobDisposition: NSPrintInfo.JobDisposition.save, .jobSavingURL: url])
         info.paperSize = NSPrintInfo.shared.paperSize
-        (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (50, 50, 54, 54)
+        (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (50, 50, Self.margin, Self.margin)
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.isHorizontallyCentered = false

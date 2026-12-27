@@ -46,8 +46,8 @@ extension MarkdownTextView {
         return MarkdownReveal.Cell(table: cell.table, row: cell.row, column: cell.column, text: cellStart..<(cellStart + cellLength))
     }
 
-    /// The table's rectangle in the view and its layout as drawn.
-    func tableFrame(_ table: Int) -> (rect: NSRect, layout: MarkdownTableLayout)? {
+    /// Where a table shows in the view, where the top left corner of all of it is, and its layout as drawn.
+    func tableFrame(_ table: Int) -> (window: NSRect, corner: NSPoint, layout: MarkdownTableLayout)? {
         guard document.tables.indices.contains(table), let styler else { return nil }
         let header = document.tables[table].lines.lowerBound
         guard document.lines.indices.contains(header), let layout = styler.layout(ofTable: table, reveal: reveal),
@@ -64,7 +64,8 @@ extension MarkdownTextView {
         }
         guard let (box, at) = found else { return nil }
         let origin = textContainerOrigin
-        return (boxRect(box, at: at).offsetBy(dx: origin.x, dy: origin.y), layout)
+        let window = boxRect(box, at: at).offsetBy(dx: origin.x, dy: origin.y)
+        return (window, NSPoint(x: window.minX - across(table, layout), y: window.minY), layout)
     }
 
     /// The rows of a table that take room (a header of empty cells takes none).
@@ -78,8 +79,8 @@ extension MarkdownTextView {
 
     /// The column under `x` (in the view).
     private func column(atX x: CGFloat, table: Int) -> Int {
-        guard let (rect, layout) = tableFrame(table) else { return 0 }
-        var left = rect.minX
+        guard let (_, corner, layout) = tableFrame(table) else { return 0 }
+        var left = corner.x
         for (column, width) in layout.columns.enumerated() {
             if x < left + width { return column }
             left += width
@@ -91,8 +92,8 @@ extension MarkdownTextView {
     func tableCell(at point: NSPoint) -> (table: Int, row: Int, column: Int)? {
         guard isEditable else { return nil }
         for table in document.tables.indices {
-            guard let (rect, layout) = tableFrame(table), rect.contains(point),
-                  let cell = layout.cell(at: NSPoint(x: point.x - rect.minX, y: point.y - rect.minY)) else { continue }
+            guard let (window, corner, layout) = tableFrame(table), window.contains(point),
+                  let cell = layout.cell(at: NSPoint(x: point.x - corner.x, y: point.y - corner.y)) else { continue }
             return (table, cell.row, cell.column)
         }
         return nil
@@ -116,8 +117,8 @@ extension MarkdownTextView {
         case .end: caret = range.count
         case .offset(let offset): caret = min(max(0, offset), range.count)
         case .drawn(let point):
-            if let (rect, layout) = tableFrame(table), layout.open != MarkdownTableLayout.CellIndex(row: row, column: column) {
-                let drawn = layout.characterIndex(.init(row: row, column: column), at: NSPoint(x: point.x - rect.minX, y: point.y - rect.minY))
+            if let (_, corner, layout) = tableFrame(table), layout.open != MarkdownTableLayout.CellIndex(row: row, column: column) {
+                let drawn = layout.characterIndex(.init(row: row, column: column), at: NSPoint(x: point.x - corner.x, y: point.y - corner.y))
                 caret = (styler?.sourceOffset(inCell: range, row: row, drawn: drawn) ?? range.lowerBound) - range.lowerBound
             }
         case .x: caret = nil
@@ -143,13 +144,17 @@ extension MarkdownTextView {
         }
         if window?.firstResponder !== editor { window?.makeFirstResponder(editor) }
         cellSelectionChanged()
-        scrollToVisible(editor.frame.insetBy(dx: -MarkdownTableLayout.paddingX, dy: -MarkdownTableLayout.paddingY))
+        showEditedCell()
+        scrollToVisible(convert(editor.bounds, from: editor).insetBy(dx: -MarkdownTableLayout.paddingX, dy: -MarkdownTableLayout.paddingY))
     }
 
     private func makeCellEditor() -> MarkdownCellEditor {
         let editor = MarkdownCellEditor(owner: self)
         editor.setLook(text: theme.text, selection: theme.selection)
-        addSubview(editor)
+        let window = MarkdownCellWindow()
+        window.clipsToBounds = true
+        window.addSubview(editor)
+        addSubview(window)
         cellEditor = editor
         return editor
     }
@@ -162,7 +167,7 @@ extension MarkdownTextView {
         cellEditor = nil
         editedCell = nil
         editor.owner = nil
-        editor.removeFromSuperview()
+        editor.superview?.removeFromSuperview()
         if focusPage { window?.makeFirstResponder(self) }
         updateReveal()
     }
@@ -206,11 +211,13 @@ extension MarkdownTextView {
 
     /// Puts the field over the text of the cell it edits, as the table is laid out now.
     func positionCellEditor() {
-        guard let editor = cellEditor, let cell = editedCell, let (rect, layout) = tableFrame(cell.table) else {
+        guard let editor = cellEditor, let cell = editedCell, let (window, corner, layout) = tableFrame(cell.table) else {
             cellEditor?.isHidden = true
             return
         }
-        let text = layout.textRect(.init(row: cell.row, column: cell.column)).offsetBy(dx: rect.minX, dy: rect.minY)
+        // It can grow past the table's foot while an input method composes in it, but not past the sides.
+        editor.superview?.frame = NSRect(x: window.minX + 1, y: window.minY, width: max(0, window.width - 2), height: window.height + 1000)
+        let text = layout.textRect(.init(row: cell.row, column: cell.column)).offsetBy(dx: corner.x - window.minX - 1, dy: 0)
         editor.isHidden = false
         editor.minSize = NSSize(width: text.width, height: text.height)
         editor.maxSize = NSSize(width: text.width, height: .greatestFiniteMagnitude)
@@ -239,6 +246,7 @@ extension MarkdownTextView {
         let end = min(max(caret, NSMaxRange(selection) - cellStart), cellLength)
         loadCellEditor(selection: NSRange(location: caret, length: end - caret))
         cellSelectionChanged()
+        showEditedCell()
     }
 
     /// The caret was put somewhere in a table by the page itself (an arrow key, the outline): the cell there opens.
@@ -305,6 +313,7 @@ extension MarkdownTextView {
         }
         updateReveal()
         loadCellEditor(selection: nil)
+        showEditedCell()
     }
 
     /// The field's selection moved: the page's caret goes with it.

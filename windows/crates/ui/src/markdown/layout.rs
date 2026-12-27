@@ -17,6 +17,7 @@ use super::math::MathCache;
 use super::model::{Attrs, BoxContent, LineAlign, LineLook, MdBox, MdMetrics, Measure, Pictures, Reveal, Runs, StyledLine};
 use crate::geom::{Color, Point, Rect, Size};
 use crate::paint::{Backend, ColorRun, Font, TextRequest, TextStyle};
+use crate::widgets::Scroll;
 
 /// Where each character of a piece of text starts when laid out on one line (byte offset and x), then its end.
 pub type Advances = Rc<[(u32, f32)]>;
@@ -363,7 +364,7 @@ impl Flow {
                     let class = if b.content == BoxContent::Spacer { Class::Other } else { Class::Box };
                     items.push(Item { piece: index as u32, bytes: piece.source.clone(), w: b.size.w, class });
                 }
-                PieceKind::Table(table) => items.push(Item { piece: index as u32, bytes: piece.source.clone(), w: table.size.w, class: Class::Box }),
+                PieceKind::Table(table) => items.push(Item { piece: index as u32, bytes: piece.source.clone(), w: table.room, class: Class::Box }),
                 PieceKind::Figure(figure) => items.push(Item { piece: index as u32, bytes: piece.source.clone(), w: figure.size.w, class: Class::Box }),
                 PieceKind::Join => items.push(Item { piece: index as u32, bytes: piece.source.clone(), w: (rules.font.size * 0.3).round(), class: Class::Space }),
             }
@@ -547,6 +548,10 @@ pub struct TableLayout {
     pub columns: Vec<f32>,
     pub rows: Vec<f32>,
     pub size: Size,
+    /// How much of its width the page has room for. A wider table is scrolled sideways.
+    pub room: f32,
+    /// The room round the text of a cell: beside it, and above and below it.
+    pub padding: (f32, f32),
     /// A header of empty cells takes no room: the table is one of pictures or of plain rows.
     pub empty_header: bool,
     /// The cell being edited (row, column).
@@ -560,6 +565,12 @@ impl TableLayout {
     pub const PADDING_Y: f32 = 7.0;
     /// The widest a picture is asked to be before the table is fitted into the page.
     const PICTURE_WIDTH: f32 = 420.0;
+    /// A column can get so narrow that there is room for this many letters' heights of text, unless all of its text does with less.
+    const LEAST_TEXT: f32 = 5.0;
+    /// What the last row of a table wider than the page has below its text, for the bar.
+    const BAR_ROOM: f32 = 5.0;
+    /// How small the type of a table with many columns gets on paper, for all of it to fit.
+    const LEAST_SCALE: f32 = 0.4;
 
     /// The size a picture is drawn at in a column this wide.
     pub fn fitted(size: Size, width: f32) -> Size {
@@ -571,31 +582,51 @@ impl TableLayout {
     fn build(cells: &TableCells, text: &str, start: usize, available: f32, cx: &mut LayoutContext) -> TableLayout {
         let (metrics, backend, measures) = (cx.metrics, cx.backend, &mut *cx.measures);
         let count = cells.alignments.len().max(1);
-        let rules = |width: f32, align: LineAlign| RowRules { width, height: metrics.line_height, font: metrics.body, align, left: 0.0, before: 0.0, after: 0.0 };
-        let flow_of = |cell: &TableCell, width: f32, align: LineAlign, measures: &mut MeasureCache| {
+        let flow_of = |cell: &TableCell, width: f32, align: LineAlign, scale: f32, measures: &mut MeasureCache| {
             let range = cell.runs.range();
             let mut pieces = Vec::new();
             pieces_of(&cell.runs, range.start, &mut pieces);
-            Flow::build(pieces, text, range.start, (range.end - range.start) as u32, &rules(width, align), backend, measures)
+            for piece in &mut pieces {
+                piece.font.size *= scale;
+                piece.rise *= scale;
+            }
+            let font = Font { size: metrics.body.size * scale, ..metrics.body };
+            let rules = RowRules { width, height: metrics.line_height * scale, font, align, left: 0.0, before: 0.0, after: 0.0 };
+            Flow::build(pieces, text, range.start, (range.end - range.start) as u32, &rules, backend, measures)
         };
         let align = |column: usize| cells.alignments.get(column).copied().unwrap_or_default();
         // The width each column would like: its longest cell on one line.
-        let mut natural = vec![0.0f32; count];
-        for row in &cells.rows {
-            for (column, cell) in row.iter().enumerate().take(count) {
-                let wanted = match &cell.picture {
-                    Some((_, size)) => size.w.min(Self::PICTURE_WIDTH),
-                    None => flow_of(cell, f32::MAX, LineAlign::Left, measures).width.ceil() + 1.0,
-                };
-                natural[column] = natural[column].max(wanted);
+        let natural_at = |scale: f32, measures: &mut MeasureCache| {
+            let mut natural = vec![24.0 * scale; count];
+            for row in &cells.rows {
+                for (column, cell) in row.iter().enumerate().take(count) {
+                    let wanted = match &cell.picture {
+                        Some((_, size)) => size.w.min(Self::PICTURE_WIDTH) * scale,
+                        None => flow_of(cell, f32::MAX, LineAlign::Left, scale, measures).width.ceil() + 1.0,
+                    };
+                    natural[column] = natural[column].max(wanted);
+                }
             }
+            natural.iter().map(|w| w + Self::PADDING_X * 2.0 * scale).collect::<Vec<f32>>()
+        };
+        let mut natural = natural_at(1.0, measures);
+        let least = Self::PADDING_X * 2.0 + (metrics.base * Self::LEAST_TEXT).round();
+        let least_room = natural.iter().map(|w| w.min(least)).sum::<f32>();
+        // How large its type is.
+        let mut scale = 1.0;
+        if cx.paper && least_room > available {
+            scale = (available / least_room).max(Self::LEAST_SCALE);
+            natural = natural_at(scale, measures);
         }
-        let natural: Vec<f32> = natural.iter().map(|w| w.max(24.0) + Self::PADDING_X * 2.0).collect();
+        let padding = (Self::PADDING_X * scale, Self::PADDING_Y * scale);
         let mut widths = natural.clone();
-        if natural.iter().sum::<f32>() > available {
+        if least_room > available && !cx.paper {
+            // Too many columns for the page: the table is wider than it, and they can be wide enough for their text to read well.
+            let most = (available * 0.4).min(least * 3.0).max(least).floor();
+            widths = natural.iter().map(|w| w.min(most)).collect();
+        } else if natural.iter().sum::<f32>() > available {
             // The narrow columns keep their width; the rest share what is left equally.
-            let floor = Self::PADDING_X * 2.0 + 40.0;
-            let mut left = available.max(floor * count as f32);
+            let mut left = available;
             let mut open: Vec<usize> = (0..count).collect();
             open.sort_by(|a, b| natural[*a].total_cmp(&natural[*b]));
             while let Some(&narrowest) = open.first() {
@@ -606,7 +637,7 @@ impl TableLayout {
                     open.remove(0);
                 } else {
                     for column in &open {
-                        widths[*column] = share.max(floor);
+                        widths[*column] = share;
                     }
                     break;
                 }
@@ -619,9 +650,9 @@ impl TableLayout {
             let mut line = Vec::new();
             let mut height = 0.0f32;
             for (column, width) in widths.iter().enumerate() {
-                let inner = width - Self::PADDING_X * 2.0;
+                let inner = width - padding.0 * 2.0;
                 let cell = row.get(column);
-                let flow = cell.map_or_else(Flow::default, |c| flow_of(c, inner, align(column), measures));
+                let flow = cell.map_or_else(Flow::default, |c| flow_of(c, inner, align(column), scale, measures));
                 let picture = cell.and_then(|c| c.picture.clone());
                 height = height.max(match &picture {
                     Some((_, size)) => Self::fitted(*size, inner).h,
@@ -630,12 +661,21 @@ impl TableLayout {
                 let source = cell.map(|c| c.source.start.saturating_sub(start)..c.source.end.saturating_sub(start));
                 line.push(CellLayout { flow, base: source.as_ref().map_or(0, |s| s.start), source, picture });
             }
-            heights.push(if index == 0 && empty_header { 0.0 } else { height.max(16.0) + Self::PADDING_Y * 2.0 });
+            heights.push(if index == 0 && empty_header { 0.0 } else { height.max(16.0 * scale) + padding.1 * 2.0 });
             laid.push(line);
         }
-        let size = Size::new(widths.iter().sum(), heights.iter().sum());
+        let width: f32 = widths.iter().sum();
+        if let Some(last) = heights.last_mut().filter(|_| width > available + 0.5) {
+            *last += Self::BAR_ROOM;
+        }
+        let size = Size::new(width, heights.iter().sum());
         let bytes = cells.range.start.saturating_sub(start)..cells.range.end.saturating_sub(start);
-        TableLayout { cells: laid, columns: widths, rows: heights, size, empty_header, open: cells.open, bytes }
+        TableLayout { cells: laid, columns: widths, rows: heights, room: size.w.min(available), size, padding, empty_header, open: cells.open, bytes }
+    }
+
+    /// Whether the page has too little room for it, so that it is scrolled sideways.
+    pub fn is_wide(&self) -> bool {
+        self.size.w > self.room + 0.5
     }
 
     /// A cell's rectangle, from the table's top left.
@@ -648,7 +688,7 @@ impl TableLayout {
     /// Where a cell's text starts, from the table's top left.
     pub fn text_origin(&self, row: usize, column: usize) -> Point {
         let rect = self.cell_rect(row, column);
-        Point::new(rect.x + Self::PADDING_X, rect.y + Self::PADDING_Y)
+        Point::new(rect.x + self.padding.0, rect.y + self.padding.1)
     }
 
     /// The cells that show and have text, in reading order: (row, column, text from the block's start).
@@ -813,6 +853,8 @@ pub struct DocLayout {
     /// Where each block starts down the page, and the whole height at the end.
     pub tops: Vec<f32>,
     pub width: f32,
+    /// How far tables that are wider than the page are scrolled to the right, by the line each starts at.
+    pub across: HashMap<usize, Scroll>,
     /// The blocks by what they were laid out from, so that the next layout keeps those that did not change.
     kept: HashMap<u64, Rc<BlockLayout>>,
 }
@@ -825,6 +867,8 @@ pub struct LayoutContext<'a> {
     pub metrics: &'a MdMetrics,
     /// The text formulas are set in.
     pub math: &'a mut MathCache,
+    /// For paper, where nothing can be scrolled.
+    pub paper: bool,
 }
 
 impl DocLayout {
@@ -1001,8 +1045,17 @@ impl DocLayout {
         None
     }
 
-    /// The table a block draws as one, where it is (from the layout's top left) and its layout.
+    /// The table a block draws as one, where all of it is (from the layout's top left) and its layout. Of a table wider than the page
+    /// only the part in its `table_window` shows.
     pub fn table_in(&self, block: usize) -> Option<(Rect, &TableLayout)> {
+        let (window, table) = self.table_window(block)?;
+        // (The page can have become wider since.)
+        let across = self.across.get(&self.first_lines[block]).map_or(0.0, |scroll| scroll.offset.min((table.size.w - table.room).max(0.0)));
+        Some((Rect::new(window.x - across, window.y, table.size.w, window.h), table))
+    }
+
+    /// Where the table a block draws as one shows, and its layout.
+    pub fn table_window(&self, block: usize) -> Option<(Rect, &TableLayout)> {
         let b = self.blocks.get(block)?;
         for row in &b.flow.rows {
             for frag in &b.flow.frags[row.frags.start as usize..row.frags.end as usize] {
@@ -1013,6 +1066,19 @@ impl DocLayout {
             }
         }
         None
+    }
+
+    /// Scrolls the table a block draws as one sideways, as far as it goes. Returns whether it moved.
+    pub fn scroll_table(&mut self, block: usize, by: impl FnOnce(&mut Scroll)) -> bool {
+        let Some((width, room)) = self.table_window(block).filter(|(_, table)| table.is_wide()).map(|(_, table)| (table.size.w, table.room)) else {
+            return false;
+        };
+        let scroll = self.across.entry(self.first_lines[block]).or_default();
+        scroll.clamp(width, room);
+        let before = scroll.offset;
+        by(scroll);
+        scroll.clamp(width, room);
+        scroll.offset != before
     }
 
     /// The table drawn as one that a byte of the document is in: the block that draws it, where, and its layout.
@@ -1074,8 +1140,14 @@ impl DocLayout {
     /// that shows, or its last.
     pub fn table_entry(&self, block: usize, x: f32, down: bool) -> Option<usize> {
         let (frame, table) = self.table_in(block)?;
+        let x = self.in_window(block, x);
         let y = if down { table.rows.iter().position(|h| *h > 0.0).map_or(0.0, |row| table.cell_rect(row, 0).y + 1.0) } else { table.size.h - 1.0 };
         self.table_offset(block, frame, table, Point::new(x, frame.y + y))
+    }
+
+    /// The place across the page nearest to `x` where the table a block draws as one shows.
+    fn in_window(&self, block: usize, x: f32) -> f32 {
+        self.table_window(block).map_or(x, |(window, _)| x.clamp(window.x, (window.right() - 0.01).max(window.x)))
     }
 
     /// The start and end of the row of a cell's text that a byte in a table drawn as one is on.
@@ -1132,7 +1204,7 @@ impl DocLayout {
         }
         // On a table drawn as one: in the cell under the point.
         if let Some((frame, table)) = self.table_in(index) {
-            if let Some(offset) = self.table_offset(index, frame, table, p) {
+            if let Some(offset) = self.table_offset(index, frame, table, Point::new(self.in_window(index, p.x), p.y)) {
                 return offset;
             }
         }
@@ -1212,10 +1284,10 @@ impl DocLayout {
             if start >= range.end {
                 break;
             }
-            if let Some((frame, table)) = self.table_in(index) {
+            if let (Some((frame, table)), Some((window, _))) = (self.table_in(index), self.table_window(index)) {
                 let mut cells = Vec::new();
                 table.range_rects(range.start.saturating_sub(start)..range.end - start, &mut cells);
-                rects.extend(cells.into_iter().map(|r| r.offset(frame.x, frame.y)));
+                rects.extend(cells.into_iter().map(|r| r.offset(frame.x, frame.y).intersect(&window)).filter(|r| r.w > 0.0));
                 continue;
             }
             let block = &self.blocks[index];
@@ -1254,7 +1326,7 @@ pub struct FragHit<'a> {
 pub fn frag_rect(row: &Row, frag: &Frag, piece: &Piece) -> Rect {
     match &piece.kind {
         PieceKind::Box(b) => Rect::new(frag.x, row.top + row.baseline - (b.size.h - b.descent()), b.size.w, b.size.h),
-        PieceKind::Table(t) => Rect::new(frag.x, row.top + row.baseline - t.size.h, t.size.w, t.size.h),
+        PieceKind::Table(t) => Rect::new(frag.x, row.top + row.baseline - t.size.h, t.room, t.size.h),
         PieceKind::Figure(f) => Rect::new(frag.x, row.top + row.baseline - (f.size.h - f.descent), f.size.w, f.size.h),
         _ => Rect::new(frag.x, row.top, frag.w, row.height),
     }
@@ -1418,7 +1490,7 @@ pub(crate) mod tests {
         let (mut measures, mut pictures) = (MeasureCache::default(), NoPictures);
         let metrics = MdMetrics::new(12.0);
         let mut math = MathCache::default();
-        let mut cx = LayoutContext { backend: &FakeBackend, measures: &mut measures, pictures: &mut pictures, metrics: &metrics, math: &mut math };
+        let mut cx = LayoutContext { backend: &FakeBackend, measures: &mut measures, pictures: &mut pictures, metrics: &metrics, math: &mut math, paper: false };
         doc.update(&mut source, &Reveal::default(), width, &mut cx);
         (doc, source)
     }
@@ -1546,7 +1618,7 @@ pub(crate) mod tests {
         let (mut measures, mut pictures) = (MeasureCache::default(), NoPictures);
         let metrics = MdMetrics::new(12.0);
         let mut math = MathCache::default();
-        let mut cx = LayoutContext { backend: &FakeBackend, measures: &mut measures, pictures: &mut pictures, metrics: &metrics, math: &mut math };
+        let mut cx = LayoutContext { backend: &FakeBackend, measures: &mut measures, pictures: &mut pictures, metrics: &metrics, math: &mut math, paper: false };
         doc.update(&mut source, &Reveal::default(), 100.0, &mut cx);
         let before: Vec<*const BlockLayout> = doc.blocks.iter().map(Rc::as_ptr).collect();
         let mut source = Plain::new("first\nsecond line\nthird");

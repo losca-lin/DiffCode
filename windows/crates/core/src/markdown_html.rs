@@ -569,7 +569,7 @@ pre { padding: 14px 16px; overflow: auto; line-height: 1.45; border-radius: 8px;
 pre code { padding: 0; background: none; font-size: 1em; white-space: pre; }
 hr { height: 2px; margin: 1.6em 0; border: 0; background: var(--line); }
 table { border-collapse: collapse; display: block; width: max-content; max-width: 100%; overflow: auto; }
-th, td { padding: 6px 13px; border: 1px solid var(--line); }
+th, td { padding: 0.375em 0.8125em; border: 1px solid var(--line); }
 th { font-weight: 600; background: var(--code); }
 img { max-width: 100%; }
 del { color: var(--muted); }
@@ -585,7 +585,8 @@ figure.diagram { text-align: center; } figure.diagram svg { max-width: 100%; hei
 @media screen and (prefers-color-scheme: dark) { .tok-keyword { color: #ff7b72; } .tok-string { color: #a5d6ff; } .tok-comment { color: #9198a1; }
   .tok-number, .tok-constant, .tok-attribute { color: #79c0ff; } .tok-annotation { color: #ffa657; } .tok-function { color: #d2a8ff; } .tok-tag { color: #7ee787; } }
 @media print { * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .markdown-body { max-width: none; padding: 0; }
-  pre, blockquote, table, figure, img { page-break-inside: avoid; } h1, h2, h3, h4 { page-break-after: avoid; } a { color: inherit; } }
+  pre, blockquote, table, figure, img { page-break-inside: avoid; } h1, h2, h3, h4 { page-break-after: avoid; } a { color: inherit; }
+  table { display: table; width: auto; } pre code { white-space: pre-wrap; } }
 "#;
 
 #[cfg(test)]

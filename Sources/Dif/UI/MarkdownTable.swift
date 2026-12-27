@@ -31,6 +31,10 @@ final class MarkdownTableLayout {
     private(set) var columns: [CGFloat] = []
     private(set) var rows: [CGFloat] = []
     private(set) var size: NSSize = .zero
+    /// How much of its width the page has room for.
+    private(set) var room: CGFloat = 0
+    /// Whether the page has too little room for it, so that it is scrolled sideways.
+    var isWide: Bool { size.width > room + 0.5 }
     private let natural: [CGFloat]
     /// How wide and how tall the text of each cell is with all the room it wants.
     private let whole: [[NSSize]]
@@ -43,16 +47,21 @@ final class MarkdownTableLayout {
     private let alignments: [MarkdownDocument.Alignment]
     /// The widest a picture is asked to be before the table is fitted into the page.
     private static let pictureWidth: CGFloat = 420
+    /// What the last row of a table wider than the page has below its text, for the bar.
+    static let barRoom: CGFloat = 5
+    /// A column can get as narrow as this, unless all of its text does with less.
+    private let leastWidth: CGFloat
     private static let drawing: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     /// More room than any page has.
     private static let boundless = NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
 
     /// `cells`: the rows as the source has them, the header first; a row with fewer cells than the header gets
-    /// empty ones, and cells past the header's are not shown, as on GitHub.
-    init(cells source: [[Cell]], alignments: [MarkdownDocument.Alignment], images: MarkdownImages, open: CellIndex? = nil) {
+    /// empty ones, and cells past the header's are not shown, as on GitHub. `base`: how large the page's text is.
+    init(cells source: [[Cell]], alignments: [MarkdownDocument.Alignment], images: MarkdownImages, base: CGFloat, open: CellIndex? = nil) {
         self.images = images
         self.open = open
         self.alignments = alignments
+        leastWidth = Self.paddingX * 2 + (base * 5).rounded()
         let count = max(1, alignments.count)
         var cells: [[Cell]] = []
         for row in source {
@@ -95,17 +104,19 @@ final class MarkdownTableLayout {
     }
 
     /// Fits the table into `width`: columns keep the width of their longest cell while there is room, and
-    /// the widest ones share what is left when there is not.
+    /// the widest ones share what is left when there is not. A table with too many columns for that is wider than the page, and its
+    /// columns can then be wide enough for their text to read well.
     func layout(width available: CGFloat) {
         guard available != laidOutWidth else { return }
         laidOutWidth = available
         let count = natural.count
         var widths = natural
-        let total = natural.reduce(0, +)
-        if total > available {
+        if natural.reduce(0, { $0 + min($1, leastWidth) }) > available {
+            let most = max(leastWidth, min(available * 0.4, leastWidth * 3)).rounded(.down)
+            widths = natural.map { min($0, most) }
+        } else if natural.reduce(0, +) > available {
             // The narrow columns keep their width; the rest share what is left equally.
-            let floor = Self.paddingX * 2 + 40
-            var left = max(available, floor * CGFloat(count))
+            var left = available
             var open = Array(0..<count).sorted { natural[$0] < natural[$1] }
             while let narrowest = open.first {
                 let share = (left / CGFloat(open.count)).rounded(.down)
@@ -114,7 +125,7 @@ final class MarkdownTableLayout {
                     left -= natural[narrowest]
                     open.removeFirst()
                 } else {
-                    for column in open { widths[column] = max(floor, share) }
+                    for column in open { widths[column] = share }
                     break
                 }
             }
@@ -133,7 +144,10 @@ final class MarkdownTableLayout {
             }
             return max(height, 16) + Self.paddingY * 2
         }
-        size = NSSize(width: widths.reduce(0, +), height: rows.reduce(0, +))
+        size.width = widths.reduce(0, +)
+        room = min(size.width, available)
+        if isWide, !rows.isEmpty { rows[rows.count - 1] += Self.barRoom }
+        size.height = rows.reduce(0, +)
     }
 
     /// How tall the text of a cell is in a column with this much room for it. It is measured again only where it has to wrap,
@@ -150,18 +164,19 @@ final class MarkdownTableLayout {
         return height
     }
 
-    /// Draws the table with its top left corner at `origin`, in a flipped view. Of a long table that is the rows in the part
-    /// being drawn, and a little more: letters can reach out of their line.
-    func draw(at origin: NSPoint, theme: MarkdownTheme) {
-        let frame = NSRect(origin: origin, size: size).insetBy(dx: 0.5, dy: 0.5)
+    /// Draws what shows in `window` of the table with its top left corner at `origin`, in a flipped view. Of a long table that is the
+    /// rows in the part being drawn, and a little more: letters can reach out of their line.
+    func draw(at origin: NSPoint, in window: NSRect, theme: MarkdownTheme) {
+        let frame = window.insetBy(dx: 0.5, dy: 0.5)
         let part = (NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath ?? frame).insetBy(dx: 0, dy: -24)
         func isSeen(_ y: CGFloat, _ height: CGFloat) -> Bool { y + height >= part.minY && y <= part.maxY }
+        func isAcross(_ x: CGFloat, _ width: CGFloat) -> Bool { x + width >= window.minX && x <= window.maxX }
         let outline = NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         var y = origin.y
         for (index, height) in rows.enumerated() {
-            let rect = NSRect(x: origin.x, y: y, width: size.width, height: height)
+            let rect = NSRect(x: window.minX, y: y, width: window.width, height: height)
             y += height
             guard isSeen(rect.minY, height) else { continue }
             if index == 0, !emptyHeader {
@@ -176,24 +191,38 @@ final class MarkdownTableLayout {
         y = origin.y
         for height in rows.dropLast() where height > 0 {
             y += height
-            if isSeen(y, 0) { NSRect(x: origin.x, y: y - 0.5, width: size.width, height: 1).fill(using: .sourceOver) }
+            if isSeen(y, 0) { NSRect(x: window.minX, y: y - 0.5, width: window.width, height: 1).fill(using: .sourceOver) }
         }
         var x = origin.x
         for width in columns.dropLast() {
             x += width
-            NSRect(x: x - 0.5, y: origin.y, width: 1, height: size.height).fill(using: .sourceOver)
+            if isAcross(x, 0) { NSRect(x: x - 0.5, y: origin.y, width: 1, height: size.height).fill(using: .sourceOver) }
         }
         NSGraphicsContext.restoreGraphicsState()
         theme.border.setStroke()
         outline.lineWidth = 1
         outline.stroke()
 
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if isWide { window.clip() }
+        // The cell being edited.
+        if let open, rows.indices.contains(open.row), rows[open.row] > 0 {
+            let ring = NSBezierPath(roundedRect: cellRect(open).offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3)
+            ring.lineWidth = 2
+            theme.accent.setStroke()
+            ring.stroke()
+        }
+        // What is past the sides goes out of sight under the outline.
+        if isWide { window.insetBy(dx: 1, dy: 0).clip() }
         y = origin.y
         for (index, row) in cells.enumerated() {
             defer { y += rows[index] }
             guard rows[index] > 0, isSeen(y, rows[index]) else { continue }
             x = origin.x
             for (column, cell) in row.enumerated() {
+                defer { x += columns[column] }
+                guard isAcross(x, columns[column]) else { continue }
                 let rect = NSRect(x: x + Self.paddingX, y: y + Self.paddingY, width: columns[column] - Self.paddingX * 2,
                                   height: rows[index] - Self.paddingY * 2)
                 if let picture = cell.picture {
@@ -209,15 +238,7 @@ final class MarkdownTableLayout {
                 } else if cell.text.length > 0, open != CellIndex(row: index, column: column) {
                     cell.text.draw(with: rect, options: Self.drawing)
                 }
-                x += columns[column]
             }
-        }
-        // The cell being edited.
-        if let open, rows.indices.contains(open.row), rows[open.row] > 0 {
-            let ring = NSBezierPath(roundedRect: cellRect(open).offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3)
-            ring.lineWidth = 2
-            theme.accent.setStroke()
-            ring.stroke()
         }
     }
 

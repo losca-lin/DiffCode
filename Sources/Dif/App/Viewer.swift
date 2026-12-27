@@ -788,6 +788,7 @@ final class ViewerModel: CodeCanvasDelegate {
         settings.prominentScrollbars = on
         settings.save()
         container?.canvas.prominentScrollbar = on
+        markdownView?.textView.redrawTableBars()
     }
 
     /// Settings › Fonts › Code cursor (#128): the editing caret's shape in code.
