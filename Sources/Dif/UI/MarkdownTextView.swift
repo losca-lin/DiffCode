@@ -43,6 +43,17 @@ final class MarkdownLayoutManager: NSLayoutManager {
         super.processEditing(for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: invalidatedCharRange)
         if let selection { MainActor.assumeIsolated { owner.restoreSelection(selection) } }
     }
+
+    /// What the glyphs are and which characters they stand for, and nothing else, is only asked by the typesetter: see there.
+    override func getGlyphs(in glyphRange: NSRange, glyphs glyphBuffer: UnsafeMutablePointer<CGGlyph>?,
+                            properties props: UnsafeMutablePointer<NSLayoutManager.GlyphProperty>?,
+                            characterIndexes charIndexBuffer: UnsafeMutablePointer<Int>?, bidiLevels bidiLevelBuffer: UnsafeMutablePointer<UInt8>?) -> Int {
+        let count = super.getGlyphs(in: glyphRange, glyphs: glyphBuffer, properties: props, characterIndexes: charIndexBuffer, bidiLevels: bidiLevelBuffer)
+        if glyphBuffer == nil, bidiLevelBuffer == nil, let props, let charIndexBuffer, let typesetter = typesetter as? MarkdownTypesetter {
+            typesetter.correct(UnsafeMutableBufferPointer(start: props, count: count), of: UnsafeMutableBufferPointer(start: charIndexBuffer, count: count))
+        }
+        return count
+    }
 }
 
 /// Markdown shown as it reads and edited in place. The text it holds is always the source: what is hidden is
@@ -133,6 +144,7 @@ final class MarkdownTextView: NSTextView, @preconcurrency NSTextStorageDelegate,
         self.metrics = metrics
         let storage = NSTextStorage()
         let manager = MarkdownLayoutManager()
+        manager.typesetter = MarkdownTypesetter()
         let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
         container.lineFragmentPadding = 0
