@@ -691,11 +691,8 @@ struct ComparisonList: View {
                 } else if let error = project.compareError {
                     EmptyListState(symbol: "exclamationmark.triangle", title: error, detail: "")
                 } else {
-                    let title = project.comparison?.title ?? ""
                     EmptyListState(symbol: "equal.circle", title: L("No differences", "没有差异"),
-                                   detail: leftOut > 0 ? L("No file differs in this folder.", "这个文件夹里的文件都相同。") : project.comparison?.other.map { other in
-                                       L("\(title) and \(other.title) have the same files.", "\(title) 与 \(other.title) 的文件完全相同。")
-                                   } ?? L("The working tree is the same as \(title).", "工作区与 \(title) 完全相同。"))
+                                   detail: leftOut > 0 ? L("No file differs in this folder.", "这个文件夹里的文件都相同。") : project.comparison?.sameText ?? "")
                 }
             } else if rows.isEmpty {
                 EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
@@ -786,6 +783,18 @@ struct ComparisonList: View {
     }
 }
 
+private extension Comparison {
+    /// Said where nothing differs.
+    var sameText: String {
+        guard let other else {
+            return forkPoint ? L("Nothing has changed since forking from \(title).", "自与 \(title) 分叉以来没有改动。")
+                             : L("The working tree is the same as \(title).", "工作区与 \(title) 完全相同。")
+        }
+        return forkPoint ? L("Nothing has changed on \(other.title) since it forked from \(title).", "\(other.title) 自与 \(title) 分叉以来没有改动。")
+                         : L("\(title) and \(other.title) have the same files.", "\(title) 与 \(other.title) 的文件完全相同。")
+    }
+}
+
 /// What the Changes tab compares with, over its list.
 private struct ComparisonBanner: View {
     var comparison: Comparison
@@ -840,9 +849,10 @@ private struct ComparisonBanner: View {
         let base = String(comparison.base.prefix(7))
         guard let other = comparison.other else { return L("\(base) → working tree, commits included", "\(base) → 工作区，含其间的提交") }
         let head = String(other.hash.prefix(7))
-        return comparison.isBetweenRefs && !comparison.forkPoint
-            ? L("\(base) → \(head), all that differs", "\(base) → \(head)，两边的全部差异")
-            : L("\(base) → \(head), what the later commits changed", "\(base) → \(head)，其间提交的全部改动")
+        // With commits of its own on the left, the difference is not only what those on the right changed.
+        return comparison.forkPoint || project.compareCounts?.older == 0
+            ? L("\(base) → \(head), what the later commits changed", "\(base) → \(head)，其间提交的全部改动")
+            : L("\(base) → \(head), all that differs", "\(base) → \(head)，两边的全部差异")
     }
 
     private var headline: String {

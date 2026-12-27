@@ -184,10 +184,10 @@ impl Comparison {
         self.other.as_ref().map(|o| o.hash.as_str())
     }
 
-    /// Two branches or tags compared with each other. They move with what is committed and fetched; two commits stay
-    /// as they are.
-    pub fn between_refs(&self) -> bool {
-        self.other.as_ref().is_some_and(|o| self.target.starts_with("refs/") && o.target.starts_with("refs/"))
+    /// It moves: with the working tree, or with what is committed and fetched, where a branch or tag is one of the two.
+    /// Two commits stay as they are.
+    pub fn moves(&self) -> bool {
+        self.other.as_ref().is_none_or(|o| self.target.starts_with("refs/") || o.target.starts_with("refs/"))
     }
 
     /// The same two the other way round; None with the working tree, which is always on the right, and for a stash.
@@ -1016,8 +1016,7 @@ impl Project {
                     p.load_log(true, 0, None);
                 }
                 // Files edited, or a commit made: what differs from the commit compared with changes too.
-                // Two commits compared with each other stay as they are, two branches move.
-                if p.comparison.as_ref().is_some_and(|c| c.other.is_none() || c.between_refs()) {
+                if p.comparison.as_ref().is_some_and(Comparison::moves) {
                     p.load_comparison();
                 }
                 p.events.push(ProjectEvent::Refreshed);

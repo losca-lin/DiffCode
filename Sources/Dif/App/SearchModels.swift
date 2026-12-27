@@ -43,7 +43,24 @@ final class QuickOpenModel {
         }
     }
 
+    /// A branch, tag or commit to compare.
+    struct Compared: Equatable {
+        /// A full ref name, a hash, or a commit as it was typed.
+        var name: String
+        /// "main", "v1.0", "a1b2c3d".
+        var title: String
+        /// Here or on a remote. Two branches are compared from where they forked, a tag or a commit as it stands.
+        var isBranch: Bool
+
+        init(name: String, title: String, isBranch: Bool) { (self.name, self.title, self.isBranch) = (name, title, isBranch) }
+        init(_ ref: GitRef) { self.init(name: ref.name, title: ref.shortName, isBranch: ref.kind != .tag) }
+        init(_ commit: Commit) { self.init(name: commit.hash, title: commit.shortHash, isBranch: false) }
+    }
+
     var scope: Scope = .all
+    /// What `branches` finds something to compare with: what "Compare with Branch…" was chosen on, or nil for the working
+    /// tree. Each opening says it anew.
+    private(set) var compared: Compared?
     var query = ""
     var items: [Item] = []
     var selected = 0
@@ -77,8 +94,9 @@ final class QuickOpenModel {
         scope == .remoteBranches ? remoteProjectID.flatMap { store?.project($0) } : store?.currentProject
     }
 
-    func prepare(scope: Scope) {
+    func prepare(scope: Scope, comparing compared: Compared? = nil) {
         self.scope = scope
+        self.compared = compared
         // Like IntelliJ, reopening keeps the previous query selected so typing replaces it.
         if scope == .recent || scope == .actions || scope == .branches || scope == .stashes || scope == .merge || scope == .remoteBranches { query = "" }
         if scope == .branches || scope == .merge || scope == .remoteBranches { refs = nil }
@@ -260,7 +278,7 @@ final class QuickOpenModel {
             sorted = Self.mergeCandidates(refs.filter { $0.kind == .remote }, favorites: store?.settings.branchFavorites[project.url.projectKey] ?? [:])
         } else {
             let order: [GitRef.Kind] = [.local, .remote, .tag]
-            sorted = refs.enumerated().sorted { a, b in
+            sorted = refs.filter { $0.name != compared?.name }.enumerated().sorted { a, b in
                 if a.element.isHead != b.element.isHead { return a.element.isHead }
                 let ka = order.firstIndex(of: a.element.kind) ?? 0, kb = order.firstIndex(of: b.element.kind) ?? 0
                 return ka != kb ? ka < kb : a.offset < b.offset
@@ -381,10 +399,9 @@ final class QuickOpenModel {
             store.dismissPopup()
             if let project = branchProject { store.remoteBranchPicked(target, for: remoteUse, in: project) }
         case .ref(let ref, _):
-            // A branch is compared from where it and HEAD forked: what this side changed, not what the other did since.
-            store.compare(with: ref.name, title: ref.shortName, forkPoint: ref.kind != .tag)
+            store.compare(compared, with: .init(ref))
         case .revision(let text):
-            store.compare(with: text, title: text, forkPoint: false)
+            store.compare(compared, with: .init(name: text, title: text, isBranch: false))
         case .stash(let entry, _):
             store.showStash(entry)
         case .stashChanges:

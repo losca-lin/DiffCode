@@ -1076,6 +1076,10 @@ impl App {
             let (hash, short) = (hash.clone(), short.clone());
             items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(hash, short, false, id)));
         }
+        {
+            let compared = (&commit).into();
+            items.push(MenuItem::new(l("Compare with Branch…", "与分支比较…"), move |app| app.show_compare_picker(Some(compared))));
+        }
         items.push(MenuItem::separator());
         {
             let (hash, short) = (hash.clone(), short.clone());
@@ -1236,6 +1240,10 @@ impl App {
         {
             let (name, short) = (r.name.clone(), short.clone());
             items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(name, short, false, id)));
+        }
+        {
+            let compared = r.clone().into();
+            items.push(MenuItem::new(l("Compare with Branch…", "与分支比较…"), move |app| app.show_compare_picker(Some(compared))));
         }
         items.push(MenuItem::separator());
         self.add_branch_edit_items(&mut items, r, id);
@@ -1529,6 +1537,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::project::{CompareCounts, Project};
+    use super::super::search::QuickItem;
     use super::super::settings::Settings;
     use super::*;
     use crate::core::git::ChangeKind;
@@ -1664,27 +1673,147 @@ mod tests {
         wait(&mut app, "shop's branches, its graph closed", |a| local_branches(a) == ["feature/cart", "main"]);
     }
 
+    fn commit(shop: &Path, file: &str, text: &str) {
+        std::fs::write(shop.join(file), text).unwrap();
+        git(shop, &["add", "-A"]);
+        git(shop, &["commit", "-q", "-m", file]);
+    }
+
+    /// The Git graph of shop, where prices and search each forked from main with a file of their own.
+    fn forked(dir: &Path) -> (App, PathBuf) {
+        let mut app = two_projects(dir);
+        let shop = dir.join("shop");
+        for (branch, file, text) in [("prices", "prices.txt", "9.50\n12.00\n"), ("search", "search.txt", "find by name\n")] {
+            git(&shop, &["checkout", "-q", "-b", branch, "main"]);
+            commit(&shop, file, text);
+        }
+        git(&shop, &["checkout", "-q", "feature/cart"]);
+        app.open_git_graph(1, None);
+        wait(&mut app, "the branches", |a| local_branches(a) == ["feature/cart", "main", "prices", "search"]);
+        (app, shop)
+    }
+
+    /// Chooses "Compare with Branch…" in a menu: the names in the picker, sorted.
+    fn picker(app: &mut App, menu: Vec<MenuItem>) -> Vec<String> {
+        let item = menu.into_iter().find(|i| i.title == l("Compare with Branch…", "与分支比较…")).unwrap();
+        (item.action.unwrap())(app);
+        assert_eq!(app.popup, Some(Popup::QuickOpen));
+        listed(app)
+    }
+
+    fn listed(app: &mut App) -> Vec<String> {
+        wait(app, "the branches to pick from", |a| !a.quick_open.is_indexing && !a.quick_open.items.is_empty());
+        let mut names: Vec<String> = app.quick_open.items.iter().map(name_of).collect();
+        names.sort_unstable();
+        names
+    }
+
+    fn name_of(item: &QuickItem) -> String {
+        match item {
+            QuickItem::Ref { r, .. } => r.short_name.clone(),
+            QuickItem::Revision(text) => format!("commit {text}"),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Types `name` in the picker and takes it: the two sides compared, whether from where they forked, and the files.
+    fn compared(app: &mut App, name: &str) -> Vec<String> {
+        app.quick_open.field.set_text(name);
+        app.update_quick_open();
+        let place = app.quick_open.items.iter().position(|i| [name.to_string(), format!("commit {name}")].contains(&name_of(i))).unwrap();
+        let before = app.projects[0].comparison.clone();
+        app.activate_quick_item(Some(place));
+        wait(app, "the comparison", |a| {
+            let p = &a.projects[0];
+            p.comparison != before && p.compare_counts.is_some() && !p.is_loading_compare
+        });
+        assert_eq!(app.popup, None);
+        let c = app.projects[0].comparison.as_ref().unwrap();
+        let ends = [c.title.clone(), c.other.as_ref().map_or("working tree".into(), |o| o.title.clone()), if c.fork_point { "fork" } else { "all" }.into()];
+        ends.into_iter().chain(app.projects[0].compare_changes.iter().map(|c| format!("{:?} {}", c.kind, c.path))).collect()
+    }
+
+    fn menu_of(app: &mut App, branch: &str) -> Vec<MenuItem> {
+        let row = app.git_graph.branch_rows().into_iter().find(|r| r.id == format!("ref:refs/heads/{branch}")).unwrap();
+        app.graph_branch_menu(&row)
+    }
+
+    /// "Compare with Branch…" in the menu of a branch (#208): it stands where the working tree does in the Git menu's
+    /// command of that name.
+    #[test]
+    fn a_branch_is_compared_with_the_one_picked_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, shop) = forked(dir.path());
+        git(&shop, &["tag", "v1", "prices"]);
+        let menu = menu_of(&mut app, "search");
+        assert_eq!(picker(&mut app, menu), ["feature/cart", "main", "origin/main", "prices", "v1"], "not with itself");
+        assert_eq!(compared(&mut app, "prices"), ["prices", "search", "fork", "Added search.txt"]);
+        // A tag, or a commit typed, as it stands.
+        let hash = history::resolve_commit("prices", &shop).unwrap()[..9].to_string();
+        for name in ["v1", &hash] {
+            let menu = menu_of(&mut app, "search");
+            picker(&mut app, menu);
+            assert_eq!(compared(&mut app, name), [name, "search", "all", "Deleted prices.txt", "Added search.txt"]);
+        }
+
+        // A branch that has not moved since has nothing of its own to show: what the other went on with.
+        let menu = menu_of(&mut app, "main");
+        assert_eq!(picker(&mut app, menu), ["feature/cart", "origin/main", "prices", "search", "v1"]);
+        assert_eq!(compared(&mut app, "search"), ["main", "search", "fork", "Added search.txt"]);
+        // The two at one commit.
+        let menu = menu_of(&mut app, "main");
+        picker(&mut app, menu);
+        assert_eq!(compared(&mut app, "origin/main"), ["origin/main", "main", "fork"]);
+
+        // A commit that is not there says so, and another can be typed.
+        let menu = menu_of(&mut app, "search");
+        picker(&mut app, menu);
+        let before = app.projects[0].comparison.clone();
+        app.quick_open.field.set_text("0ff1ce");
+        app.update_quick_open();
+        app.activate_quick_item(Some(app.quick_open.items.len() - 1));
+        let missing = "0ff1ce";
+        let said = lf!("No commit named “{missing}”", "找不到“{missing}”这个提交");
+        wait(&mut app, "the message", |a| a.toast.as_ref().is_some_and(|t| t.text == said));
+        assert_eq!((app.popup, &app.projects[0].comparison), (Some(Popup::QuickOpen), &before));
+        app.dismiss_popup(true);
+
+        // The Git menu's command is about the working tree again.
+        app.show_compare_picker(None);
+        assert_eq!(listed(&mut app), ["feature/cart", "main", "origin/main", "prices", "search", "v1"]);
+        assert_eq!(compared(&mut app, "prices"), ["prices", "working tree", "fork"]);
+    }
+
+    /// From the menu of a commit, in the Git graph and in the Log. It stays as it is, and the branch moves.
+    #[test]
+    fn a_commit_is_compared_with_a_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, shop) = forked(dir.path());
+        let first = history::resolve_commit("main", &shop).unwrap();
+        wait(&mut app, "the commits", |a| a.git_graph.rows.iter().any(|r| r.commit.hash == first));
+        let place = app.git_graph.rows.iter().position(|r| r.commit.hash == first).unwrap();
+        let menu = app.graph_commit_menu(place);
+        assert_eq!(picker(&mut app, menu), ["feature/cart", "main", "origin/main", "prices", "search"]);
+        assert_eq!(compared(&mut app, "search"), [&first[..7], "search", "all", "Added search.txt"], "the older one on the left");
+
+        git(&shop, &["checkout", "-q", "search"]);
+        commit(&shop, "more.txt", "by price, too\n");
+        app.projects[0].refresh();
+        wait(&mut app, "the new commit", |a| a.projects[0].compare_changes.len() == 2);
+
+        // With commits on both, the branch picked is what it is compared with.
+        let mine = history::commit("search", &shop).unwrap();
+        let menu = app.log_commit_menu(&mine, 1);
+        picker(&mut app, menu);
+        assert_eq!(compared(&mut app, "prices"), ["prices", &mine.short_hash(), "all", "Added more.txt", "Deleted prices.txt", "Added search.txt"]);
+    }
+
     /// Two branches picked together in the list are compared with each other, whichever is checked out: the one picked
     /// first on the left. Or what the second changed since they forked.
     #[test]
     fn two_branches_picked_together_are_compared() {
         let dir = tempfile::tempdir().unwrap();
-        let mut app = two_projects(dir.path());
-        let shop = dir.path().join("shop");
-        let write = |path: &str, text: &str| std::fs::write(shop.join(path), text).unwrap();
-        let commit = |message: &str| {
-            git(&shop, &["add", "-A"]);
-            git(&shop, &["commit", "-q", "-m", message]);
-        };
-        git(&shop, &["checkout", "-q", "-b", "prices", "main"]);
-        write("prices.txt", "9.50\n12.00\n");
-        commit("Prices");
-        git(&shop, &["checkout", "-q", "-b", "search", "main"]);
-        write("search.txt", "find by name\n");
-        commit("Search");
-        git(&shop, &["checkout", "-q", "feature/cart"]);
-        app.open_git_graph(1, None);
-        wait(&mut app, "the branches", |a| local_branches(a) == ["feature/cart", "main", "prices", "search"]);
+        let (mut app, shop) = forked(dir.path());
 
         // As the list has it: a click, then a Ctrl+click.
         let rows = app.git_graph.branch_rows();
@@ -1709,7 +1838,7 @@ mod tests {
         wait(&mut app, "the comparison", compared);
         assert_eq!(files(&app), [("prices.txt".to_string(), ChangeKind::Added), ("search.txt".into(), ChangeKind::Deleted)]);
         let c = app.projects[0].comparison.clone().unwrap();
-        assert!(c.between_refs() && !c.fork_point && c.title == "search" && c.other.as_ref().unwrap().title == "prices");
+        assert!(c.moves() && !c.fork_point && c.title == "search" && c.other.as_ref().unwrap().title == "prices");
         // The titles over the two sides of a file, without the commits.
         let sides = |app: &mut App, path: &str| {
             let p = &app.projects[0];
@@ -1749,8 +1878,7 @@ mod tests {
 
         // A branch moves with its commits, and one that is deleted says so.
         git(&shop, &["checkout", "-q", "search"]);
-        write("more.txt", "by price, too\n");
-        commit("More");
+        commit(&shop, "more.txt", "by price, too\n");
         app.projects[0].refresh();
         wait(&mut app, "the new commit", |a| files(a).len() == 2);
         git(&shop, &["checkout", "-q", "main"]);

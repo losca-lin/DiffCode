@@ -71,9 +71,12 @@ struct Comparison: Equatable {
     /// The commit on the right, or nil for the working tree.
     var head: String? { other?.hash }
 
-    /// Two branches or tags compared with each other. They move with what is committed and fetched; two commits stay as
-    /// they are.
-    var isBetweenRefs: Bool { target.hasPrefix("refs/") && other?.target.hasPrefix("refs/") == true }
+    /// It moves: with the working tree, or with what is committed and fetched, where a branch or tag is one of the two.
+    /// Two commits stay as they are.
+    var moves: Bool {
+        guard let other else { return true }
+        return target.hasPrefix("refs/") || other.target.hasPrefix("refs/")
+    }
 
     /// The same two the other way round; nil with the working tree, which is always on the right, and for a stash.
     var swapped: Comparison? {
@@ -807,8 +810,7 @@ final class Project: Identifiable {
                 self.loadLog(reset: true)
             }
             // Files edited, or a commit made: what differs from the commit compared with changes too.
-            // Two commits compared with each other stay as they are.
-            if let comparison = self.comparison, comparison.other == nil || comparison.isBetweenRefs { self.loadComparison() }
+            if self.comparison?.moves == true { self.loadComparison() }
             self.onRefreshed?(self)
             if self.refreshQueued {
                 self.refreshQueued = false

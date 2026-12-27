@@ -142,7 +142,7 @@ struct QuickOpenView: View {
                 } else if model.scope == .branches {
                     Hint(keys: "↩", text: L("Compare", "比较"))
                     Spacer()
-                    Text(L("Branches compare from where they forked from HEAD · or type a commit", "分支从与 HEAD 的分叉点开始比较 · 也可输入提交哈希"))
+                    Text(compareTip(model.compared))
                         .font(.ui(size: 11))
                         .foregroundStyle(Color.difText3)
                         .lineLimit(1)
@@ -185,12 +185,20 @@ struct QuickOpenView: View {
         case .files: return L("Go to a file or folder — an abbreviation like \"mavm\", or a path", "查找文件或文件夹 — 支持缩写（例如 mavm），也可以粘贴路径")
         case .actions: return L("Find an action", "查找操作")
         case .recent: return L("Recent files", "最近的文件")
-        case .branches: return L("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较")
+        case .branches:
+            return store.quickOpen.compared.map { L("Compare \($0.title) with a branch, tag or commit", "将 \($0.title) 与分支、标签或提交比较") }
+                ?? L("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较")
         case .stashes: return L("Stashes", "Stash 列表")
         case .merge: return L("Pick a branch to merge", "选择要合并的分支")
         case .remoteBranches:
             return store.quickOpen.remoteUse == .pull ? L("Pick the remote branch to pull", "选择要拉取的远程分支") : L("Pick a remote branch", "选择远程分支")
         }
+    }
+
+    private func compareTip(_ compared: QuickOpenModel.Compared?) -> String {
+        guard let compared else { return L("Branches compare from where they forked from HEAD · or type a commit", "分支从与 HEAD 的分叉点开始比较 · 也可输入提交哈希") }
+        return compared.isBranch ? L("Branches compare from where the two forked · or type a commit", "分支从两者的分叉点开始比较 · 也可输入提交哈希")
+                                 : L("Or type a commit", "也可输入提交哈希")
     }
 
     private func emptyText(_ model: QuickOpenModel) -> String {

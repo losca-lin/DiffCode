@@ -14,7 +14,7 @@ use crate::canvas::{CodeCanvas, InitialPosition, Mode};
 use crate::core::diff::{self, Content, DiffRequest, Side, Source};
 use crate::core::fuzzy;
 use crate::core::typed_path::{self, Listing, Place, TypedPath};
-use crate::core::git::{self, CancelToken, ChangeKind, GrepHit, GrepOptions};
+use crate::core::git::{self, CancelToken, ChangeKind, Commit, GrepHit, GrepOptions};
 use crate::core::history::{self, GitRef, RefKind};
 use crate::core::history_edits::{self, MergeOptions, StashEntry};
 use crate::core::remote::{self, RemoteBranch};
@@ -96,8 +96,34 @@ fn local_text(path: &std::path::Path) -> String {
     }
 }
 
+/// A branch, tag or commit to compare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Compared {
+    /// A full ref name, a hash, or a commit as it was typed.
+    pub name: String,
+    /// "main", "v1.0", "a1b2c3d".
+    pub title: String,
+    /// Here or on a remote. Two branches are compared from where they forked, a tag or a commit as it stands.
+    pub is_branch: bool,
+}
+
+impl From<GitRef> for Compared {
+    fn from(r: GitRef) -> Compared {
+        Compared { name: r.name, title: r.short_name, is_branch: r.kind != RefKind::Tag }
+    }
+}
+
+impl From<&Commit> for Compared {
+    fn from(commit: &Commit) -> Compared {
+        Compared { name: commit.hash.clone(), title: commit.short_hash(), is_branch: false }
+    }
+}
+
 pub struct QuickOpen {
     pub scope: QuickOpenMode,
+    /// What `Branches` finds something to compare with: what "Compare with Branch…" was chosen on, or None for the working
+    /// tree. Each opening says it anew.
+    pub compared: Option<Compared>,
     pub field: TextField,
     pub items: Vec<QuickItem>,
     pub selected: usize,
@@ -131,6 +157,7 @@ pub struct QuickOpen {
 impl Default for QuickOpen {
     fn default() -> Self {
         QuickOpen {
+            compared: None,
             scope: QuickOpenMode::All,
             field: TextField::new(),
             items: Vec::new(),
@@ -204,7 +231,12 @@ pub fn merge_candidates(refs: Vec<GitRef>, favorites: &HashMap<String, bool>) ->
 
 impl App {
     pub fn show_quick_open(&mut self, scope: QuickOpenMode) {
+        self.open_quick_open(scope, None);
+    }
+
+    fn open_quick_open(&mut self, scope: QuickOpenMode, compared: Option<Compared>) {
         let q = &mut self.quick_open;
+        q.compared = compared;
         q.scope = scope;
         // Like the IDE, reopening keeps the previous query selected so typing replaces it.
         if !matches!(scope, QuickOpenMode::All | QuickOpenMode::Files) {
@@ -556,7 +588,8 @@ impl App {
                 RefKind::Remote => 1,
                 RefKind::Tag => 2,
             };
-            let mut sorted: Vec<(usize, GitRef)> = refs.into_iter().enumerate().collect();
+            let compared = self.quick_open.compared.as_ref();
+            let mut sorted: Vec<(usize, GitRef)> = refs.into_iter().filter(|r| compared.is_none_or(|c| c.name != r.name)).enumerate().collect();
             sorted.sort_by(|(ia, a), (ib, b)| b.is_head.cmp(&a.is_head).then(rank(a.kind).cmp(&rank(b.kind))).then(ia.cmp(ib)));
             sorted.into_iter().map(|(_, r)| r).collect()
         };
@@ -644,6 +677,14 @@ impl App {
         self.quick_open.reveal = true;
     }
 
+    /// Picks a branch or tag (or types a commit) to compare the working tree with, or `compared`: the branch, tag or commit
+    /// "Compare with Branch…" was chosen on.
+    pub fn show_compare_picker(&mut self, compared: Option<Compared>) {
+        if self.current_project().is_some() {
+            self.open_quick_open(QuickOpenMode::Branches, compared);
+        }
+    }
+
     pub fn activate_quick_item(&mut self, index: Option<usize>) {
         let target = index.unwrap_or(self.quick_open.selected);
         let Some(item) = self.quick_open.items.get(target).cloned() else { return };
@@ -698,13 +739,10 @@ impl App {
                 self.dismiss_popup(true);
                 self.remote_branch_picked(target);
             }
-            QuickItem::Ref { r, .. } => {
-                // A branch is compared from where it and HEAD forked: what this side changed, not what the other did
-                // since.
-                let fork_point = r.kind != RefKind::Tag;
-                self.compare_with(r.name.clone(), r.short_name.clone(), fork_point);
+            QuickItem::Ref { r, .. } => self.compare_with(self.quick_open.compared.clone(), r.into()),
+            QuickItem::Revision(text) => {
+                self.compare_with(self.quick_open.compared.clone(), Compared { name: text.clone(), title: text, is_branch: false })
             }
-            QuickItem::Revision(text) => self.compare_with(text.clone(), text, false),
             QuickItem::Stash { entry, .. } => self.show_stash(entry),
             QuickItem::StashChanges { .. } => {
                 self.dismiss_popup(true);

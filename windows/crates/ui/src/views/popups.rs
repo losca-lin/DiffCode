@@ -223,7 +223,10 @@ fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
         QuickOpenMode::Files => l("Go to a file or folder — an abbreviation like \"mavm\", or a path", "查找文件或文件夹 — 支持缩写（例如 mavm），也可以粘贴路径"),
         QuickOpenMode::Actions => l("Find an action", "查找操作"),
         QuickOpenMode::Recent => l("Recent files", "最近的文件"),
-        QuickOpenMode::Branches => l("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较"),
+        QuickOpenMode::Branches => match app.quick_open.compared.as_ref().map(|c| &c.title) {
+            Some(title) => lf!("Compare {title} with a branch, tag or commit", "将 {title} 与分支、标签或提交比较"),
+            None => l("Compare the working tree with a branch, tag or commit", "将工作区与分支、标签或提交比较"),
+        },
         QuickOpenMode::Stashes => l("Stashes", "Stash 列表"),
         QuickOpenMode::Merge => l("Pick a branch to merge", "选择要合并的分支"),
         QuickOpenMode::RemoteBranches if app.quick_open.remote_use == RemoteBranchUse::Pull => l("Pick the remote branch to pull", "选择要拉取的远程分支"),
@@ -317,7 +320,11 @@ fn quick_open(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
         }
         QuickOpenMode::Branches => {
             x = hint(ui, x, fcy, "Enter", &l("Compare", "比较"));
-            l("Branches compare from where they forked from HEAD · or type a commit", "分支从与 HEAD 的分叉点开始比较 · 也可输入提交哈希")
+            match app.quick_open.compared.as_ref().map(|c| c.is_branch) {
+                None => l("Branches compare from where they forked from HEAD · or type a commit", "分支从与 HEAD 的分叉点开始比较 · 也可输入提交哈希"),
+                Some(true) => l("Branches compare from where the two forked · or type a commit", "分支从两者的分叉点开始比较 · 也可输入提交哈希"),
+                Some(false) => l("Or type a commit", "也可输入提交哈希"),
+            }
         }
         QuickOpenMode::RemoteBranches => {
             x = hint(ui, x, fcy, "Enter", &l("Choose", "确定"));

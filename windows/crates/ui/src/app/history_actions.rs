@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use super::change_tree::{self, ChangeRow};
 use super::patch_actions::PatchSource;
 use super::project::{CompareCounts, Comparison, ComparisonEnd, HistoryFilter, LogRange, ProjectId, ProjectTab};
+use super::search::Compared;
 use super::{copy_path_items, App, MenuItem, PlatformRequest, Popup};
 use crate::core::annotations::AnnotationEntry;
 use crate::core::diff::{join_repo_path, DiffRequest, Side, Source};
@@ -281,11 +282,6 @@ impl App {
     /// The Changes tab lists everything that differs between `target` and the working tree, committed or not.
     /// `target`: a full ref name or a commit hash. `fork_point`: compare with where HEAD and `target` forked (for a
     /// branch), rather than with `target` itself.
-    pub fn compare_with(&mut self, target: String, title: String, fork_point: bool) {
-        let Some(id) = self.selected else { return };
-        self.compare_in(target, title, fork_point, id);
-    }
-
     pub fn compare_in(&mut self, target: String, title: String, fork_point: bool, id: ProjectId) {
         let Some(url) = self.project(id).map(|p| p.url.clone()) else { return };
         let t = target.clone();
@@ -322,25 +318,44 @@ impl App {
     /// The Changes tab lists what differs between two branches or tags, whichever is checked out: `first` on the left,
     /// `second` on the right. `fork_point`: what `second` changed since it forked from `first`.
     pub fn compare_refs(&mut self, first: GitRef, second: GitRef, fork_point: bool, id: ProjectId) {
+        self.compare_two(first.into(), second.into(), fork_point, false, id);
+    }
+
+    /// Compares `compared`, or the working tree where there is none, with what was picked for it, on the left. A branch is
+    /// compared from where the two forked: what this side changed, not what the other did since.
+    pub fn compare_with(&mut self, compared: Option<Compared>, picked: Compared) {
+        let Some(id) = self.selected else { return };
+        match compared {
+            Some(compared) => {
+                let fork_point = compared.is_branch && picked.is_branch;
+                self.compare_two(picked, compared, fork_point, true, id);
+            }
+            None => self.compare_in(picked.name, picked.title, picked.is_branch, id),
+        }
+    }
+
+    /// `older_first`: the other way round where `second`, all of it in `first`, has nothing of its own to show.
+    fn compare_two(&mut self, first: Compared, second: Compared, fork_point: bool, older_first: bool, id: ProjectId) {
         let Some(url) = self.project(id).map(|p| p.url.clone()) else { return };
         let (a, b) = (first.name.clone(), second.name.clone());
         self.jobs.spawn(
-            move || {
-                let base = if fork_point { history::merge_base(&a, &b, &url) } else { history::resolve_commit(&a, &url) };
-                (base, history::resolve_commit(&b, &url))
-            },
-            move |app: &mut App, found: (Option<String>, Option<String>)| {
-                let (first_title, second_title) = (first.short_name, second.short_name);
-                let (Some(base), Some(hash)) = found else {
-                    app.show_toast(if fork_point {
-                        lf!("{first_title} and {second_title} have no commit in common", "{first_title} 和 {second_title} 没有共同的提交")
-                    } else {
-                        lf!("Could not compare with {first_title}", "无法与 {first_title} 比较")
-                    });
-                    return;
+            move || (history::merge_base(&a, &b, &url), history::resolve_commit(&a, &url), history::resolve_commit(&b, &url)),
+            move |app: &mut App, (base, left, right): (Option<String>, Option<String>, Option<String>)| {
+                let (left, right) = match (left, right) {
+                    (Some(left), Some(right)) => (left, right),
+                    (left, _) => {
+                        let missing = if left.is_none() { first.title } else { second.title };
+                        return app.show_toast(lf!("No commit named “{missing}”", "找不到“{missing}”这个提交"));
+                    }
                 };
-                let other = Some(ComparisonEnd { target: second.name, title: second_title, hash });
-                app.start_comparison(Comparison { target: first.name, title: first_title, fork_point, base, other, stash: None }, id);
+                let turned = older_first && base.as_ref() == Some(&right) && left != right;
+                let ((from, start), (to, hash)) = if turned { ((second, right), (first, left)) } else { ((first, left), (second, right)) };
+                let (a, b) = (from.title, to.title);
+                let Some(base) = (if fork_point { base } else { Some(start) }) else {
+                    return app.show_toast(lf!("{a} and {b} have no commit in common", "{a} 和 {b} 没有共同的提交"));
+                };
+                let other = Some(ComparisonEnd { target: to.name, title: b, hash });
+                app.start_comparison(Comparison { target: from.name, title: a, fork_point, base, other, stash: None }, id);
             },
         );
     }
@@ -476,13 +491,6 @@ impl App {
         );
     }
 
-    /// Picks a branch or tag (or types a commit) to compare the working tree with.
-    pub fn show_compare_picker(&mut self) {
-        if self.current_project().is_some() {
-            self.show_quick_open(super::search::QuickOpenMode::Branches);
-        }
-    }
-
     pub fn compare_selection_changed(&mut self, id: ProjectId) {
         if self.selected != Some(id) {
             return;
@@ -566,6 +574,10 @@ impl App {
         {
             let (hash, short) = (hash.clone(), short.clone());
             items.push(MenuItem::new(l("Compare with Working Tree", "与工作区比较"), move |app| app.compare_in(hash, short, false, id)));
+        }
+        {
+            let compared = commit.into();
+            items.push(MenuItem::new(l("Compare with Branch…", "与分支比较…"), move |app| app.show_compare_picker(Some(compared))));
         }
         items.push(MenuItem::separator());
         {

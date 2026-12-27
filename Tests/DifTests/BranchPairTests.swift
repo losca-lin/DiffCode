@@ -2,7 +2,8 @@ import SwiftUI
 import XCTest
 @testable import DifKit
 
-/// Two branches picked together in the Git graph's list, compared with each other whichever is checked out.
+/// Two branches compared with each other whichever is checked out: picked together in the Git graph's list, or one for the
+/// other with "Compare with Branch…" (#208).
 final class BranchPairTests: XCTestCase {
     private var root: URL!
     private var store: AppStore!
@@ -131,7 +132,7 @@ final class BranchPairTests: XCTestCase {
         try await waitUntil("the comparison") { compared }
         XCTAssertEqual(files, ["added prices.txt", "deleted search.txt"])
         let first = try XCTUnwrap(shop.comparison)
-        XCTAssertTrue(first.isBetweenRefs)
+        XCTAssertTrue(first.moves)
         XCTAssertEqual([first.title, first.other?.title], ["search", "prices"])
         XCTAssertEqual(shop.compareCounts, CompareCounts(newer: 1, older: 1))
         var shown = try await sides("prices.txt")
@@ -172,12 +173,126 @@ final class BranchPairTests: XCTestCase {
         XCTAssertEqual(files.count, 2)
     }
 
+    @MainActor private func choose(_ title: String, in menu: NSMenu?) throws {
+        let item = try XCTUnwrap(menu?.items.first { $0.title == title }, title)
+        _ = item.target?.perform(item.action, with: item)
+    }
+
+    /// The names in the picker "Compare with Branch…" opens from `menu`, sorted.
+    @MainActor private func picker(from menu: NSMenu?) async throws -> [String] {
+        try choose(L("Compare with Branch…", "与分支比较…"), in: menu)
+        XCTAssertEqual(store.popup, .quickOpen)
+        return try await listed()
+    }
+
+    @MainActor private func listed() async throws -> [String] {
+        try await waitUntil("the branches to pick from") { !store.quickOpen.isIndexing && !store.quickOpen.items.isEmpty }
+        return store.quickOpen.items.map { item in
+            switch item {
+            case .ref(let ref, _): ref.shortName
+            case .revision(let text): "commit " + text
+            default: item.id
+            }
+        }.sorted()
+    }
+
+    /// Picks `name`, or types it where it is no branch or tag: the two sides compared, whether from where they forked, and
+    /// the files.
+    @MainActor private func compared(with name: String) async throws -> [String] {
+        let model = store.quickOpen, before = shop.comparison
+        model.query = name
+        model.update()
+        let place = try XCTUnwrap(model.items.firstIndex { item in
+            switch item {
+            case .ref(let ref, _): ref.shortName == name
+            case .revision(let text): text == name
+            default: false
+            }
+        }, name)
+        model.activate(place)
+        try await waitUntil("the comparison with \(name)") { shop.comparison != before && shop.compareCounts != nil && !shop.isLoadingCompare }
+        XCTAssertNil(store.popup)
+        let comparison = try XCTUnwrap(shop.comparison)
+        return [comparison.title, comparison.other?.title ?? "working tree", comparison.forkPoint ? "fork" : "all"] + shop.compareChanges.map { "\($0.kind) \($0.path)" }
+    }
+
+    /// The branch whose menu it was stands where the working tree does in the Git menu's command of that name.
+    @MainActor func testABranchIsComparedWithTheOnePickedForIt() async throws {
+        let model = store.gitGraph
+        try await git(["tag", "v1", "prices"])
+        let menu = try model.branchMenu(for: row("search"))
+        var names = try await picker(from: menu)
+        XCTAssertEqual(names, ["feature/cart", "main", "prices", "v1"], "not with itself")
+        var result = try await compared(with: "prices")
+        XCTAssertEqual(result, ["prices", "search", "fork", "added search.txt"])
+        // A tag, or a commit typed, as it stands.
+        _ = try await picker(from: menu)
+        result = try await compared(with: "v1")
+        XCTAssertEqual(result, ["v1", "search", "all", "deleted prices.txt", "added search.txt"])
+        let hash = String(try await git(["rev-parse", "prices"]).prefix(9))
+        _ = try await picker(from: menu)
+        result = try await compared(with: hash)
+        XCTAssertEqual(result, [hash, "search", "all", "deleted prices.txt", "added search.txt"])
+
+        // A branch that has not moved since has nothing of its own to show: what the other went on with.
+        names = try await picker(from: model.branchMenu(for: row("main")))
+        XCTAssertEqual(names, ["feature/cart", "prices", "search", "v1"])
+        result = try await compared(with: "search")
+        XCTAssertEqual(result, ["main", "search", "fork", "added search.txt"])
+        // The two at one commit.
+        _ = try await picker(from: model.branchMenu(for: row("main")))
+        result = try await compared(with: "feature/cart")
+        XCTAssertEqual(result, ["feature/cart", "main", "fork"])
+
+        // A commit that is not there says so, and another can be typed.
+        _ = try await picker(from: menu)
+        let comparison = shop.comparison
+        store.quickOpen.query = "0ff1ce"
+        store.quickOpen.update()
+        store.quickOpen.activate(store.quickOpen.items.count - 1)
+        try await waitUntil("the message") { store.toast == L("No commit named “0ff1ce”", "找不到“0ff1ce”这个提交") }
+        XCTAssertEqual(store.popup, .quickOpen)
+        XCTAssertEqual(shop.comparison, comparison)
+        store.dismissPopup()
+
+        // The Git menu's command is about the working tree again.
+        store.showComparePicker()
+        names = try await listed()
+        XCTAssertEqual(names, ["feature/cart", "main", "prices", "search", "v1"])
+        result = try await compared(with: "prices")
+        XCTAssertEqual(result, ["prices", "working tree", "fork"])
+    }
+
+    /// From the menu of a commit, in the Git graph and in the Log. It stays as it is, and the branch moves.
+    @MainActor func testACommitIsComparedWithABranch() async throws {
+        let model = store.gitGraph
+        let first = try await git(["rev-parse", "main"]), title = String(first.prefix(7))
+        try await waitUntil("the commits") { model.rows.contains { $0.id == first } }
+        let row = try XCTUnwrap(model.rows.first { $0.id == first })
+        let names = try await picker(from: model.contextMenu(for: row))
+        XCTAssertEqual(names, ["feature/cart", "main", "prices", "search"])
+        var result = try await compared(with: "search")
+        XCTAssertEqual(result, [title, "search", "all", "added search.txt"], "the older one on the left")
+
+        try await git(["checkout", "-q", "search"])
+        try await commit("more.txt", "by price, too\n")
+        shop.refresh()
+        try await waitUntil("the new commit") { shop.compareChanges.count == 2 }
+
+        // With commits on both, the branch picked is what it is compared with.
+        let tip = await Git.commit("search", in: root), mine = try XCTUnwrap(tip)
+        _ = try await picker(from: store.logCommitMenu(mine, in: shop))
+        result = try await compared(with: "prices")
+        XCTAssertEqual(result, ["prices", mine.shortHash, "all", "added more.txt", "deleted prices.txt", "added search.txt"])
+    }
+
     /// The working tree is always on the right, and what a stash holds is not two branches.
     func testOnlyTwoCommitsCanBeSwapped() {
         XCTAssertNil(Comparison(target: "refs/heads/main", title: "main", forkPoint: false, base: "a").swapped)
         let two = Comparison(target: "a", title: "a", forkPoint: false, base: "a", other: .init(target: "b", title: "b", hash: "b"))
         XCTAssertEqual(two.swapped, Comparison(target: "b", title: "b", forkPoint: false, base: "b", other: .init(target: "a", title: "a", hash: "a")))
-        XCTAssertFalse(two.isBetweenRefs)
+        XCTAssertFalse(two.moves)
+        XCTAssertTrue(Comparison(target: "a", title: "a", forkPoint: false, base: "a", other: .init(target: "refs/heads/b", title: "b", hash: "b")).moves)
         XCTAssertFalse(two.hasSameEnds(as: two.swapped!))
     }
 }

@@ -1748,7 +1748,9 @@ enum DebugHooks {
             // they are then.
             store.countsAsInFront = true
             store.visibilityChanged()
-        case "comparepick": store.showComparePicker()
+        case "comparepick":
+            // "comparepick" for the working tree, "comparepick:main" as from the menu of the branch main.
+            store.showComparePicker(for: argument.isEmpty ? nil : .init(name: "refs/heads/" + argument, title: argument, isBranch: true))
         case "endcompare": store.endComparison()
         case "comparecommits":
             // "comparecommits:newer|older" lists that side's commits in the Log, as a click on its count does (#37);

@@ -466,7 +466,7 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("git.historySelection", l("Show History for Selection", "查看所选内容的历史"), Icon::History, Git, |a| {
             a.show_history_for_selection()
         }),
-        Command::new("git.compare", l("Compare with Branch…", "与分支比较…"), Icon::ArrowSwap, Git, |a| a.show_compare_picker()),
+        Command::new("git.compare", l("Compare with Branch…", "与分支比较…"), Icon::ArrowSwap, Git, |a| a.show_compare_picker(None)),
         Command::new("git.endCompare", l("Stop Comparing", "退出比较"), Icon::DismissCircle, Git, |a| a.end_comparison()),
         Command::new("git.rollback", l("Rollback…", "回滚…"), Icon::ArrowUndo, Git, |a| a.rollback_in_context()).key(Char('z'), CTRL_ALT).sep(),
         Command::new("git.rollbackHunk", l("Rollback Current Change", "回滚当前这处变更"), Icon::ArrowUndo, Git, |a| a.rollback_current_hunk()),

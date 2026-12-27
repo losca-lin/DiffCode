@@ -636,6 +636,7 @@ final class GitGraphModel {
         menu.addItem(ClosureMenuItem(L("Compare with Working Tree", "与工作区比较")) { [weak self] in
             self?.store?.compare(with: row.commit.hash, title: row.commit.shortHash, forkPoint: false)
         })
+        menu.addItem(ClosureMenuItem(L("Compare with Branch…", "与分支比较…")) { [weak self] in self?.store?.showComparePicker(for: .init(row.commit)) })
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(L("New Branch Here…", "在此新建分支…")) { [weak self] in
             self?.store?.newBranch(from: row.commit.hash, startTitle: row.commit.shortHash)
@@ -765,6 +766,7 @@ final class GitGraphModel {
         menu.addItem(ClosureMenuItem(L("Compare with Working Tree", "与工作区比较")) { [weak self] in
             self?.store?.compare(with: ref.name, title: ref.shortName, forkPoint: false)
         })
+        menu.addItem(ClosureMenuItem(L("Compare with Branch…", "与分支比较…")) { [weak self] in self?.store?.showComparePicker(for: .init(ref)) })
         menu.addItem(.separator())
         if let store, let project = projectID.flatMap({ store.project($0) }) {
             store.addBranchEditItems(to: menu, ref: ref, project: project, remoteURLs: remoteURLs)

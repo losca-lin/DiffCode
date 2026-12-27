@@ -1270,13 +1270,15 @@ fn comparison_banner(app: &mut App, ui: &mut Ui, id: ProjectId, comparison: &Com
         None => lf!("Compared with {title}", "与 {title} 比较"),
     };
     let base = short(&comparison.base);
+    let counts = app.project(id).and_then(|p| p.compare_counts);
     let detail = match &comparison.other {
         Some(other) => {
             let o = short(&other.hash);
-            if comparison.between_refs() && !comparison.fork_point {
-                lf!("{base} → {o}, all that differs", "{base} → {o}，两边的全部差异")
-            } else {
+            // With commits of its own on the left, the difference is not only what those on the right changed.
+            if comparison.fork_point || counts.is_some_and(|c| c.older == 0) {
                 lf!("{base} → {o}, what the later commits changed", "{base} → {o}，其间提交的全部改动")
+            } else {
+                lf!("{base} → {o}, all that differs", "{base} → {o}，两边的全部差异")
             }
         }
         None => lf!("{base} → working tree, commits included", "{base} → 工作区，含其间的提交"),
@@ -1286,7 +1288,7 @@ fn comparison_banner(app: &mut App, ui: &mut Ui, id: ProjectId, comparison: &Com
     let tw = (close.x - t.s(4.0) - tx).max(0.0);
     ui.label_with(Rect::new(tx, rect.y + t.s(5.0), tw, t.s(17.0)), &headline, t.font_w(11.5, Weight::Semibold), t.accent, Align::Left, Overflow::EllipsisMiddle);
     ui.label(Rect::new(tx, rect.y + t.s(22.0), tw, t.s(15.0)), &detail, t.font(10.5), t.text3);
-    let pills = app.project(id).and_then(|p| Some((p.comparison_sides()?, p.compare_counts?)));
+    let pills = app.project(id).and_then(|p| Some((p.comparison_sides()?, counts?)));
     if let Some((sides, counts)) = pills {
         let row = Rect::new(tx, rect.y + t.s(41.0), (rect.right() - t.s(10.0) - tx).max(0.0), rect.h - t.s(48.0));
         if let Some(newer) = count_pills(ui, "compare-pill", row, &sides, counts, None) {
@@ -1414,13 +1416,12 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
             components::empty_state(ui, area, Icon::Warning, error, "");
         } else {
             let title = &comparison.title;
-            let detail = match &comparison.other {
+            let detail = match (comparison.other.as_ref().map(|o| &o.title), comparison.fork_point) {
                 _ if left_out > 0 => l("No file differs in this folder.", "这个文件夹里的文件都相同。"),
-                Some(other) => {
-                    let o = &other.title;
-                    lf!("{title} and {o} have the same files.", "{title} 与 {o} 的文件完全相同。")
-                }
-                None => lf!("The working tree is the same as {title}.", "工作区与 {title} 完全相同。"),
+                (Some(o), true) => lf!("Nothing has changed on {o} since it forked from {title}.", "{o} 自与 {title} 分叉以来没有改动。"),
+                (Some(o), false) => lf!("{title} and {o} have the same files.", "{title} 与 {o} 的文件完全相同。"),
+                (None, true) => lf!("Nothing has changed since forking from {title}.", "自与 {title} 分叉以来没有改动。"),
+                (None, false) => lf!("The working tree is the same as {title}.", "工作区与 {title} 完全相同。"),
             };
             components::empty_state(ui, area, Icon::CheckmarkCircle, &l("No differences", "没有差异"), &detail);
         }
