@@ -74,7 +74,7 @@ pub fn button(app: &mut App, ui: &mut Ui, right: f32, cy: f32, terminal: bool) -
         let r = Rect::new(right - size.w, cy - size.h / 2.0, size.w, size.h);
         let shown = app.maven.shown;
         let tip = if shown { l("Hide the Maven panel", "收起 Maven 面板") } else { l("Show the Maven panel", "显示 Maven 面板") };
-        if icon_button(ui, Id::new("maven-toggle"), r, Icon::TextBulletListTree, &tip, true, shown).clicked {
+        if icon_button(ui, Id::new("maven-toggle"), r, Icon::MavenSquare, &tip, true, shown).clicked {
             app.toggle_maven();
         }
         right = r.x - ui.theme.s(2.0);

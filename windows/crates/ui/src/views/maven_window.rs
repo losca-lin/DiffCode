@@ -14,7 +14,7 @@ use crate::widgets::{icon_button, scroll_area};
 
 const ROW_HEIGHT: f32 = 24.0;
 
-pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rect) {
+pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rect, caption_reserve: f32) {
     // What Maven printed arrives on its own thread; take it, and keep the frames coming while it runs.
     app.maven.poll();
     if app.maven.running {
@@ -44,7 +44,9 @@ pub fn maven(app: &mut App, ui: &mut Ui, _platform: &mut dyn Platform, room: Rec
         Overflow::Ellipsis,
     );
     // The close button, at the far right.
-    let close = Rect::new(header.right() - t2.s(38.0), cy - t2.s(12.0), t2.s(26.0), t2.s(24.0));
+    // The window's caption buttons are drawn over the right end of this header: the panel's own close button keeps
+    // to their left, or two crosses sit on top of each other (it did, on Windows).
+    let close = Rect::new(header.right() - caption_reserve - t2.s(38.0), cy - t2.s(12.0), t2.s(26.0), t2.s(24.0));
     if icon_button(ui, Id::new("maven-close"), close, Icon::Dismiss, &l("Hide the Maven panel", "收起 Maven 面板"), true, false).clicked {
         app.maven.shown = false;
         return;

@@ -111,7 +111,19 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
             app.maven.sync_to(&url);
         }
     }
-    let maven_w = if app.maven.shown && project.is_some() { app.maven.width_or_default().min(content.w * 0.5).max(t.s(260.0)) } else { 0.0 };
+    // Narrow windows keep their panels: the Maven column gives way instead of taking the whole window (a 900 pt window
+    // would otherwise be all Maven, with nothing beside it).
+    let maven_w = if app.maven.shown && project.is_some() {
+        let least_elsewhere = t.s(420.0);
+        let wanted = app.maven.width_or_default();
+        if content.w - wanted >= least_elsewhere {
+            wanted.min(content.w * 0.5).max(t.s(260.0))
+        } else {
+            (content.w - least_elsewhere).max(0.0).min(t.s(260.0))
+        }
+    } else {
+        0.0
+    };
     let content = Rect::new(content.x, content.y, content.w - maven_w, content.h);
     // The viewer's header is as tall as the interface is big (#99): `viewer_panel` takes it, and the line under it.
     let layout = layout::solve(preset, &app.shown_regions(), content, &app.settings.layout_sizes(), ui.theme.s(38.0) + 1.0);
@@ -181,9 +193,15 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
     }
 
     if maven_w > 0.0 {
-        let rect = Rect::new(content.right() + 1.0, content.y, maven_w - 1.0, content.h).snapped(ui.painter.scale());
+        // The caption bar runs across the whole window, this column included — as the Mac's title bar does — and the
+        // panel starts under it: otherwise its own close button sits on top of the window's.
+        let top = if caption { caption::bar_height(ui) } else { 0.0 };
+        let rect = Rect::new(content.right() + 1.0, content.y + top, maven_w - 1.0, content.h - top).snapped(ui.painter.scale());
         ui.vline(rect.x - 1.0, content.y, content.h, t.border);
-        maven_window::maven(app, ui, platform, rect);
+        if caption {
+            ui.hline(rect.x, top, rect.w, t.border);
+        }
+        maven_window::maven(app, ui, platform, rect, 0.0);
         // The edge drags: the panel is as wide as it is pulled, within reason (a drag left widens it).
         let mut width = app.maven.width_or_default();
         let edge = Rect::new(rect.x - 3.0, rect.y, 7.0, rect.h);
