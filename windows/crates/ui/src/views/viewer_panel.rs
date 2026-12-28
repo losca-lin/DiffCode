@@ -287,9 +287,14 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect, 
     // What the window shows, and the floor plan it lies by (#43): here while the viewer shows. It stays, since it is
     // what makes room.
     if app.hosts_switches(Region::Viewer) {
-        right = super::layout_switches::button(app, ui, right, cy, true);
-        if has_request && essential(right, 1.0) {
-            divider(ui, &mut right);
+        // Only while they fit inside this header: drawn from its right end, a narrow viewer's switches ran back over the
+        // list beside it — two sets of them on one row.
+        let switches_w = super::layout_switches::width(app, ui, true) + t.s(4.0);
+        if right - switches_w >= rect.x + t.s(8.0) {
+            right = super::layout_switches::button(app, ui, right, cy, true);
+            if has_request && essential(right, 1.0) {
+                divider(ui, &mut right);
+            }
         }
     }
     // From a file's own window to its changes and its history; in a narrow one without the words.
