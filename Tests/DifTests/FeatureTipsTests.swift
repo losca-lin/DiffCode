@@ -1,5 +1,14 @@
+import SwiftUI
 import XCTest
 @testable import DifKit
+
+/// A window that says it has the keyboard, which no window of a test run gets.
+private final class SaidToBeKeyWindow: NSWindow {
+    var saysKey = false {
+        didSet { NotificationCenter.default.post(name: saysKey ? NSWindow.didBecomeKeyNotification : NSWindow.didResignKeyNotification, object: self) }
+    }
+    override var isKeyWindow: Bool { saysKey }
+}
 
 /// When a feature is pointed out by a bubble at its button, and what answers it. The same cases are in `feature_tips.rs`.
 @MainActor
@@ -76,6 +85,30 @@ final class FeatureTipsTests: XCTestCase {
         folder.selectedProjectID = folder.projects[0].id
         XCTAssertNil(due(folder), "a window of its own is there for one thing")
         XCTAssertFalse(isAway { _ in })
+    }
+
+    func testItOpensByItselfInAWindowWithTheKeyboard() async throws {
+        let store = makeStore()
+        store.tips.launch -= 60
+        store.tips.sinceTyping = { 60 }
+        let window = SaidToBeKeyWindow(contentRect: NSRect(x: -3000, y: -3000, width: 1200, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView().environment(store))
+        store.window = window
+        window.orderBack(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertNil(store.tips.shown, "another window has the keyboard")
+        window.saysKey = true
+        for _ in 0..<50 where store.tips.shown == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(store.tips.shown, .filesApart)
+        // Clicking away from the window does not take it away.
+        window.saysKey = false
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.tips.shown, .filesApart)
+        store.toggleFilesApart()
+        for _ in 0..<20 where store.tips.shown != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(store.tips.shown, "the button was clicked")
     }
 
     func testUsingTheFeatureAnswersIt() {

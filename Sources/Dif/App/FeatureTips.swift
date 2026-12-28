@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// A feature worth pointing out to someone who has not come across it: once, by a bubble at its button.
 ///
@@ -55,7 +55,11 @@ final class FeatureTips {
     var shown: FeatureTip?
     /// One opened since the launch.
     fileprivate(set) var hasShown = false
-    @ObservationIgnored let launch = ProcessInfo.processInfo.systemUptime
+    @ObservationIgnored var launch = ProcessInfo.processInfo.systemUptime
+    /// Seconds since the last key, in any program. Another one in tests.
+    @ObservationIgnored var sinceTyping: () -> TimeInterval = {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+    }
 
     /// How long to wait still, with the button there for `there` seconds; none when it may open.
     nonisolated static func wait(launched: TimeInterval, typed: TimeInterval, there: TimeInterval) -> TimeInterval {

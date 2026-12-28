@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Where the buttons are that a bubble can point at (`FeatureTip`).
@@ -23,10 +24,11 @@ extension View {
 private struct TipLayer: View {
     let buttons: [FeatureTip: Anchor<CGRect>]
     @Environment(AppStore.self) private var store
-    @Environment(\.controlActiveState) private var activeState
+    /// The window has the keyboard. By its own word: SwiftUI's `controlActiveState` cannot be tried out in a test.
+    @State private var isKey = false
 
     var body: some View {
-        let due = activeState == .key ? store.tipDue(among: buttons.keys) : nil
+        let due = isKey ? store.tipDue(among: buttons.keys) : nil
         let used = FeatureTip.allCases.filter { $0.isUsed(in: store) }
         GeometryReader { proxy in
             if let tip = store.tips.shown, let button = buttons[tip], store.popup == nil, !store.terminals.isMaximized {
@@ -40,16 +42,21 @@ private struct TipLayer: View {
             let start = ProcessInfo.processInfo.systemUptime
             while true {
                 let now = ProcessInfo.processInfo.systemUptime
-                let left = FeatureTips.wait(launched: now - store.tips.launch, typed: Self.sinceTyping, there: now - start)
+                let left = FeatureTips.wait(launched: now - store.tips.launch, typed: store.tips.sinceTyping(), there: now - start)
                 guard left > 0 else { break }
                 do { try await Task.sleep(for: .seconds(left)) } catch { return }
             }
             store.pointOut(due)
         }
         .onChange(of: used, initial: true) { _, used in store.noteUsedTips(used) }
+        .onAppear { isKey = store.window?.isKeyWindow == true }
+        .onReceive(Self.keyWindowChanges) { _ in isKey = store.window?.isKeyWindow == true }
     }
 
-    private static var sinceTyping: TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
+    private static var keyWindowChanges: some Publisher<Notification, Never> {
+        let center = NotificationCenter.default
+        return center.publisher(for: NSWindow.didBecomeKeyNotification).merge(with: center.publisher(for: NSWindow.didResignKeyNotification))
+    }
 }
 
 /// Where a bubble goes: under its button, or over it with no room there, and within the window.
