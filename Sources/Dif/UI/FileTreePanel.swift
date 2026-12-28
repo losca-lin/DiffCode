@@ -516,7 +516,11 @@ private struct TreeDetailColumn: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            columns(modified: true, committed: true)
+            // A file git ignores has no commit, and the empty column kept its width: a long ignored name then had room for
+            // the size alone, its write time falling out of sight. It asks for that column only when there is something in it.
+            if detail.committed != nil {
+                columns(modified: true, committed: true)
+            }
             columns(modified: true, committed: false)
             columns(modified: false, committed: false)
         }
