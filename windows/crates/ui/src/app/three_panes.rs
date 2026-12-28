@@ -288,6 +288,16 @@ mod tests {
             self.caret().row
         }
 
+        /// With none open, past the last change: the first press there only says so, the next one goes to the other file.
+        fn leave(&mut self, delta: i32, to: &str) {
+            let from = self.app.viewer.request.as_ref().unwrap().path.clone();
+            self.app.viewer.canvas.place_caret(if delta > 0 { 99 } else { 0 }, 0);
+            self.step(delta);
+            assert_eq!(self.app.viewer.request.as_ref().unwrap().path, from, "the first press only says so");
+            self.step(delta);
+            self.settle("the other file", |app| app.viewer.request.as_ref().is_some_and(|r| r.path == to));
+        }
+
         /// Picks a file in the list, as a click does.
         fn pick(&mut self, path: &str) {
             self.app.projects[0].selected_change_id = Some(ChangeRow::file_id(path));
@@ -1046,9 +1056,10 @@ mod tests {
         m.open();
         assert_eq!(m.caret().row, 2);
         assert_eq!(m.step(1), 17, "past what git merged by itself");
-        assert_eq!(m.step(1), 17, "the first press at the end only says so");
+        // Round to the first, as often as it is pressed: the file is not left with conflicts open (#211).
+        assert_eq!([m.step(1), m.step(1), m.step(1)], [2, 17, 2]);
         assert_eq!(m.app.viewer.request.as_ref().unwrap().path, "story.txt");
-        // From below the last, one still open further up comes first.
+        assert!(m.app.toast.as_ref().is_some_and(|t| t.text.contains('2')), "and how many there are is said");
         m.app.viewer.canvas.place_caret(19, 0);
         assert_eq!(m.step(1), 2);
         m.app.viewer.canvas.place_caret(0, 0);
@@ -1073,16 +1084,15 @@ mod tests {
         m.open();
         assert_eq!(m.conflict_rows(), std::slice::from_ref(&(2..2)));
         assert_eq!(m.caret().row, 1);
-        m.step(1);
-        assert_eq!(m.app.viewer.request.as_ref().unwrap().path, "story.txt");
-        m.step(1);
-        m.settle("the next file", |app| app.viewer.request.as_ref().is_some_and(|r| r.path == "zebra.txt"));
+        assert_eq!([m.step(1), m.step(1), m.step(-1)], [1; 3], "the only one: it stays there");
         m.app.viewer.canvas.place_caret(0, 0);
         assert_eq!(m.step(1), 1);
-        m.step(-1);
-        assert_eq!(m.app.viewer.request.as_ref().unwrap().path, "zebra.txt");
-        m.step(-1);
-        m.settle("the file before", |app| app.viewer.request.as_ref().is_some_and(|r| r.path == "story.txt"));
+        m.answer_open(OURS);
+        m.leave(1, "zebra.txt");
+        m.app.viewer.canvas.place_caret(0, 0);
+        assert_eq!(m.step(1), 1);
+        m.answer_open(OURS);
+        m.leave(-1, "story.txt");
     }
 
     /// Reached from the file after it, it opens at its end.
@@ -1091,10 +1101,8 @@ mod tests {
         let Some(mut m) = at_two(&["apple.txt", "zebra.txt"]) else { return };
         m.open();
         m.pick("zebra.txt");
-        m.step(-1);
-        assert_eq!(m.app.viewer.request.as_ref().unwrap().path, "zebra.txt", "the first press at the start only says so");
-        m.step(-1);
-        m.settle("the file before", |app| app.viewer.request.as_ref().is_some_and(|r| r.path == "story.txt"));
+        m.answer_open(OURS);
+        m.leave(-1, "story.txt");
         assert_eq!(m.caret().row, 17);
     }
 

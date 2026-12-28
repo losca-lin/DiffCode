@@ -343,7 +343,7 @@ impl App {
         }
         folders.take_out(paths, flat);
         if let Some(change) = folders.selected_change().cloned() {
-            for id in change_tree::ancestors(&change.path, &folders.collapsed, false) {
+            for id in change_tree::ancestors(&change.path, &folders.collapsed, None) {
                 folders.collapsed.remove(&id);
             }
         }

@@ -546,15 +546,15 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
             version: d.files.version(),
             staging: false,
             title: String::new(),
-            collapsed: if g.tests_folded { change_tree::test_headers() } else { HashSet::new() },
+            collapsed: g.folded.clone(),
             from: String::new(),
             only_conflicts: false,
-            tests_apart: app.settings.tests_apart && d.mixes_tests,
+            files_apart: app.settings.files_apart && d.is_mixed,
         };
         let key = ListingKey { parts: vec![part], flat: true, filter: String::new(), folded: HashSet::new(), chinese: crate::core::lang::is_chinese() };
         let make = |key: &ListingKey| {
             let part = &key.parts[0];
-            Listing::new(change_tree::rows_from("", &d.files, true, &part.collapsed, "", false, part.tests_apart), Vec::new())
+            Listing::new(change_tree::rows_from("", &d.files, true, &part.collapsed, "", false, part.files_apart), Vec::new())
         };
         (d.files.len(), vs.listing(list_id.with("rows"), key, make))
     });
@@ -698,9 +698,12 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     let result = components::list(ui, vs.list(list_id.with("memory")), view, |ui, i, r, _, _| {
         draw_change_row(ui, list_id, &rows[i], i, r, Some(""), None, &mut clicks);
     });
-    // The only row that folds is the header of the tests.
-    if clicks.chevron.is_some() || result.double_clicked.is_some_and(|i| rows[i].file().is_none()) {
-        app.git_graph.tests_folded = !app.git_graph.tests_folded;
+    // The only rows that fold are the headers of the files set apart.
+    if let Some(i) = clicks.chevron.or(result.double_clicked.filter(|i| rows[*i].file().is_none())) {
+        let (row, folded) = (&rows[i], &mut app.git_graph.folded);
+        if !folded.remove(&row.id) {
+            folded.insert(row.id.clone());
+        }
     }
     if let Some((i, rect)) = hovered_row(ui, vs, area, list_id.with("memory"), rows.len(), t.s(24.0)).filter(|(i, _)| rows[*i].file().is_some()) {
         let id = list_id.with(("tip", i));
@@ -818,7 +821,7 @@ fn commit_graph(app: &mut App, vs: &mut ViewState, ui: &mut Ui, area: Rect, has_
     }
     if let Some((i, at)) = result.menu {
         // A label's menu is the branch's or tag's own; elsewhere the commit's.
-        let items = match chip_at(at).map(|labels| app.graph_label_menu(&labels, at)) {
+        let items = match chip_at(at).map(|labels| app.graph_label_menu(&labels)) {
             Some(items) if !items.is_empty() => items,
             _ => app.graph_commit_menu(i),
         };

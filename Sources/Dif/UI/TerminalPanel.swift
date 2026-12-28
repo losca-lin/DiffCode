@@ -29,8 +29,8 @@ struct TerminalPanel: View {
             }
             GeometryReader { proxy in
                 HStack(spacing: 0) {
-                    // The list of tabs only while it says more than the sidebar does (#76).
-                    if manager.listShown(sidebarVisible: store.sidebarVisible) {
+                    // The list of tabs only while there is something to pick (#76).
+                    if manager.listShown {
                         TerminalTabList(shownID: shownTab?.id, compact: proxy.size.width < UI.s(Self.compactBelow), scrolls: still == nil)
                         Rectangle().fill(Color.difHairline).frame(width: 1)
                     }
@@ -270,7 +270,7 @@ private struct TerminalTabList: View {
 
     private var rows: some View {
         VStack(spacing: 2) {
-            ForEach(store.terminals.tabs) { tab in
+            ForEach(store.terminals.listedTabs) { tab in
                 if let session = store.terminals.session(tab.active) {
                     TerminalTabRow(tab: tab, session: session, isShown: tab.id == shownID, compact: compact)
                 }

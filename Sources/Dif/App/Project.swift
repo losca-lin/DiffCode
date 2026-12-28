@@ -241,13 +241,13 @@ final class Project: Identifiable {
     }
     /// Every selected row of the Changes list, for commands that act on several files. Includes `selectedChangeID`.
     var selectedChangeIDs: Set<String> = []
-    var collapsed = ChangeTree.testHeaders
-    var filter = "" { didSet { if filter.isEmpty, !testsFoldedInSearch.isEmpty { testsFoldedInSearch = [] } } }
-    /// The headers of tests folded while something is typed over a list, which opens them (`TestsApart`).
-    var testsFoldedInSearch: Set<String> = []
-    /// The tests are listed under a header of their own (the setting).
-    var setsTestsApart = false
-    @ObservationIgnored var testMixes = TestMixes()
+    var collapsed = ChangeTree.apartHeaders
+    var filter = "" { didSet { if filter.isEmpty, !apartFoldedInSearch.isEmpty { apartFoldedInSearch = [] } } }
+    /// The headers of files set apart that were folded while something is typed over a list, which opens them (`FilesApart`).
+    var apartFoldedInSearch: Set<String> = []
+    /// The tests and the images are listed under headers of their own (the setting).
+    var setsFilesApart = false
+    @ObservationIgnored var apartMixes = ApartMixes()
 
     // Commit
     /// Ticks the user changed. Everything else follows the default: tracked changes ticked, unversioned files not.
@@ -406,7 +406,7 @@ final class Project: Identifiable {
             if selectedCommitFileID != oldValue { revisionView = nil }
         }
     }
-    var commitCollapsed = ChangeTree.testHeaders
+    var commitCollapsed = ChangeTree.apartHeaders
 
     // History
     /// The Log lists this file's (or these lines') commits instead of a branch's.
@@ -426,7 +426,7 @@ final class Project: Identifiable {
             if compareSelectedID != oldValue { revisionView = nil }
         }
     }
-    var compareCollapsed = ChangeTree.testHeaders
+    var compareCollapsed = ChangeTree.apartHeaders
     var isLoadingCompare = false
     var compareError: String?
 
@@ -557,19 +557,19 @@ final class Project: Identifiable {
 
     /// - Parameter filter: what is typed over the list, which may be a group's.
     func changesPart(filter: String) -> ListingKey.Part {
-        let tests = changesTests(filter: filter)
-        return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: tests.collapsed, from: listedFrom,
-                               onlyConflicts: showsOnlyConflicts, testsApart: tests.isOn)
+        let apart = changesApart(filter: filter)
+        return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: apart.collapsed, from: listedFrom,
+                               onlyConflicts: showsOnlyConflicts, filesApart: apart.isOn)
     }
 
     var comparePart: ListingKey.Part {
-        let tests = comparedTests
-        return ListingKey.Part(project: id, version: comparedVersion, collapsed: tests.collapsed, from: comparedFrom, testsApart: tests.isOn)
+        let apart = comparedApart
+        return ListingKey.Part(project: id, version: comparedVersion, collapsed: apart.collapsed, from: comparedFrom, filesApart: apart.isOn)
     }
 
     var commitPart: ListingKey.Part {
-        let tests = commitTests
-        return ListingKey.Part(project: id, version: commitFilesVersion, collapsed: tests.collapsed, from: commitFilesFrom, testsApart: tests.isOn)
+        let apart = commitApart
+        return ListingKey.Part(project: id, version: commitFilesVersion, collapsed: apart.collapsed, from: commitFilesFrom, filesApart: apart.isOn)
     }
 
     /// What `treeRows` is made from.

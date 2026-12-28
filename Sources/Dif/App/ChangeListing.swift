@@ -27,8 +27,8 @@ struct ListingKey: Equatable {
         /// The folder the rows start at, "" for the repository's top.
         var from = ""
         var onlyConflicts = false
-        /// The tests are under a header of their own.
-        var testsApart = false
+        /// The tests and the images are under headers of their own.
+        var filesApart = false
     }
 
     var parts: [Part]
@@ -70,12 +70,13 @@ struct FilesByPlace {
     private let ranks: [UInt8]
 
     /// - Parameter split: the list has its files under group headers, as `ChangeTree.rows` takes it, `from` and
-    ///   `testsApart` too.
-    init(changes: [FileChange], filter: String, split: Bool, from: String = "", testsApart: Bool = false) {
+    ///   `filesApart` too.
+    init(changes: [FileChange], filter: String, split: Bool, from: String = "", filesApart: Bool = false) {
         let needle = ChangeTree.needle(filter)
         let ranks = changes.map { change in
-            let group = ChangeTree.group(of: change, testsApart: testsApart)
-            return Self.rank(ofGroup: split || group == "tests" ? group : "c")
+            let kind = filesApart ? ApartKind.of(change) : nil
+            if kind != nil, change.stage == nil { return Self.rank(ofList: nil, kind) }
+            return Self.rank(ofList: split ? ChangeTree.group(of: change) : "c", kind)
         }
         var order = (0..<Int32(changes.count)).filter { ChangeTree.passes(changes[Int($0)], needle, from: from) }
         order.sort { a, b in
@@ -87,18 +88,25 @@ struct FilesByPlace {
         self.ranks = ranks
     }
 
-    /// The tests at the end of a list of the staging-area mode come right after its other files.
-    private static func rank(ofGroup group: String) -> UInt8 {
-        switch group {
+    /// What is set apart at the end of a list of the staging-area mode comes right after its other files.
+    /// nil for what is set apart from the whole list.
+    private static func rank(ofList list: String?, _ kind: ApartKind?) -> UInt8 {
+        let first: UInt8 = switch list {
         case "staged", "c": 0
-        case "staged.tests": 1
-        case "changes": 2
-        case "changes.tests": 3
-        case "unversioned": 4
-        case "unversioned.tests": 5
-        default: 6
+        case "changes": 1
+        case "unversioned": 2
+        default: 3
         }
+        return first * ranksOfList + UInt8(kind.flatMap(ApartKind.allCases.firstIndex(of:)).map { $0 + 1 } ?? 0)
     }
+
+    private static func rank(ofGroup group: String) -> UInt8 {
+        let kind = ChangeTree.apartKind(ofGroup: group), dot = group.firstIndex(of: ".")
+        return rank(ofList: dot.map { String(group[..<$0]) } ?? (kind == nil ? group : nil), kind)
+    }
+
+    /// A list has its files, and then those of each kind set apart.
+    private static let ranksOfList = UInt8(ApartKind.allCases.count + 1)
 
     /// Byte by byte, so that every path under a folder comes right after the last one: the order of the language does
     /// not keep that promise.
@@ -130,14 +138,15 @@ struct FilesByPlace {
 
     private func places(under row: String?) -> ArraySlice<Int32> {
         guard let row else { return order[...] }
-        func within(_ group: String, andTests: Bool) -> Range<Int> {
-            let rank = Self.rank(ofGroup: group), last = andTests && ChangeTree.testHeaders.contains("g:\(group).tests") ? rank + 1 : rank
+        func within(_ group: String, andApart: Bool) -> Range<Int> {
+            let rank = Self.rank(ofGroup: group)
+            let last = andApart && rank % Self.ranksOfList == 0 ? rank + Self.ranksOfList - 1 : rank
             let start = firstPlace(in: order.indices) { ranks[$0] < rank }
             return start..<firstPlace(in: start..<order.endIndex) { ranks[$0] <= last }
         }
-        if row.hasPrefix("g:") { return order[within(String(row.dropFirst(2)), andTests: true)] }
+        if row.hasPrefix("g:") { return order[within(String(row.dropFirst(2)), andApart: true)] }
         guard let (group, folder) = ChangeTree.directory(ofID: row) else { return [] }
-        let range = within(group, andTests: false)
+        let range = within(group, andApart: false)
         let prefix = folder + "/"
         let start = firstPlace(in: range) { Self.compare(changes[$0].path, prefix) < 0 }
         return order[start..<firstPlace(in: start..<range.upperBound) { changes[$0].path.utf8.starts(with: prefix.utf8) }]

@@ -10,7 +10,6 @@ use super::project::ProjectId;
 use super::{project_tree, App, MenuItem, ProjectDrag};
 use crate::core::lang::l;
 use crate::core::lf;
-use crate::geom::Point;
 use crate::icons::Icon;
 
 /// A name as it is kept: on one line, without the spaces around it.
@@ -55,7 +54,7 @@ impl App {
     }
 
     /// The menu's items about groups for these projects: into one of the user's, a new one, or out of theirs.
-    pub fn group_items(&self, ids: &[ProjectId], at: Point) -> Vec<MenuItem> {
+    pub fn group_items(&self, ids: &[ProjectId]) -> Vec<MenuItem> {
         let ids = self.groupable_projects(ids);
         if ids.is_empty() {
             return Vec::new();
@@ -73,22 +72,23 @@ impl App {
             return vec![MenuItem::new(l("Move to New Group…", "移到新分组…"), move |app| app.ask_new_group(ids))];
         }
         let grouped = theirs.iter().any(Option::is_some);
-        let open = move |app: &mut App| {
+        let choices = move |app: &mut App| {
             let mut items: Vec<MenuItem> = Vec::new();
-            for folder in groups {
-                let here = theirs.len() == 1 && theirs.contains(&Some(project_tree::key(&folder)));
-                let ids = ids.clone();
-                items.push(MenuItem::new(app.group_name(&folder), move |app: &mut App| app.move_to_group(&ids, &folder)).checked(here));
+            for folder in &groups {
+                let here = theirs.len() == 1 && theirs.contains(&Some(project_tree::key(folder)));
+                let (ids, to) = (ids.clone(), folder.clone());
+                items.push(MenuItem::new(app.group_name(folder), move |app: &mut App| app.move_to_group(&ids, &to)).checked(here));
             }
             items.push(MenuItem::separator());
             let new = ids.clone();
             items.push(MenuItem::new(l("New Group…", "新分组…"), move |app: &mut App| app.ask_new_group(new)));
             if grouped {
+                let ids = ids.clone();
                 items.push(MenuItem::new(l("Take Out of Group", "移出分组"), move |app: &mut App| app.take_out_of_groups(&ids)));
             }
-            app.open_menu(at, items);
+            items
         };
-        vec![MenuItem::new(l("Move to Group", "移到分组"), open).shortcut("›")]
+        vec![MenuItem::with_menu(l("Move to Group", "移到分组"), choices)]
     }
 
     /// The groups in the order the list shows them, those of the user's own that nothing shows at the end: their projects
@@ -417,9 +417,11 @@ mod tests {
     /// Picks the item called `title` in the menu, and gives back what the menu it opens has.
     fn choose(app: &mut App, items: Vec<MenuItem>, title: &str) -> Vec<MenuItem> {
         let item = items.into_iter().find(|i| i.title == title).unwrap_or_else(|| panic!("no {title}"));
-        app.menu = None;
+        if let Some(items) = item.submenu {
+            return items(app);
+        }
         (item.action.unwrap())(app);
-        app.menu.take().map(|m| m.items).unwrap_or_default()
+        Vec::new()
     }
 
     #[test]
@@ -427,9 +429,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
         let mut app = app_with(base, &["shop", "docs", "billing", "mobile", "shop/plugins/maps"]);
-        let at = Point::default();
         // With no group yet, straight to a new one's name.
-        let items = app.group_items(&[3, 1], at);
+        let items = app.group_items(&[3, 1]);
         assert_eq!(titles(&items), [to_new()]);
         choose(&mut app, items, &to_new());
         let problem = |app: &App, text: &str| (app.dialog.as_ref().unwrap().input.as_ref().unwrap().problem)(text);
@@ -440,13 +441,13 @@ mod tests {
         assert_eq!(list(&app), "[Web] .shop ..maps .billing docs mobile");
 
         // Into it from the menu: at its end. What is under another project has no group of its own.
-        assert!(app.group_items(&[5], at).is_empty());
-        let items = app.group_items(&[2], at);
+        assert!(app.group_items(&[5]).is_empty());
+        let items = app.group_items(&[2]);
         let menu = choose(&mut app, items, &to_group());
         assert_eq!(titles(&menu), ["Web", "-", new_group().as_str()]);
         choose(&mut app, menu, "Web");
         assert_eq!(list(&app), "[Web] .shop ..maps .billing .docs mobile");
-        let items = app.group_items(&[2], at);
+        let items = app.group_items(&[2]);
         let menu = choose(&mut app, items, &to_group());
         assert_eq!(titles(&menu), ["✓Web", "-", new_group().as_str(), l("Take Out of Group", "移出分组").as_str()]);
 
@@ -493,7 +494,7 @@ mod tests {
         assert_eq!(list(&app), "[CI] .docs .linter [tools] .make cli");
         // Its folder's group is one it can go back to; not one for the others.
         let menu = |app: &mut App, id: ProjectId| {
-            let items = app.group_items(&[id], Point::default());
+            let items = app.group_items(&[id]);
             let title = items[0].title.clone();
             titles(&choose(app, items, &title))
         };

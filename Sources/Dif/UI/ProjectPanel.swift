@@ -42,7 +42,7 @@ struct ProjectPanel: View {
         .background { if store.isAtTop(.list) { WindowDragArea() } }
     }
 
-    /// `most`: all but the stashes', so that one more button, the tests', costs no other its place.
+    /// `most`: all but the stashes', so that one more button, for the tests and the images, costs no other its place.
     private enum RowButtons { case all, most, refresh, none }
 
     private func tabRow(buttons: RowButtons) -> some View {
@@ -93,8 +93,8 @@ struct ProjectPanel: View {
             if buttons == .all, project.tab == .changes, !files {
                 IconButton(symbol: "tray.full", help: L("Stashes…", "Stash 列表…"), size: 11.5) { store.showStashes() }
             }
-            if most, !files, project.showsMixedTests, project.tab == .changes || store.settings.logDetails != .message {
-                TestsApartButton()
+            if most, !files, project.showsMixedFiles, project.tab == .changes || store.settings.logDetails != .message {
+                FilesApartButton()
             }
             if most, !files {
                 IconButton(symbol: store.settings.flatList ? "list.bullet" : "list.bullet.indent",
@@ -111,15 +111,16 @@ struct ProjectPanel: View {
     }
 }
 
-/// Sets the tests of the lists apart, or puts them back among the other files: beside a list that has both.
-struct TestsApartButton: View {
+/// Sets the tests and the images of the lists apart, or puts them back among the other files: beside a list that has both.
+struct FilesApartButton: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let isOn = store.settings.testsApart
-        IconButton(symbol: "testtube.2", help: isOn ? L("Put the tests back among the other files", "测试代码放回其他文件之间")
-                                                    : L("Group the tests separately, folded", "测试代码单独分组并折叠"),
-                   isActive: isOn, size: 11.5) { store.toggleTestsApart() }
+        let isOn = store.settings.filesApart
+        IconButton(symbol: "testtube.2", help: isOn ? L("Put tests and images back among the other files", "测试和图片放回其他文件之间")
+                                                    : L("Group tests and images separately, folded", "测试和图片单独分组并折叠"),
+                   isActive: isOn, size: 11.5) { store.toggleFilesApart() }
+            .pointedOut(as: .filesApart)
     }
 }
 
@@ -173,8 +174,8 @@ struct ChangesList: View {
         let from = project.listedFrom
         let listing = kept.value(for: key) {
             ChangeListing(rows: ChangeTree.rows(from: from, changes: project.shown, flat: key.flat, collapsed: part.collapsed, filter: key.filter,
-                                                splitUnversioned: true, testsApart: part.testsApart),
-                          files: [FilesByPlace(changes: project.shown, filter: key.filter, split: true, from: from, testsApart: part.testsApart)])
+                                                splitUnversioned: true, filesApart: part.filesApart),
+                          files: [FilesByPlace(changes: project.shown, filter: key.filter, split: true, from: from, filesApart: part.filesApart)])
         }
         let rows = listing.rows
         // Read here, so that a tick changing draws the rows again: each works its own out when it comes on screen.
@@ -256,7 +257,7 @@ struct ChangesList: View {
     }
 
     private func toggleInclusion(_ row: ChangeRow) {
-        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project), testsApart: project.changesTests.isOn)
+        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project), filesApart: project.changesApart.isOn)
         guard !files.isEmpty else { return }
         // A partly ticked file or folder becomes wholly ticked, as a mixed checkbox does.
         project.setIncluded(!files.allSatisfy { project.inclusion($0) == .on }, files)
@@ -690,7 +691,7 @@ struct ComparisonList: View {
         let from = project.comparedFrom, leftOut = project.compareLeftOut.count
         let rows = kept.value(for: key) {
             ChangeListing(rows: ChangeTree.rows(from: from, changes: project.compareChanges, flat: key.flat, collapsed: part.collapsed,
-                                                filter: key.filter, splitUnversioned: true, testsApart: part.testsApart))
+                                                filter: key.filter, splitUnversioned: true, filesApart: part.filesApart))
         }.rows
         VStack(spacing: 0) {
             if let comparison = project.comparison {
@@ -1844,7 +1845,7 @@ private struct CommitDetail: View {
         let key = ListingKey(parts: [part], flat: store.settings.flatList)
         let rows = kept.value(for: key) {
             ChangeListing(rows: ChangeTree.rows(from: part.from, changes: project.commitFiles, flat: key.flat, collapsed: part.collapsed,
-                                                filter: "", splitUnversioned: false, testsApart: part.testsApart))
+                                                filter: "", splitUnversioned: false, filesApart: part.filesApart))
         }.rows
         let shows = store.settings.logDetails
         VStack(spacing: 0) {

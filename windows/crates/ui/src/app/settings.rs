@@ -484,8 +484,11 @@ pub struct Settings {
     pub fold_context: usize,
     pub ignore_whitespace: bool,
     pub flat_list: bool,
-    /// The tests of a list of files under a header of their own (`TestsApart`).
-    pub tests_apart: bool,
+    /// The tests and the images of a list of files under headers of their own (`FilesApart`). Saved as "testsApart": it was
+    /// for the tests alone at first.
+    pub files_apart: bool,
+    /// The features pointed out already, or in use without that (`FeatureTip`).
+    pub seen_tips: Vec<String>,
     /// The floor plan the window is laid out by (#43), and the lengths of its parts as dragged (unscaled).
     pub layout: Preset,
     pub sizes: Sizes,
@@ -761,7 +764,8 @@ impl Default for Settings {
             fold_context: 3,
             ignore_whitespace: false,
             flat_list: false,
-            tests_apart: false,
+            files_apart: false,
+            seen_tips: Vec::new(),
             layout: Preset::Standard,
             sizes: Sizes::default(),
             sidebar_visible: true,
@@ -896,6 +900,7 @@ impl Settings {
                 "group" => s.groups.push(PathBuf::from(v)),
                 "removed" => s.removed.push(PathBuf::from(v)),
                 "inactive" => s.inactive.push(PathBuf::from(v)),
+                "seenTip" => s.seen_tips.push(v.to_string()),
                 "recentAction" => s.recent_actions.push(v.to_string()),
                 "terminalTabsSaved" => {
                     s.terminal_tabs.get_or_insert_with(Vec::new);
@@ -998,7 +1003,7 @@ impl Settings {
         }
         s.ignore_whitespace = b("ignoreWhitespace").unwrap_or(false);
         s.flat_list = b("flatList").unwrap_or(false);
-        s.tests_apart = b("testsApart").unwrap_or(false);
+        s.files_apart = b("testsApart").unwrap_or(false);
         for key in SizeKey::ALL {
             if let Some(v) = f(key.name()) {
                 let (lo, hi) = key.range();
@@ -1168,7 +1173,7 @@ impl Settings {
         put("foldContext", self.fold_context.to_string());
         put("ignoreWhitespace", self.ignore_whitespace.to_string());
         put("flatList", self.flat_list.to_string());
-        put("testsApart", self.tests_apart.to_string());
+        put("testsApart", self.files_apart.to_string());
         put("layout", self.layout.key().to_string());
         for key in SizeKey::ALL {
             put(key.name(), self.sizes.get(key).to_string());
@@ -1331,6 +1336,9 @@ impl Settings {
         }
         put("authorAvatars", self.author_avatars.key().into());
         put("branchDoubleClick", self.branch_double_click.key().into());
+        for tip in &self.seen_tips {
+            put("seenTip", tip.clone());
+        }
         for a in &self.recent_actions {
             put("recentAction", a.clone());
         }

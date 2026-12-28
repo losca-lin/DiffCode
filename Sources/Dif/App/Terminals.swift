@@ -1147,18 +1147,24 @@ final class TerminalManager {
         shownTab(in: project).flatMap { session($0.active) }
     }
 
-    /// Whether the panel lists its tabs (#76). With one terminal in each project the list only repeats the sidebar's
-    /// projects, so it goes; it comes back with a second terminal in a project. A home folder's tab doesn't bring it:
-    /// people seldom work there. Maximized or with the sidebar hidden it always shows: there it is the way to the
-    /// other tabs.
-    func listShown(sidebarVisible: Bool) -> Bool {
+    /// The tabs the panel lists, and the keys go by: of the project on screen, with those of no project; of every project
+    /// where the list is the way to the others, maximized or with the sidebar hidden (#212).
+    var listedTabs: [TerminalTab] {
+        guard !listsEveryTab else { return tabs }
+        let current = store?.currentProject?.id
+        return tabs.filter { $0.projectID == nil || $0.projectID == current }
+    }
+
+    private var listsEveryTab: Bool { isMaximized || store?.sidebarVisible == false }
+
+    /// Whether the panel lists its tabs (#76): with a second terminal in the project on screen. A home folder's tab doesn't
+    /// bring the list: people seldom work there. Maximized or with the sidebar hidden it always shows: there it is the way
+    /// to the other tabs.
+    var listShown: Bool {
         guard !openTabs.isEmpty else { return false }
-        if isMaximized || !sidebarVisible { return true }
-        var seen = Set<Project.ID>()
-        return openTabs.contains { tab in
-            guard let project = tab.projectID else { return false }
-            return !seen.insert(project).inserted
-        }
+        if listsEveryTab { return true }
+        guard let current = store?.currentProject?.id else { return false }
+        return openTabs.count { $0.projectID == current } > 1
     }
 
     /// The terminal that commands act on in a project: the focused one, else the one last used there.
@@ -1577,7 +1583,7 @@ final class TerminalManager {
 
     /// ⌘1 to ⌘9 in a terminal: the tab at that place in the list.
     func select(number: Int) {
-        let list = tabs
+        let list = listedTabs
         guard number >= 1, number <= list.count else { return NSSound.beep() }
         select(list[number - 1])
     }
@@ -1585,7 +1591,7 @@ final class TerminalManager {
     /// Moves to the neighbouring tab in the list. Returns false when no terminal has focus.
     func cycle(_ delta: Int) -> Bool {
         guard let focused else { return false }
-        let list = tabs, current = tab(of: focused)?.id
+        let list = listedTabs, current = tab(of: focused)?.id
         guard list.count > 1, let index = list.firstIndex(where: { $0.id == current }) else { return true }
         select(list[(index + delta + list.count) % list.count])
         return true
@@ -1827,7 +1833,7 @@ final class TerminalManager {
 
     /// Drops a tab whose terminals have ended and passes focus on. Maximized, to the tab below it in the list (above, for
     /// the last); otherwise to the project's next tab. With none the panel stays, empty for this project, while other
-    /// projects' tabs are in its list (#75), and goes with the last tab.
+    /// projects have tabs (#75), and goes with the last one.
     private func drop(_ tab: TerminalTab) {
         let before = tabs
         let current = store?.currentProject
@@ -1860,7 +1866,7 @@ final class TerminalManager {
             selectedID = next.id
             if wasFocused, let session = session(next.active) { focus(session) }
         } else if !openTabs.isEmpty {
-            // Only the tab closed goes: the list keeps the others, and the panel offers a new tab here.
+            // Only the tab closed goes: other projects keep theirs, and the panel offers a new one here.
             if wasFocused { store.focusAfterHiding() }
         } else {
             isVisible = false

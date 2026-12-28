@@ -249,7 +249,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
             collapsed: folders.collapsed.clone(),
             from: String::new(),
             only_conflicts: false,
-            tests_apart: false,
+            files_apart: false,
         }],
         flat: app.settings.flat_list,
         filter: folders.filter.text.clone(),

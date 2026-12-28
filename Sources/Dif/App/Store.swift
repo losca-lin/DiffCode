@@ -46,6 +46,7 @@ final class AppStore {
     /// The window with the user's project list, which alone saves it: not one folder's, nor one without projects.
     var isMainWindow: Bool { single == nil && !hasNoProjects }
     let settings = Settings.shared
+    let tips = FeatureTips()
     let viewer = ViewerModel()
     let quickOpen = QuickOpenModel()
     let finder = FindInPathModel()
@@ -135,7 +136,7 @@ final class AppStore {
     var groupSelectedIDs: Set<String> = []
     var groupFolded: Set<String> = []
     var groupFilter = "" {
-        didSet { if groupFilter.isEmpty { for project in projects where !project.testsFoldedInSearch.isEmpty { project.testsFoldedInSearch = [] } } }
+        didSet { if groupFilter.isEmpty { for project in projects where !project.apartFoldedInSearch.isEmpty { project.apartFoldedInSearch = [] } } }
     }
     /// The message under each group's list, by its folder.
     var groupMessages: [String: String] = [:]
@@ -511,7 +512,7 @@ final class AppStore {
         project.isVisibleProvider = { [weak self] in self?.isWindowVisible ?? true }
         project.showsIgnored = settings.showIgnoredFiles
         project.usesStagingArea = settings.useStagingArea
-        project.setsTestsApart = settings.testsApart
+        project.setsFilesApart = settings.filesApart
         project.displayName = settings.projectNames[project.key]
         applyOnlyFolder(to: project)
         project.startWatching()
@@ -1366,7 +1367,7 @@ final class AppStore {
         guard project.tab == .changes else { return }
         if project.comparison != nil {
             if let change = project.compareChanges.first(where: { $0.path == path }) {
-                project.unfold(change, in: \.compareCollapsed, tests: project.comparedTests)
+                project.unfold(change, in: \.compareCollapsed, apart: project.comparedApart)
                 let id = ChangeRow.fileID(path)
                 if project.compareSelectedID != id { project.compareSelectedID = id }
             } else if project.compareSelectedID != nil {
@@ -1378,7 +1379,7 @@ final class AppStore {
         let staged = viewer.request?.isStaged ?? false
         if let change = project.listed.first(where: { $0.path == path && ($0.stage == .staged) == staged })
             ?? project.listed.first(where: { $0.path == path }) {
-            project.unfold(change, in: \.collapsed, tests: project.changesTests)
+            project.unfold(change, in: \.collapsed, apart: project.changesApart)
             let id = ChangeRow.fileID(change)
             if project.selectedChangeID != id { project.selectedChangeID = id }
         } else if project.selectedChangeID != nil {
@@ -1546,15 +1547,15 @@ final class AppStore {
             project.treeSelectedID = row.id
             treeSelectionChanged(project)
         case .compare(let change):
-            project.unfold(change, in: \.compareCollapsed, tests: project.comparedTests)
+            project.unfold(change, in: \.compareCollapsed, apart: project.comparedApart)
             project.compareSelectedID = ChangeRow.fileID(change)
             compareSelectionChanged(project)
         case .changes(let change):
-            project.unfold(change, in: \.collapsed, tests: project.changesTests)
+            project.unfold(change, in: \.collapsed, apart: project.changesApart)
             project.selectedChangeID = ChangeRow.fileID(change)
             changeSelectionChanged(project)
         case .log(let change):
-            project.unfold(change, in: \.commitCollapsed, tests: project.commitTests)
+            project.unfold(change, in: \.commitCollapsed, apart: project.commitApart)
             project.selectedCommitFileID = ChangeRow.fileID(change)
             commitFileSelectionChanged(project)
         }

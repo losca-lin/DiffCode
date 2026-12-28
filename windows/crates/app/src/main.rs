@@ -937,6 +937,8 @@ fn render_app(args: &[String], out: &str, dark: bool) {
                 }
             }
         }
+        // The bubble at the button of a feature, whatever keeps it away.
+        Some("tip") => app.point_out(diffcode_ui::app::feature_tips::FeatureTip::FilesApart),
         Some("goto") => app.show_go_to_line(),
         Some("log") => app.toggle_tab(diffcode_ui::app::project::ProjectTab::Log),
         Some("search") => {

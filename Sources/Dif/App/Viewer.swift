@@ -630,18 +630,14 @@ final class ViewerModel: CodeCanvasDelegate {
         func row(_ stop: ThreeWayText.Stop) -> Int { min(stop.rows.lowerBound, last) }
         func top(_ stop: ThreeWayText.Stop) -> Int { Int(doc.virtualStart(ofRows: stop.rows, side: .right)) }
         var target: Int?
-        var isHere = false
         if !detachedFromFocus, let caret = canvas.editSelection?.head.row {
             target = delta > 0 ? stops.firstIndex { row($0) > caret } : stops.lastIndex { row($0) < caret }
-            isHere = stops.contains { row($0) == caret || $0.rows.contains(caret) }
         } else if delta > 0 {
             target = stops.firstIndex { top($0) > container.topRow }
         } else {
             let limit = container.topRow + container.visibleRowCount / 4
             target = stops.lastIndex { top($0) < limit }
         }
-        // One left behind further up comes before the next file.
-        if target == nil, !isHere, threeWay.merge.openCount > 0 { target = delta > 0 ? 0 : stops.count - 1 }
         guard let target else { return stepFileWithConfirmation(delta) }
         armed = nil
         detachedFromFocus = false
@@ -649,10 +645,34 @@ final class ViewerModel: CodeCanvasDelegate {
         container.scroll(toRow: top(stops[target]), fraction: 0.25, animated: true)
     }
 
+    /// Past the last change of a file with conflicts still open it goes round to the first of them, and says how many there
+    /// are, rather than leave the file (#211). False with none open.
+    private func stepRoundConflicts(_ delta: Int) -> Bool {
+        guard conflictCount > 0, let container, let doc = document else { return false }
+        if let threeWay {
+            guard let stop = delta > 0 ? threeWay.stops.first : threeWay.stops.last else { return false }
+            detachedFromFocus = false
+            container.canvas.placeCaret(line: min(stop.rows.lowerBound, max(0, doc.right.lines.count - 1)))
+            container.scroll(toRow: Int(doc.virtualStart(ofRows: stop.rows, side: .right)), fraction: 0.25, animated: true)
+        } else {
+            // In two panes all changes are gone through: to the one the conflict is in. A staged file, where none can be
+            // resolved, has none here.
+            let blocks = container.canvas.conflicts
+            guard let row = (delta > 0 ? blocks.first : blocks.last)?.start,
+                  let index = doc.hunks.firstIndex(where: { $0.rightStart + $0.rightCount > row }) else { return false }
+            focus(hunk: index)
+        }
+        armed = nil
+        onToast?(conflictCount == 1 ? L("1 conflict in this file is still open", "这个文件还有 1 处冲突没解决")
+            : delta > 0 ? L("\(conflictCount) conflicts in this file are still open · back at the first", "这个文件还有 \(conflictCount) 处冲突没解决 · 回到第一处")
+            : L("\(conflictCount) conflicts in this file are still open · on to the last", "这个文件还有 \(conflictCount) 处冲突没解决 · 转到最后一处"))
+        return true
+    }
+
     /// At the last change the first press only hints; a second press moves to the next file.
     private func stepFileWithConfirmation(_ delta: Int) {
         if texts != nil { return stepRoundTexts(delta) }
-        let left = threeWay?.merge.openCount ?? 0
+        if stepRoundConflicts(delta) { return }
         // What is next to the last change: a file, or another of Codex's turns (#206).
         var isTurn = false
         if case .turn = request?.source { isTurn = true }
@@ -666,10 +686,7 @@ final class ViewerModel: CodeCanvasDelegate {
             }
         } else {
             armed = (delta, Date())
-            onToast?(left > 0
-                ? delta > 0 ? L("Last conflict · press F7 again for the next file", "已是最后一处冲突 · 再按 F7 进入下一个文件")
-                            : L("First conflict · press ⇧F7 again for the previous file", "已是第一处冲突 · 再按 ⇧F7 回到上一个文件")
-                : isTurn
+            onToast?(isTurn
                 ? delta > 0 ? L("Last change · press F7 again for the next turn", "已是最后一处变更 · 再按 F7 进入下一条记录")
                             : L("First change · press ⇧F7 again for the previous turn", "已是第一处变更 · 再按 ⇧F7 回到上一条记录")
                 : delta > 0

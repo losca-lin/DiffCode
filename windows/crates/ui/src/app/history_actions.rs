@@ -7,7 +7,7 @@ use super::change_tree::{self, ChangeRow};
 use super::patch_actions::PatchSource;
 use super::project::{CompareCounts, Comparison, ComparisonEnd, HistoryFilter, LogRange, ProjectId, ProjectTab};
 use super::search::Compared;
-use super::tests_apart::FileList;
+use super::files_apart::FileList;
 use super::{copy_path_items, App, MenuItem, PlatformRequest, Popup};
 use crate::core::annotations::AnnotationEntry;
 use crate::core::diff::{join_repo_path, DiffRequest, Side, Source};
@@ -388,7 +388,7 @@ impl App {
         p.compare_counts = None;
         p.clear_compared();
         p.compare_selected_id = None;
-        p.compare_collapsed = change_tree::test_headers();
+        p.compare_collapsed = change_tree::apart_headers();
         p.compare_error = None;
         p.browsed_path = None;
         p.revision_view = None;

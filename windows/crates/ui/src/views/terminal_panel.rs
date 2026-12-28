@@ -307,7 +307,7 @@ fn tab_list(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect,
     let t = ui.theme;
     ui.fill(rect, t.panel);
     let rows: Vec<TabRow> = app
-        .terminal_tabs()
+        .listed_terminal_tabs()
         .into_iter()
         .filter_map(|id| {
             // The row goes by the pane used last; its light sums them all up.

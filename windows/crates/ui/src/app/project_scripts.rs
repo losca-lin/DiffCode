@@ -12,7 +12,6 @@ use super::{project_tree, App, MenuItem, Popup};
 use crate::core::lang::l;
 use crate::core::script::{self, Job, Place, WindowsFile};
 use crate::core::{ai, lf, ssh, wsl};
-use crate::geom::Point;
 use crate::icons::Icon;
 use crate::platform::Platform;
 use crate::terminal::{Shell, ShellKind};
@@ -301,9 +300,9 @@ impl App {
 
     // MARK: Running
 
-    /// Run Script ▸ in a project's menu: its own scripts, those of every project and Edit Scripts…, in a menu of their own
-    /// at the same place. With no scripts yet, Edit Scripts… itself.
-    pub fn run_script_item(&self, id: ProjectId, at: Point) -> Option<MenuItem> {
+    /// Run Script ▸ in a project's menu: its own scripts, those of every project and Edit Scripts…, in a menu beside it.
+    /// With no scripts yet, Edit Scripts… itself.
+    pub fn run_script_item(&self, id: ProjectId) -> Option<MenuItem> {
         if !self.can_run_scripts(id) {
             return None;
         }
@@ -311,8 +310,8 @@ impl App {
         if self.scripts(id).is_empty() {
             return Some(edit());
         }
-        let open = move |app: &mut App| {
-            let Some(owner) = app.scripts_owner(id) else { return };
+        let scripts = move |app: &mut App| {
+            let Some(owner) = app.scripts_owner(id) else { return Vec::new() };
             let mut items: Vec<MenuItem> = Vec::new();
             for scope in [ScriptScope::ThisProject, ScriptScope::EveryProject] {
                 let scripts = app.scripts_of(scope, &owner).to_vec();
@@ -322,9 +321,9 @@ impl App {
                 }
             }
             items.push(edit());
-            app.open_menu(at, items);
+            items
         };
-        Some(MenuItem::new(l("Run Script", "运行脚本"), open).shortcut("›"))
+        Some(MenuItem::with_menu(l("Run Script", "运行脚本"), scripts))
     }
 
     /// Runs a script in a terminal tab of its own, named after it, in the project's folder. Run again, it takes the tab of
@@ -772,14 +771,12 @@ mod tests {
     fn the_menu_offers_the_scripts_in_a_menu_of_their_own() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app(dir.path());
-        let at = Point::new(40.0, 60.0);
-        assert!(!app.run_script_item(1, at).unwrap().title.contains("Run"), "no scripts yet");
+        assert!(!app.run_script_item(1).unwrap().title.contains("Run"), "no scripts yet");
         let shop = dir.path().join("shop");
         app.set_scripts(vec![ProjectScript::new("Dev", "npm run dev"), ProjectScript::new("Build", "make")], ScriptScope::ThisProject, &shop);
         let titles = |app: &mut App, id| -> Vec<String> {
-            let item = app.run_script_item(id, at).unwrap();
-            (item.action.unwrap())(app);
-            app.menu.as_ref().unwrap().items.iter().map(|i| i.title.clone()).collect()
+            let scripts = app.run_script_item(id).unwrap().submenu.unwrap();
+            scripts(app).into_iter().map(|i| i.title).collect()
         };
         let shown = titles(&mut app, 1);
         assert_eq!(shown.len(), 4);
@@ -790,7 +787,7 @@ mod tests {
         assert_eq!(shown[..shown.len() - 1], ["Dev", "Build", "", "Pull", ""]);
         assert_eq!(titles(&mut app, 3)[..2], ["Pull", ""]);
         app.projects.push(Project::new(9, "ssh://tester@example.com/E:/work/app".into()));
-        assert!(app.run_script_item(9, at).is_none());
+        assert!(app.run_script_item(9).is_none());
     }
 
     /// Runs the script `name` in a project, with `program` in the foreground of every terminal; the terminal it got.

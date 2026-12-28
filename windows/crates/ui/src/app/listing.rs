@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::change_tree::{self, ChangeRow};
 use super::project::ProjectId;
 use crate::canvas::Inclusion;
+use crate::core::apart_kind::ApartKind;
 use crate::core::git::FileChange;
 
 /// A value that knows whether it was written to: each write gives it a number no other value has had, so what was
@@ -79,8 +80,8 @@ pub struct ListingPart {
     /// The folder the rows start at, "" for the repository's top.
     pub from: String,
     pub only_conflicts: bool,
-    /// The tests are under a header of their own.
-    pub tests_apart: bool,
+    /// The tests and the images are under headers of their own.
+    pub files_apart: bool,
 }
 
 /// A list's rows, and which files are under each.
@@ -107,25 +108,27 @@ pub struct FilesByPlace {
     ranks: Vec<u8>,
 }
 
-/// Where a group is in `order`: the tests at the end of a list of the staging-area mode right after its other files.
+/// Where a group is in `order`: what is set apart at the end of a list of the staging-area mode right after its other files.
 fn rank(group: &str) -> u8 {
-    match group {
-        "staged" | "c" => 0,
-        "staged.tests" => 1,
-        "changes" => 2,
-        "changes.tests" => 3,
-        "unversioned" => 4,
-        "unversioned.tests" => 5,
-        _ => 6,
-    }
+    let list = match group.split('.').next() {
+        Some("staged" | "c") => 0,
+        Some("changes") => 1,
+        Some("unversioned") => 2,
+        _ => 3,
+    };
+    let kind = change_tree::apart_kind(group).and_then(|kind| ApartKind::ALL.iter().position(|k| *k == kind));
+    list * RANKS_OF_LIST + kind.map_or(0, |place| place as u8 + 1)
 }
 
+/// A list has its files, and then those of each kind set apart.
+const RANKS_OF_LIST: u8 = ApartKind::ALL.len() as u8 + 1;
+
 impl FilesByPlace {
-    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `tests_apart` too.
-    pub fn new(changes: &[FileChange], filter: &str, split: bool, from: &str, tests_apart: bool) -> Self {
+    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `files_apart` too.
+    pub fn new(changes: &[FileChange], filter: &str, split: bool, from: &str, files_apart: bool) -> Self {
         let needle = filter.trim().to_lowercase();
-        let group = |c: &FileChange| match change_tree::group_in(c, tests_apart) {
-            group if split || group == "tests" => rank(group),
+        let group = |c: &FileChange| match change_tree::group_in(c, files_apart) {
+            group if split || change_tree::apart_kind(group).is_some() => rank(group),
             _ => rank("c"),
         };
         let ranks: Vec<u8> = changes.iter().map(group).collect();
@@ -143,9 +146,9 @@ impl FilesByPlace {
             start..self.order.partition_point(|i| self.ranks[*i as usize] <= last)
         };
         if let Some(group) = row.strip_prefix("g:") {
-            // A list of the staging-area mode has its tests too.
-            let has_tests = change_tree::is_test_header(&format!("{row}.tests"));
-            return &self.order[within(rank(group), rank(group) + u8::from(has_tests))];
+            // A list has what is set apart from it too.
+            let rank = rank(group);
+            return &self.order[within(rank, if rank.is_multiple_of(RANKS_OF_LIST) { rank + RANKS_OF_LIST - 1 } else { rank })];
         }
         let Some((group, dir)) = change_tree::directory_id(row) else { return &[] };
         let files = &self.order[within(rank(group), rank(group))];

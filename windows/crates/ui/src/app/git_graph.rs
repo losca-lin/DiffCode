@@ -18,7 +18,8 @@ use super::settings::{BranchDoubleClick, BranchFolds};
 use super::{App, MenuItem, Popup};
 use crate::core::git::{self, Commit, FileChange, LogAuthor};
 use crate::core::history::{self, GitRef, GraphRow, RefKind, RefLabel};
-use crate::core::{commit_places, ref_edits, test_files};
+use crate::core::apart_kind::ApartMix;
+use crate::core::{commit_places, ref_edits};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::geom::Point;
@@ -101,8 +102,8 @@ pub struct GraphDetails {
     pub files: Versioned<Vec<FileChange>>,
     /// The branches that hold it (#82), local ones first; None while they are read.
     pub branches: Option<Vec<String>>,
-    /// Whether there are tests among the files, to set apart (`TestsApart`).
-    pub mixes_tests: bool,
+    /// Whether there are files to set apart among others (`FilesApart`).
+    pub is_mixed: bool,
 }
 
 /// What was read of a project's branches when its graph was last open: shown at once when it opens again, until they
@@ -155,8 +156,8 @@ pub struct GitGraph {
     pub selected_branch_ids: HashSet<String>,
     pub branch_filter: TextField,
     pub collapsed_sections: HashSet<&'static str>,
-    /// The tests among a commit's files are folded away, where they are under a header of their own.
-    pub tests_folded: bool,
+    /// The headers folded among a commit's files, where some are set apart.
+    pub folded: HashSet<String>,
     pub favorite_overrides: HashMap<String, bool>,
     pub expanded_paths: HashSet<String>,
     listing: Option<(BranchListingKey, Rc<BranchListing>)>,
@@ -233,7 +234,7 @@ impl Default for GitGraph {
             selected_branch_ids: HashSet::new(),
             branch_filter: TextField::new(),
             collapsed_sections: ["tags"].into_iter().collect(),
-            tests_folded: true,
+            folded: super::change_tree::apart_headers(),
             favorite_overrides: HashMap::new(),
             expanded_paths: ["remote:origin".to_string()].into_iter().collect(),
             listing: None,
@@ -964,8 +965,8 @@ impl App {
                 let files = git::commit_files(&commit, &root).unwrap_or_default();
                 let body = git::commit_body(&commit.hash, &root);
                 let message = if body.is_empty() { commit.subject.clone() } else { body };
-                let mixes_tests = test_files::are_mixed(&files);
-                Some(GraphDetails { hash: commit.hash.clone(), message, files: files.into(), branches: None, mixes_tests })
+                let is_mixed = ApartMix::of(&files).is_mixed();
+                Some(GraphDetails { hash: commit.hash.clone(), message, files: files.into(), branches: None, is_mixed })
             },
             move |app: &mut App, details: Option<GraphDetails>| {
                 let g = &mut app.git_graph;
@@ -1174,21 +1175,16 @@ impl App {
     }
 
     /// The right-click menu of labels on a commit (#36): the branch's or tag's own for one; for the labels a "+N"
-    /// stands for, one item each that opens that one's menu in the same place. Empty when none of them is a branch or
-    /// tag the dropdown knows.
-    pub fn graph_label_menu(&mut self, labels: &[RefLabel], at: Point) -> Vec<MenuItem> {
+    /// stands for, one item each with that one's menu beside it. Empty when none of them is a branch or tag the dropdown
+    /// knows.
+    pub fn graph_label_menu(&mut self, labels: &[RefLabel]) -> Vec<MenuItem> {
         let found: Vec<GitRef> = labels.iter().filter_map(|l| self.graph_ref(l)).collect();
         if labels.len() == 1 {
             return found.first().map(|r| self.graph_ref_menu(r)).unwrap_or_default();
         }
         found
             .into_iter()
-            .map(|r| {
-                MenuItem::new(format!("{} ›", r.short_name), move |app| {
-                    let items = app.graph_ref_menu(&r);
-                    app.open_menu(at, items);
-                })
-            })
+            .map(|r| MenuItem::with_menu(r.short_name.clone(), move |app| app.graph_ref_menu(&r)))
             .collect()
     }
 

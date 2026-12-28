@@ -76,10 +76,10 @@ enum ChangeTree {
     ///   - from: the folder the tree starts at: the way there, the same for every file, is not drawn. What is elsewhere
     ///     follows by its whole path. "" for the repository's top.
     ///   - splitUnversioned: show untracked files under their own "Unversioned Files" header, as IntelliJ does.
-    ///   - testsApart: the tests come last, under a header of their own (`TestsApart`). In the staging-area mode each of
-    ///     its lists has them at its own end, as what a commit takes is what is under "Staged".
+    ///   - filesApart: the tests and the images come last, each under a header of their own (`FilesApart`). In the
+    ///     staging-area mode each of its lists has them at its own end, as what a commit takes is what is under "Staged".
     static func rows(from: String = "", changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String,
-                     splitUnversioned: Bool, testsApart: Bool = false) -> [ChangeRow] {
+                     splitUnversioned: Bool, filesApart: Bool = false) -> [ChangeRow] {
         let needle = needle(filter)
         let visible = needle.isEmpty ? changes : changes.filter { passes($0, needle, from: from) }
 
@@ -91,30 +91,42 @@ enum ChangeTree {
         func files(_ files: [FileChange], _ key: String, depth: Int) -> [ChangeRow] {
             build(files, group: key, depth: depth, flat: flat, collapsed: collapsed, from: from)
         }
-        func tests(_ list: [FileChange], _ key: String, depth: Int) -> [ChangeRow] {
-            section(key, L("Tests", "测试代码"), list, depth: depth, collapsed: collapsed) { files(list, key, depth: depth + 1) }
+        /// The files of a list that stay in it, then those set apart.
+        func divided(_ list: [FileChange], _ key: String, prefix: String, depth: Int) -> [ChangeRow] {
+            let kinds = list.map(ApartKind.of)
+            func those(_ kind: ApartKind?) -> [FileChange] { zip(list, kinds).filter { $0.1 == kind }.map(\.0) }
+            return ApartKind.allCases.reduce(files(those(nil), key, depth: depth)) { rows, kind in
+                let list = those(kind), key = prefix + kind.rawValue
+                return rows + section(key, title(of: kind), list, depth: depth, collapsed: collapsed) { files(list, key, depth: depth + 1) }
+            }
         }
-        guard testsApart else {
+        guard filesApart else {
             return splitUnversioned ? grouped(visible, groups, flat: flat, collapsed: collapsed, from: from, by: group(of:)) : files(visible, "c", depth: 0)
         }
-        guard splitUnversioned else {
-            return files(visible.filter { !TestFiles.holds($0) }, "c", depth: 0) + tests(visible.filter(TestFiles.holds), "tests", depth: 0)
-        }
+        guard splitUnversioned else { return divided(visible, "c", prefix: "", depth: 0) }
         guard staging else {
-            groups.append(("tests", L("Tests", "测试代码")))
-            return grouped(visible, groups, flat: flat, collapsed: collapsed, from: from) { group(of: $0, testsApart: true) }
+            groups += ApartKind.allCases.map { ($0.rawValue, title(of: $0)) }
+            return grouped(visible, groups, flat: flat, collapsed: collapsed, from: from) { group(of: $0, filesApart: true) }
         }
         return groups.flatMap { key, title in
             let list = visible.filter { group(of: $0) == key }
-            return section(key, title, list, collapsed: collapsed) {
-                files(list.filter { !TestFiles.holds($0) }, key, depth: 1) + tests(list.filter(TestFiles.holds), key + ".tests", depth: 1)
-            }
+            return section(key, title, list, collapsed: collapsed) { divided(list, key, prefix: key + ".", depth: 1) }
         }
     }
 
-    /// The headers tests are under, folded until they are opened: in the usual lists, and at the end of each of the
+    private static func title(of kind: ApartKind) -> String {
+        switch kind {
+        case .tests: L("Tests", "测试代码")
+        case .images: L("Images", "图片资源")
+        }
+    }
+
+    /// The headers of the files set apart, folded until they are opened: in the usual lists, and at the end of each of the
     /// staging-area mode's.
-    static let testHeaders: Set<String> = ["g:tests", "g:staged.tests", "g:changes.tests", "g:unversioned.tests"]
+    static let apartHeaders = Set(ApartKind.allCases.flatMap { kind in ["", "staged.", "changes.", "unversioned."].map { "g:\($0)\(kind.rawValue)" } })
+
+    /// What the header "g:<group>" is over, if it is one of `apartHeaders`.
+    static func apartKind(ofGroup group: String) -> ApartKind? { ApartKind(rawValue: group.split(separator: ".").last.map(String.init) ?? "") }
 
     /// The rows of two folders compared (#146): what differs, then what only one of them has.
     static func sideRows(changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String) -> [ChangeRow] {
@@ -213,8 +225,8 @@ enum ChangeTree {
 
     /// Files in display order, ignoring collapsed state. `from` as `rows` takes it.
     static func orderedFiles(from: String = "", changes: [FileChange], flat: Bool, filter: String, splitUnversioned: Bool,
-                             testsApart: Bool = false) -> [FileChange] {
-        rows(from: from, changes: changes, flat: flat, collapsed: [], filter: filter, splitUnversioned: splitUnversioned, testsApart: testsApart)
+                             filesApart: Bool = false) -> [FileChange] {
+        rows(from: from, changes: changes, flat: flat, collapsed: [], filter: filter, splitUnversioned: splitUnversioned, filesApart: filesApart)
             .compactMap(\.file)
     }
 
@@ -224,17 +236,17 @@ enum ChangeTree {
         return change.kind == .untracked ? "unversioned" : "changes"
     }
 
-    /// `group(of:)`, in a list that may set its tests apart: "tests", or in the staging-area mode "staged.tests" and the like.
-    static func group(of change: FileChange, testsApart: Bool) -> String {
+    /// `group(of:)`, in a list that may set files apart: "tests", or in the staging-area mode "staged.tests" and the like.
+    static func group(of change: FileChange, filesApart: Bool) -> String {
         let group = group(of: change)
-        guard testsApart, TestFiles.holds(change) else { return group }
-        return change.stage == nil ? "tests" : group + ".tests"
+        guard filesApart, let kind = ApartKind.of(change) else { return group }
+        return change.stage == nil ? kind.rawValue : "\(group).\(kind.rawValue)"
     }
 
     /// The files a set of rows stands for: file rows themselves, and everything under folder and group rows.
     /// Returned in the order of `changes`, each file once.
-    static func files(for ids: Set<String>, in changes: [FileChange], testsApart: Bool = false) -> [FileChange] {
-        let rows = RowSet(ids, testsApart: testsApart)
+    static func files(for ids: Set<String>, in changes: [FileChange], filesApart: Bool = false) -> [FileChange] {
+        let rows = RowSet(ids, filesApart: filesApart)
         return changes.filter(rows.holds)
     }
 
@@ -243,10 +255,10 @@ enum ChangeTree {
         private var staged = Set<String>(), others = Set<String>()
         private var groups = Set<String>()
         private var folders: [(group: String, prefix: String)] = []
-        private let testsApart: Bool
+        private let filesApart: Bool
 
-        init(_ ids: Set<String>, testsApart: Bool = false) {
-            self.testsApart = testsApart
+        init(_ ids: Set<String>, filesApart: Bool = false) {
+            self.filesApart = filesApart
             for id in ids {
                 if id.hasPrefix("f:") {
                     let path = ChangeRow.path(ofFileID: id)
@@ -262,7 +274,7 @@ enum ChangeTree {
         func holds(_ change: FileChange) -> Bool {
             // Files alone are asked for most, of every change each time a button is drawn: no need to know their groups then.
             if groups.isEmpty, folders.isEmpty { return isPicked(change) }
-            return holds(change, in: ChangeTree.group(of: change, testsApart: testsApart))
+            return holds(change, in: ChangeTree.group(of: change, filesApart: filesApart))
         }
 
         private func isPicked(_ change: FileChange) -> Bool { (change.stage == .staged ? staged : others).contains(change.path) }
@@ -270,9 +282,9 @@ enum ChangeTree {
         /// `holds`, in a list that has the change under `group`.
         func holds(_ change: FileChange, in group: String) -> Bool {
             if isPicked(change) || groups.contains(group) { return true }
-            let isApart = testsApart && ChangeTree.testHeaders.contains("g:" + group)
-            // The staging-area mode's lists hold their tests too.
-            if isApart, group.hasSuffix(".tests"), groups.contains(String(group.dropLast(6))) { return true }
+            let isApart = filesApart && ChangeTree.apartKind(ofGroup: group) != nil
+            // The staging-area mode's lists hold what is set apart at their ends too.
+            if isApart, let dot = group.lastIndex(of: "."), groups.contains(String(group[..<dot])) { return true }
             // "c" is the single, unsplit group of a commit's file list.
             return folders.contains { ($0.group == group || $0.group == "c" && !isApart) && change.path.hasPrefix($0.prefix) }
         }
@@ -285,11 +297,10 @@ enum ChangeTree {
         return (String(parts[1]), String(parts[2]))
     }
 
-    /// Collapsed-row ids that hide `path`, so it can be revealed. The tests' header is one for a test alone.
-    static func ancestors(of path: String, in collapsed: Set<String>, isTest: Bool = false) -> [String] {
+    /// Collapsed-row ids that hide `path`, so it can be revealed. The header of a kind set apart hides that kind alone.
+    static func ancestors(of path: String, in collapsed: Set<String>, kind: ApartKind? = nil) -> [String] {
         collapsed.filter { id in
-            if testHeaders.contains(id) { return isTest }
-            if id.hasPrefix("g:") { return true }
+            if id.hasPrefix("g:") { return apartKind(ofGroup: String(id.dropFirst(2))).map { $0 == kind } ?? true }
             return directory(ofID: id).map { path.hasPrefix($0.folder + "/") } ?? false
         }
     }

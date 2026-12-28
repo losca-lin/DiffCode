@@ -13,15 +13,6 @@ enum TestFiles {
         return path.withUTF8 { holds($0[...]) }
     }
 
-    /// Whether a change is one of those a list may set apart. A file in conflict is not: it waits for an answer.
-    static func holds(_ change: FileChange) -> Bool { change.kind != .conflicted && holds(change.path) }
-
-    /// Whether a list has tests among other files: with one kind alone there is nothing to set apart.
-    static func areMixed(in changes: [FileChange]) -> Bool {
-        guard let first = changes.first.map({ holds($0) }) else { return false }
-        return changes.contains { holds($0) != first }
-    }
-
     // MARK: Paths
 
     private static func holds(_ path: Bytes) -> Bool {

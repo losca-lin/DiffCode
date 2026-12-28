@@ -643,7 +643,7 @@ fn picked_menu(app: &mut App, key: &str, picks: Picks, at: Point) -> bool {
         lf!("Remove {n} Projects from DiffCode…", "从 DiffCode 中移除 {n} 个项目…")
     };
     let keys = picks.picked.clone();
-    let mut items = app.group_items(&picked, at);
+    let mut items = app.group_items(&picked);
     if !items.is_empty() {
         items.push(MenuItem::separator());
     }
@@ -979,7 +979,7 @@ pub(super) fn project_menu(app: &mut App, id: ProjectId, at: Point, has_children
     ]);
     items.push(MenuItem::separator());
     items.push(MenuItem::new(l("Open Terminal Here", "在这里打开终端"), move |app| app.open_terminal_in_project(id)));
-    items.extend(app.run_script_item(id, at));
+    items.extend(app.run_script_item(id));
     // Worktrees of a repository here (#104).
     if !remote {
         items.push(MenuItem::separator());
@@ -999,7 +999,7 @@ pub(super) fn project_menu(app: &mut App, id: ProjectId, at: Point, has_children
             MenuItem::new(l("Move Up", "上移"), move |app| app.move_project(id, -1)).disabled(!up),
             MenuItem::new(l("Move Down", "下移"), move |app| app.move_project(id, 1)).disabled(!down),
         ]);
-        items.extend(app.group_items(&[id], at));
+        items.extend(app.group_items(&[id]));
         // Below the sidebar's divider, or back (#64): a project at the top level, as a group's go with their group.
         if top_level {
             let title = if aside { l("Move Out of Less Used", "移出不常用") } else { l("Move to Less Used", "移到不常用") };

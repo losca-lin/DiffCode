@@ -7,7 +7,7 @@ use super::change_tree::{self, ChangeRow};
 use super::dialog::{DialogItem, DialogRequest, DialogStyle};
 use super::file_tree::{TreeMove, TreeRow};
 use super::project::{ProjectId, ProjectTab};
-use super::tests_apart::FileList;
+use super::files_apart::FileList;
 use super::{ids, App, UndoItem, UndoPart};
 use crate::core::diff::Source;
 use crate::core::git::{ChangeKind, FileChange};
@@ -121,13 +121,13 @@ impl App {
         if let Some(primary) = &p.selected_change_id {
             ids.insert(primary.clone());
         }
-        change_tree::files_for(&ids, self.visible_changes(id), p.tests_in(FileList::Changes).is_on)
+        change_tree::files_for(&ids, self.visible_changes(id), p.apart_in(FileList::Changes).is_on)
     }
 
     /// Whether Rollback has anything to act on in the selection: asked at every frame, for its button.
     pub fn can_rollback_selection(&self, id: ProjectId) -> bool {
         let Some(p) = self.project(id) else { return false };
-        let rows = change_tree::RowSet::new(p.selected_change_ids.iter().chain(&p.selected_change_id), p.tests_in(FileList::Changes).is_on);
+        let rows = change_tree::RowSet::new(p.selected_change_ids.iter().chain(&p.selected_change_id), p.apart_in(FileList::Changes).is_on);
         self.visible_changes(id).any(|c| can_rollback(c) && rows.holds(c))
     }
 
@@ -153,7 +153,7 @@ impl App {
         if p.selected_change_ids.len() > 1 && p.selected_change_ids.contains(row_id) {
             return self.selected_changes(id);
         }
-        change_tree::files_for(&[row_id.to_string()].into_iter().collect(), self.visible_changes(id), p.tests_in(FileList::Changes).is_on)
+        change_tree::files_for(&[row_id.to_string()].into_iter().collect(), self.visible_changes(id), p.apart_in(FileList::Changes).is_on)
     }
 
     /// The files a keyboard command should act on, going by where the keyboard is.

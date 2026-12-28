@@ -97,7 +97,7 @@ struct GroupPanel: View {
             .disabled(targets.isEmpty)
             .opacity(targets.isEmpty ? 0.35 : 1)
             IconButton(symbol: "arrow.clockwise", help: store.tip(L("Refresh", "刷新"), "git.refresh"), size: 11.5) { store.refreshGroup(folder) }
-            if store.groupProjects(folder).contains(where: \.changesMixTests) { TestsApartButton() }
+            if store.groupProjects(folder).contains(where: \.changesMix.isMixed) { FilesApartButton() }
             IconButton(symbol: store.settings.flatList ? "list.bullet" : "list.bullet.indent",
                        help: L("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), size: 12) {
                 store.settings.flatList.toggle()

@@ -37,7 +37,7 @@ final class TerminalPanesTests: XCTestCase {
         let second = try XCTUnwrap(terminals.split(.row))
         let third = try XCTUnwrap(terminals.split(.column))
         XCTAssertEqual(terminals.tabs.count, 1, "one row in the list")
-        XCTAssertFalse(terminals.listShown(sidebarVisible: true), "panes are not tabs (#76)")
+        XCTAssertFalse(terminals.listShown, "panes are not tabs (#76)")
         let tab = try XCTUnwrap(terminals.shownTab(in: shop))
         XCTAssertEqual(tab.panes, .split(.row, ratio: 0.5, .pane(first.id), .split(.column, ratio: 0.5, .pane(second.id), .pane(third.id))))
         XCTAssertEqual(folders(terminals, tab), ["app", "app", "app"])
@@ -58,10 +58,57 @@ final class TerminalPanesTests: XCTestCase {
 
         // A second tab brings the list; the first one is as it was left.
         terminals.open(in: shop)
-        XCTAssertTrue(terminals.listShown(sidebarVisible: true))
+        XCTAssertTrue(terminals.listShown)
         XCTAssertEqual(terminals.tabs.count, 2)
         terminals.select(number: 1)
         XCTAssertEqual(terminals.shown(in: shop)?.id, third.id)
+    }
+
+    /// The list has what is of use on this project (#212): another one's terminals are a click on that project away.
+    @MainActor func testTheListHasTheTabsOfTheProjectOnScreen() throws {
+        let (store, shop, blog) = makeStore()
+        let terminals = store.terminals
+        defer { terminals.terminateAll() }
+        func open(_ project: Project) throws -> UUID {
+            let session = try XCTUnwrap(terminals.open(in: project, takeFocus: false))
+            return try XCTUnwrap(terminals.tab(of: session)).id
+        }
+        var listed: [UUID] { terminals.listedTabs.map(\.id) }
+        let first = try open(shop), other = try open(blog), more = try open(blog)
+        store.select(shop)
+        XCTAssertEqual(listed, [first])
+        XCTAssertFalse(terminals.listShown, "the two of the other project bring no list")
+        let second = try open(shop)
+        XCTAssertEqual(listed, [first, second])
+        XCTAssertTrue(terminals.listShown)
+
+        // The keys go by the list.
+        terminals.select(number: 2)
+        XCTAssertEqual(terminals.shownTab(in: shop)?.id, second)
+        // Without a window nothing has the keyboard by itself.
+        terminals.focusedID = terminals.tab(second)?.active
+        XCTAssertTrue(terminals.cycle(1))
+        XCTAssertEqual(terminals.shownTab(in: shop)?.id, first)
+        XCTAssertEqual(store.currentProject?.id, shop.id)
+
+        // Where the list is the way to the others, it has them all.
+        store.sidebarVisible = false
+        XCTAssertEqual(listed, [first, second, other, more])
+        XCTAssertTrue(terminals.listShown)
+        store.sidebarVisible = true
+
+        // A terminal in the home folder is of no project: it is in each one's list, and brings none.
+        terminals.openHome()
+        XCTAssertEqual(listed.count, 3)
+        store.select(blog)
+        XCTAssertEqual(listed.prefix(2), [other, more])
+        XCTAssertEqual(listed.count, 3)
+        terminals.select(number: 1)
+        XCTAssertEqual(terminals.shownTab(in: blog)?.id, other, "the first of the list, not of all")
+        XCTAssertEqual(store.currentProject?.id, blog.id)
+        try terminals.close(XCTUnwrap(terminals.tab(more)))
+        XCTAssertEqual(listed.count, 2)
+        XCTAssertFalse(terminals.listShown)
     }
 
     @MainActor func testClosingTakesPanesThenTheTab() throws {

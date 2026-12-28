@@ -15,7 +15,7 @@ enum GroupChangeTree {
         /// The folder its rows start at, "" for the repository's top.
         var from = ""
         /// Its tests are under a header of their own.
-        var testsApart = false
+        var filesApart = false
     }
 
     static func headerID(_ project: UUID) -> String { "r:" + project.uuidString }
@@ -39,7 +39,7 @@ enum GroupChangeTree {
             let staging = member.changes.contains { $0.stage != nil }
             let own = ChangeTree.rows(from: member.from, changes: member.changes, flat: flat,
                                       collapsed: staging ? member.collapsed : member.collapsed.subtracting(["g:changes"]),
-                                      filter: filter, splitUnversioned: true, testsApart: member.testsApart)
+                                      filter: filter, splitUnversioned: true, filesApart: member.filesApart)
             // Files, not rows: a file both staged and not (#35) counts once.
             let count = Set(visible(member, filter: filter).map(\.path)).count
             guard count > 0 else { continue }
@@ -74,7 +74,7 @@ enum GroupChangeTree {
         }
         return members.compactMap { member in
             let visible = visible(member, filter: filter)
-            let files = whole.contains(member.id) ? visible : ChangeTree.files(for: own[member.id] ?? [], in: visible, testsApart: member.testsApart)
+            let files = whole.contains(member.id) ? visible : ChangeTree.files(for: own[member.id] ?? [], in: visible, filesApart: member.filesApart)
             return files.isEmpty ? nil : (member.id, files)
         }
     }
@@ -84,8 +84,8 @@ enum GroupChangeTree {
         let picked = picked.flatMap(split)
         return members.flatMap { member in
             let files = ChangeTree.orderedFiles(from: member.from, changes: member.changes, flat: flat, filter: filter, splitUnversioned: true,
-                                                testsApart: member.testsApart)
-            return TestsApart(isOn: member.testsApart, collapsed: member.collapsed)
+                                                filesApart: member.filesApart)
+            return FilesApart(isOn: member.filesApart, collapsed: member.collapsed)
                 .reached(files, picked: picked?.project == member.id ? picked?.row : nil).map { (member.id, $0) }
         }
     }
@@ -129,9 +129,9 @@ extension AppStore {
 
     func groupMembers(_ folder: String, projects: [Project]? = nil) -> [GroupChangeTree.Member] {
         (projects ?? groupProjects(folder)).map {
-            let tests = $0.changesTests(filter: groupFilter)
+            let apart = $0.changesApart(filter: groupFilter)
             return GroupChangeTree.Member(id: $0.id, title: groupHeading($0, in: folder), branch: $0.status.branch, changes: $0.listed,
-                                          collapsed: tests.collapsed, from: $0.listedFrom, testsApart: tests.isOn)
+                                          collapsed: apart.collapsed, from: $0.listedFrom, filesApart: apart.isOn)
         }
     }
 
@@ -147,7 +147,7 @@ extension AppStore {
 
     func groupListing(_ members: [GroupChangeTree.Member]) -> ChangeListing {
         ChangeListing(rows: GroupChangeTree.rows(members: members, flat: settings.flatList, folded: groupFolded, filter: groupFilter),
-                      files: members.map { FilesByPlace(changes: $0.changes, filter: groupFilter, split: true, from: $0.from, testsApart: $0.testsApart) })
+                      files: members.map { FilesByPlace(changes: $0.changes, filter: groupFilter, split: true, from: $0.from, filesApart: $0.filesApart) })
     }
 
     /// A row's tick: a file's own, or whether all, some or none of the files under a header or folder go in. `members`
@@ -297,7 +297,7 @@ extension AppStore {
     /// Picks `change` of `project` in the group's list, unfolding what hides it.
     func showInGroup(_ change: FileChange, of project: Project) {
         groupFolded.remove(GroupChangeTree.headerID(project.id))
-        project.unfold(change, in: \.collapsed, tests: project.changesTests(filter: groupFilter), but: "g:changes")
+        project.unfold(change, in: \.collapsed, apart: project.changesApart(filter: groupFilter), but: "g:changes")
         pickInGroup(GroupChangeTree.id(project.id, ChangeRow.fileID(change)))
     }
 

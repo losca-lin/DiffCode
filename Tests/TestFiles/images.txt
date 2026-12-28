@@ -1,0 +1,49 @@
+# Which files are taken for images, by their paths alone. Read by `ImageFilesTests.swift` and by `image_files.rs`.
+# "+ path": an image, or what comes with one. "- path": not one.
+
++ logo.png
++ docs/images/cart.PNG
++ public/hero.webp
++ src/assets/icons/cart.svg
++ site/favicon.ico
++ Resources/App.icns
++ photos/shop.JPG
++ photos/shop.heic
++ art/shop.psd
++ art/shop.sketch
++ app/src/main/res/drawable-xhdpi/button.9.png
++ app/src/main/res/drawable/ic_cart.xml
++ app/src/main/res/drawable-night/ic_cart.xml
++ app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
++ Assets/Textures/Cart.png.meta
++ Assets/Textures/Wood.tga
++ App/Assets.xcassets/Cart.imageset/Contents.json
++ App/Assets.xcassets/Cart.imageset/cart.pdf
++ App/Assets.xcassets/AppIcon.appiconset/Contents.json
++ entry/src/main/resources/base/media/startIcon.png
++ packages/my images/cart 1.png
+
+- src/Order.swift
+- README.md
+- docs/images/README.md
+- png
+- .png
+- images/png
+- src/png.ts
+- src/image.ts
+- src/logo.svg.ts
+- src/icons/Cart.tsx
+- src/icons.json
+- app/src/main/res/drawable/button_background.xml
+- app/src/main/res/layout/ic_cart.xml
+- app/src/main/res/values/drawables.xml
+- drawable/ic_cart.xml
+- app/src/main/res/drawables/ic_cart.xml
+- App/Assets.xcassets/Contents.json
+- App/Assets.xcassets/Accent.colorset/Contents.json
+- Assets/Scripts/Cart.cs.meta
+- Assets/Textures.meta
+- manual/order.pdf
+- fonts/Shop.ttf
+- sounds/ding.wav
+- videos/tour.mp4

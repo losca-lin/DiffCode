@@ -3,19 +3,6 @@
 //!
 //! The same rules are in `Sources/Dif/Core/TestFiles.swift`; the cases of both are in `Tests/TestFiles/cases.txt`.
 
-use crate::git::{ChangeKind, FileChange};
-
-/// Whether a change is one of those a list may set apart. A file in conflict is not: it waits for an answer.
-pub fn holds(change: &FileChange) -> bool {
-    change.kind != ChangeKind::Conflicted && is_test(&change.path)
-}
-
-/// Whether a list has tests among other files: with one kind alone there is nothing to set apart.
-pub fn are_mixed(changes: &[FileChange]) -> bool {
-    let Some(first) = changes.first().map(holds) else { return false };
-    changes.iter().any(|c| holds(c) != first)
-}
-
 /// Whether the file at `path`, from the repository's top, is a test or belongs to the tests.
 pub fn is_test(path: &str) -> bool {
     let parts: Vec<&[u8]> = path.as_bytes().split(|b| *b == b'/').filter(|p| !p.is_empty()).collect();
@@ -160,32 +147,27 @@ fn ends(name: &[u8], word: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn the_shared_cases() {
-        let cases = include_str!("../../../../Tests/TestFiles/cases.txt");
-        let (mut tests, mut others) = (0, 0);
+    /// Holds a rule to the cases of a file in `Tests/TestFiles`, and says how many of each sort there were.
+    pub(crate) fn check(cases: &str, holds: impl Fn(&str) -> bool) -> (usize, usize) {
+        let (mut held, mut others) = (0, 0);
         for line in cases.lines() {
             let (path, wanted) = match (line.strip_prefix("+ "), line.strip_prefix("- ")) {
                 (Some(path), _) => (path, true),
                 (_, Some(path)) => (path, false),
                 _ => continue,
             };
-            assert_eq!(is_test(path), wanted, "“{path}”");
-            *(if wanted { &mut tests } else { &mut others }) += 1;
+            assert_eq!(holds(path), wanted, "“{path}”");
+            *(if wanted { &mut held } else { &mut others }) += 1;
         }
-        assert!(tests > 50 && others > 35, "{tests} and {others}");
+        (held, others)
     }
 
     #[test]
-    fn only_both_kinds_together_are_mixed() {
-        let mixed = |paths: &[&str]| are_mixed(&paths.iter().map(|p| FileChange::new(*p, None, ChangeKind::Modified)).collect::<Vec<_>>());
-        assert!(!mixed(&[]));
-        assert!(!mixed(&["a.rs", "b.rs"]));
-        assert!(!mixed(&["a_test.rs", "tests/b.rs"]));
-        assert!(mixed(&["a.rs", "tests/b.rs"]));
-        assert!(mixed(&["tests/b.rs", "c.rs"]));
+    fn the_shared_cases() {
+        let (tests, others) = check(include_str!("../../../../Tests/TestFiles/cases.txt"), is_test);
+        assert!(tests > 50 && others > 35, "{tests} and {others}");
     }
 }

@@ -1109,11 +1109,9 @@ impl Viewer {
         let last_row = doc.right.len().saturating_sub(1);
         let row = |stop: &Stop| stop.rows.start.min(last_row);
         let top = |stop: &Stop| doc.virtual_start_of_rows(&stop.rows, Side::Right) as usize;
-        let mut is_here = false;
-        let mut target = match self.canvas.edit_selection().filter(|_| !self.detached_from_focus) {
+        let target = match self.canvas.edit_selection().filter(|_| !self.detached_from_focus) {
             Some(selection) => {
                 let caret = selection.head.row;
-                is_here = stops.iter().any(|s| row(s) == caret || s.rows.contains(&caret));
                 if delta > 0 {
                     stops.iter().position(|s| row(s) > caret)
                 } else {
@@ -1129,20 +1127,49 @@ impl Viewer {
                 stops.iter().rposition(|s| top(s) < limit)
             }
         };
-        // One left behind further up comes before the next file.
-        if target.is_none() && !is_here && three.merge().open_count() > 0 {
-            target = Some(if delta > 0 { 0 } else { stops.len() - 1 });
-        }
         let Some(rows) = target.map(|index| stops[index].rows.clone()) else { return self.step_file_with_confirmation(delta) };
         self.armed = None;
         self.detached_from_focus = false;
         self.canvas.go_to_rows(&rows, true);
     }
 
+    /// Past the last change of a file with conflicts still open it goes round to the first of them, and says how many there
+    /// are, rather than leave the file (#211). False with none open.
+    fn step_round_conflicts(&mut self, delta: i32) -> bool {
+        let open = self.conflict_count;
+        if open == 0 {
+            return false;
+        }
+        let Some(doc) = self.document() else { return false };
+        if let Some(stops) = doc.three_way.as_ref().map(|three| three.stops()) {
+            let Some(rows) = (if delta > 0 { stops.first() } else { stops.last() }).map(|s| s.rows.clone()) else { return false };
+            self.detached_from_focus = false;
+            self.canvas.go_to_rows(&rows, true);
+        } else {
+            // In two panes all changes are gone through: to the one the conflict is in. A staged file, where none can be
+            // resolved, has none here.
+            let blocks = &self.canvas.conflicts;
+            let Some(row) = (if delta > 0 { blocks.first() } else { blocks.last() }).map(|b| b.start) else { return false };
+            let Some(index) = doc.hunks().iter().position(|h| h.right_start + h.right_count > row) else { return false };
+            self.focus(index, true);
+        }
+        self.armed = None;
+        let text = match (open, delta > 0) {
+            (1, _) => l("1 conflict in this file is still open", "这个文件还有 1 处冲突没解决"),
+            (_, true) => lf!("{open} conflicts in this file are still open · back at the first", "这个文件还有 {open} 处冲突没解决 · 回到第一处"),
+            (_, false) => lf!("{open} conflicts in this file are still open · on to the last", "这个文件还有 {open} 处冲突没解决 · 转到最后一处"),
+        };
+        toast(&mut self.events, text);
+        true
+    }
+
     /// At the last change the first press only hints; a second press moves to the next file.
     fn step_file_with_confirmation(&mut self, delta: i32) {
         if self.texts.is_some() {
             self.step_round_texts(delta);
+            return;
+        }
+        if self.step_round_conflicts(delta) {
             return;
         }
         let armed = self.armed.is_some_and(|(d, at)| d == delta && at.elapsed() < Duration::from_secs(3));
@@ -1152,16 +1179,11 @@ impl Viewer {
             self.events.push(ViewerEvent::StepFile(delta));
         } else {
             self.armed = Some((delta, Instant::now()));
-            let has_open = self.three_way().is_some_and(|three| three.merge().open_count() > 0);
             // What is next to the last change: a file, or another of Codex's turns (#206).
             let is_turn = self.request.as_ref().is_some_and(|r| matches!(r.source, Source::Turn(_)));
             toast(
                 &mut self.events,
-                if has_open && delta > 0 {
-                    l("Last conflict · press F7 again for the next file", "已是最后一处冲突 · 再按 F7 进入下一个文件")
-                } else if has_open {
-                    l("First conflict · press Shift+F7 again for the previous file", "已是第一处冲突 · 再按 Shift+F7 回到上一个文件")
-                } else if is_turn && delta > 0 {
+                if is_turn && delta > 0 {
                     l("Last change · press F7 again for the next turn", "已是最后一处变更 · 再按 F7 进入下一条记录")
                 } else if is_turn {
                     l("First change · press Shift+F7 again for the previous turn", "已是第一处变更 · 再按 Shift+F7 回到上一条记录")
@@ -2560,6 +2582,17 @@ mod tests {
 
         // As git left it: a conflict, also with none of its markers left.
         settle(&mut app, "in conflict", &|app| app.viewer.conflict_count == 2);
+        // Past the last change it goes round to the first conflict: the file is not left with some open (#211).
+        let step = |app: &mut App, delta| {
+            app.toast = None;
+            app.viewer.step_difference(delta);
+            app.drain_events();
+            (app.viewer.canvas.focused_hunk, app.toast.take().is_some_and(|t| t.text.contains('2')))
+        };
+        // Against HEAD each conflict is two changes: the line before its own lines, and what comes after them.
+        assert_eq!(app.viewer.hunk_count(), 4);
+        app.viewer.focus(3, false);
+        assert_eq!([step(&mut app, 1), step(&mut app, -1)], [(Some(0), true), (Some(2), true)]);
         assert_eq!(app.viewer.request.as_ref().unwrap().kind, Some(ChangeKind::Conflicted));
         assert!(app.viewer.shows_conflicts() && app.viewer.canvas.conflicts.len() == 2);
 

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use super::change_tree::{self, ChangeRow};
 use super::project::Project;
-use super::tests_apart::FileList;
+use super::files_apart::FileList;
 use super::{App, ProjectId};
 use crate::core::git::{ChangeKind, FileChange};
 
@@ -34,7 +34,7 @@ impl App {
         if !p.shows_only_conflicts() {
             return;
         }
-        let hidden: Vec<String> = p.shown().iter().flat_map(|c| change_tree::ancestors(&c.path, &p.collapsed, false)).collect();
+        let hidden: Vec<String> = p.shown().iter().flat_map(|c| change_tree::ancestors(&c.path, &p.collapsed, None)).collect();
         for row in hidden {
             p.collapsed.remove(&row);
         }

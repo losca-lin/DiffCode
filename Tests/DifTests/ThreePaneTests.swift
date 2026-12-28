@@ -819,10 +819,13 @@ import XCTest
         XCTAssertEqual(row(), 2)
         viewer.stepDifference(1)
         XCTAssertEqual(row(), 17, "past what git merged by itself")
-        viewer.stepDifference(1)
-        XCTAssertEqual(row(), 17, "the first press at the end only says so")
+        // Round to the first, as often as it is pressed: the file is not left with conflicts open (#211).
+        for expected in [2, 17, 2] {
+            viewer.stepDifference(1)
+            XCTAssertEqual(row(), expected)
+        }
         XCTAssertEqual(viewer.request?.path, "story.txt")
-        // From below the last, one still open further up comes first.
+        XCTAssertEqual(store.toast?.contains("2"), true, "and how many there are is said")
         canvas.placeCaret(line: 19)
         viewer.stepDifference(1)
         XCTAssertEqual(row(), 2)
@@ -853,17 +856,31 @@ import XCTest
         let viewer = store.viewer, canvas = container.canvas
         XCTAssertEqual(try threeWay(store).merge.conflicts.map(\.rows), [2..<2])
         XCTAssertEqual(canvas.editSelection?.head.row, 1)
-        viewer.stepDifference(1)
-        XCTAssertEqual(viewer.request?.path, "story.txt", "the first press at the end only says so")
-        viewer.stepDifference(1)
-        try await settleMerge(store, project) { viewer.request?.path == "zebra.txt" }
+        for delta in [1, 1, -1] {
+            viewer.stepDifference(delta)
+            XCTAssertEqual(canvas.editSelection?.head.row, 1, "the only one: it stays there")
+        }
         canvas.placeCaret(line: 0)
         viewer.stepDifference(1)
         XCTAssertEqual(canvas.editSelection?.head.row, 1)
-        viewer.stepDifference(-1)
-        XCTAssertEqual(viewer.request?.path, "zebra.txt")
-        viewer.stepDifference(-1)
-        try await settleMerge(store, project) { viewer.request?.path == "story.txt" }
+        try await leave(1, to: "zebra.txt", store, project)
+        canvas.placeCaret(line: 0)
+        viewer.stepDifference(1)
+        XCTAssertEqual(canvas.editSelection?.head.row, 1)
+        try await leave(-1, to: "story.txt", store, project)
+    }
+
+    /// Resolves what is open and goes past the last change: the first press there only says so, the next one goes to the
+    /// other file.
+    private func leave(_ delta: Int, to path: String, _ store: AppStore, _ project: Project) async throws {
+        let viewer = store.viewer, from = viewer.request?.path
+        viewer.answerOpenConflicts(.ours)
+        try await settleMerge(store, project) { viewer.hunkCount == viewer.differenceCount }
+        viewer.container?.canvas.placeCaret(line: delta > 0 ? max(0, (viewer.document?.right.lines.count ?? 1) - 1) : 0)
+        viewer.stepDifference(delta)
+        XCTAssertEqual(viewer.request?.path, from, "the first press only says so")
+        viewer.stepDifference(delta)
+        try await settleMerge(store, project) { viewer.request?.path == path }
     }
 
     /// Reached from the file after it, it opens at its end.
@@ -873,10 +890,7 @@ import XCTest
         let viewer = store.viewer
         pick("zebra.txt", store, project)
         try await settleMerge(store, project) { viewer.request?.path == "zebra.txt" }
-        viewer.stepDifference(-1)
-        XCTAssertEqual(viewer.request?.path, "zebra.txt", "the first press at the start only says so")
-        viewer.stepDifference(-1)
-        try await settleMerge(store, project) { viewer.request?.path == "story.txt" }
+        try await leave(-1, to: "story.txt", store, project)
         XCTAssertEqual(container.canvas.editSelection?.head.row, 17)
     }
 

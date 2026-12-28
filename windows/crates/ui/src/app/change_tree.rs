@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::one_folder::is_under;
+use crate::core::apart_kind::ApartKind;
 use crate::core::git::{ChangeKind, FileChange};
 use crate::core::lang::l;
-use crate::core::test_files;
 use crate::core::util::natural_cmp;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,35 +85,55 @@ pub fn group_of(change: &FileChange) -> &'static str {
     }
 }
 
-/// `group_of`, in a list that may set its tests apart: "tests", or in the staging-area mode "staged.tests" and the like.
-pub fn group_in(change: &FileChange, tests_apart: bool) -> &'static str {
+/// `group_of`, in a list that may set files apart: "tests", or in the staging-area mode "staged.tests" and the like.
+pub fn group_in(change: &FileChange, files_apart: bool) -> &'static str {
     let group = group_of(change);
-    if !tests_apart || !test_files::holds(change) {
-        return group;
-    }
-    match (change.stage.is_some(), group) {
-        (false, _) => "tests",
-        (true, "staged") => "staged.tests",
-        (true, "unversioned") => "unversioned.tests",
-        (true, _) => "changes.tests",
+    match files_apart.then(|| ApartKind::of(change)).flatten() {
+        Some(kind) => apart_group(if change.stage.is_some() { group } else { "" }, kind),
+        None => group,
     }
 }
 
-/// The headers tests are under, folded until they are opened: in the usual lists, and at the end of each of the
+/// The group of what is set apart in one of the staging-area mode's lists, or in the whole list ("").
+fn apart_group(list: &str, kind: ApartKind) -> &'static str {
+    match (list, kind) {
+        ("staged", ApartKind::Tests) => "staged.tests",
+        ("staged", ApartKind::Images) => "staged.images",
+        ("changes", ApartKind::Tests) => "changes.tests",
+        ("changes", ApartKind::Images) => "changes.images",
+        ("unversioned", ApartKind::Tests) => "unversioned.tests",
+        ("unversioned", ApartKind::Images) => "unversioned.images",
+        (_, ApartKind::Tests) => "tests",
+        (_, ApartKind::Images) => "images",
+    }
+}
+
+fn title_of(kind: ApartKind) -> String {
+    match kind {
+        ApartKind::Tests => l("Tests", "测试代码"),
+        ApartKind::Images => l("Images", "图片资源"),
+    }
+}
+
+/// The headers of the files set apart, folded until they are opened: in the usual lists, and at the end of each of the
 /// staging-area mode's.
-const TEST_HEADERS: [&str; 4] = ["g:tests", "g:staged.tests", "g:changes.tests", "g:unversioned.tests"];
-
-pub fn test_headers() -> HashSet<String> {
-    TEST_HEADERS.iter().map(|row| row.to_string()).collect()
+pub fn apart_headers() -> HashSet<String> {
+    let lists = ["", "staged", "changes", "unversioned"];
+    lists.iter().flat_map(|list| ApartKind::ALL.map(|kind| format!("g:{}", apart_group(list, kind)))).collect()
 }
 
-pub fn is_test_header(row: &str) -> bool {
-    TEST_HEADERS.contains(&row)
+/// What the header "g:<group>" is over, if it is one of `apart_headers`.
+pub fn apart_kind(group: &str) -> Option<ApartKind> {
+    match group.rsplit('.').next() {
+        Some("tests") => Some(ApartKind::Tests),
+        Some("images") => Some(ApartKind::Images),
+        _ => None,
+    }
 }
 
-/// Whether tests are under the header "g:<group>".
-fn is_of_tests(group: &str) -> bool {
-    TEST_HEADERS.iter().any(|row| &row[2..] == group)
+/// `apart_kind`, of a row's id.
+pub fn header_kind(row: &str) -> Option<ApartKind> {
+    row.strip_prefix("g:").and_then(apart_kind)
 }
 
 #[derive(Default)]
@@ -146,8 +166,8 @@ pub fn rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, fil
 /// The rows of a list of changes, whose tree starts at the folder `from`: the way there, the same for every file, is not
 /// drawn. What is elsewhere follows by its whole path.
 /// `split_unversioned`: untracked files under their own "Unversioned Files" header.
-/// `tests_apart`: the tests come last, under a header of their own (`TestsApart`). In the staging-area mode each of its
-/// lists has them at its own end, as what a commit takes is what is under "Staged".
+/// `files_apart`: the tests and the images come last, each under a header of their own (`FilesApart`). In the staging-area
+/// mode each of its lists has them at its own end, as what a commit takes is what is under "Staged".
 pub fn rows_from(
     from: &str,
     changes: &[FileChange],
@@ -155,18 +175,24 @@ pub fn rows_from(
     collapsed: &HashSet<String>,
     filter: &str,
     split_unversioned: bool,
-    tests_apart: bool,
+    files_apart: bool,
 ) -> Vec<ChangeRow> {
     let needle = filter.trim().to_lowercase();
     let visible: Vec<&FileChange> = changes.iter().filter(|c| passes(c, &needle, from)).collect();
-    let tests = |list: Vec<&FileChange>, key: &str, depth: usize| {
-        section(key, l("Tests", "测试代码"), &list, depth, collapsed, || build(&list, key, depth + 1, flat, collapsed, from))
+    // The files of a list that stay in it, then those set apart.
+    let divided = |files: &[&FileChange], key: &str, list: &str, depth: usize| {
+        let (others, apart): (Vec<_>, Vec<_>) =
+            files.iter().map(|c| (*c, files_apart.then(|| ApartKind::of(c)).flatten())).partition(|(_, kind)| kind.is_none());
+        let others: Vec<&FileChange> = others.into_iter().map(|(c, _)| c).collect();
+        let mut rows = build(&others, key, depth, flat, collapsed, from);
+        for kind in ApartKind::ALL {
+            let (key, files) = (apart_group(list, kind), apart.iter().filter(|(_, k)| *k == Some(kind)).map(|(c, _)| *c).collect::<Vec<_>>());
+            rows.extend(section(key, title_of(kind), &files, depth, collapsed, || build(&files, key, depth + 1, flat, collapsed, from)));
+        }
+        rows
     };
     if !split_unversioned {
-        let (apart, others): (Vec<_>, Vec<_>) = visible.into_iter().partition(|c| tests_apart && test_files::holds(c));
-        let mut rows = build(&others, "c", 0, flat, collapsed, from);
-        rows.extend(tests(apart, "tests", 0));
-        return rows;
+        return divided(&visible, "c", "", 0);
     }
     // The staging-area mode (#35) lists what is staged first, then what is not.
     let staging = changes.iter().any(|c| c.stage.is_some());
@@ -175,21 +201,16 @@ pub fn rows_from(
     } else {
         vec![("changes", l("Changes", "变更")), ("unversioned", l("Unversioned Files", "未跟踪文件"))]
     };
-    if !tests_apart || !staging {
-        if tests_apart {
-            groups.push(("tests", l("Tests", "测试代码")));
+    if !files_apart || !staging {
+        if files_apart {
+            groups.extend(ApartKind::ALL.map(|kind| (apart_group("", kind), title_of(kind))));
         }
-        return grouped(&visible, groups, flat, collapsed, from, |c| group_in(c, tests_apart));
+        return grouped(&visible, groups, flat, collapsed, from, |c| group_in(c, files_apart));
     }
     let mut out = Vec::new();
     for (key, title) in groups {
         let list: Vec<&FileChange> = visible.iter().copied().filter(|c| group_of(c) == key).collect();
-        out.extend(section(key, title, &list, 0, collapsed, || {
-            let (apart, others): (Vec<_>, Vec<_>) = list.iter().copied().partition(|c| test_files::holds(c));
-            let mut rows = build(&others, key, 1, flat, collapsed, from);
-            rows.extend(tests(apart, &format!("{key}.tests"), 1));
-            rows
-        }));
+        out.extend(section(key, title, &list, 0, collapsed, || divided(&list, key, key, 1)));
     }
     out
 }
@@ -323,14 +344,14 @@ pub fn ordered_files(changes: &[FileChange], flat: bool, filter: &str, split_unv
 }
 
 /// The same, of a list that starts at the folder `from`.
-pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &str, split_unversioned: bool, tests_apart: bool) -> Vec<FileChange> {
-    rows_from(from, changes, flat, &HashSet::new(), filter, split_unversioned, tests_apart).into_iter().filter_map(|r| r.file().cloned()).collect()
+pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &str, split_unversioned: bool, files_apart: bool) -> Vec<FileChange> {
+    rows_from(from, changes, flat, &HashSet::new(), filter, split_unversioned, files_apart).into_iter().filter_map(|r| r.file().cloned()).collect()
 }
 
 /// The files a set of rows stands for (file rows, and everything under folder and group rows), in the order of
 /// `changes`, each once.
-pub fn files_for<'a>(ids: &HashSet<String>, changes: impl IntoIterator<Item = &'a FileChange>, tests_apart: bool) -> Vec<FileChange> {
-    let rows = RowSet::new(ids, tests_apart);
+pub fn files_for<'a>(ids: &HashSet<String>, changes: impl IntoIterator<Item = &'a FileChange>, files_apart: bool) -> Vec<FileChange> {
+    let rows = RowSet::new(ids, files_apart);
     changes.into_iter().filter(|c| rows.holds(c)).cloned().collect()
 }
 
@@ -340,12 +361,12 @@ pub struct RowSet<'a> {
     files: HashSet<(bool, &'a str)>,
     groups: HashSet<&'a str>,
     folders: Vec<(&'a str, String)>,
-    tests_apart: bool,
+    files_apart: bool,
 }
 
 impl<'a> RowSet<'a> {
-    pub fn new(ids: impl IntoIterator<Item = &'a String>, tests_apart: bool) -> Self {
-        let mut set = RowSet { files: HashSet::new(), groups: HashSet::new(), folders: Vec::new(), tests_apart };
+    pub fn new(ids: impl IntoIterator<Item = &'a String>, files_apart: bool) -> Self {
+        let mut set = RowSet { files: HashSet::new(), groups: HashSet::new(), folders: Vec::new(), files_apart };
         for id in ids {
             if let Some(rest) = id.strip_prefix("f:") {
                 set.files.insert((rest.starts_with(STAGED_MARK), ChangeRow::path_of(id)));
@@ -363,7 +384,7 @@ impl<'a> RowSet<'a> {
         if self.groups.is_empty() && self.folders.is_empty() {
             return self.is_picked(change);
         }
-        self.holds_in(change, group_in(change, self.tests_apart))
+        self.holds_in(change, group_in(change, self.files_apart))
     }
 
     fn is_picked(&self, change: &FileChange) -> bool {
@@ -375,9 +396,9 @@ impl<'a> RowSet<'a> {
         if self.is_picked(change) || self.groups.contains(group) {
             return true;
         }
-        let is_apart = self.tests_apart && is_of_tests(group);
-        // The staging-area mode's lists hold their tests too.
-        let in_list = || is_apart && group.strip_suffix(".tests").is_some_and(|list| self.groups.contains(list));
+        let is_apart = self.files_apart && apart_kind(group).is_some();
+        // The staging-area mode's lists hold what is set apart at their ends too.
+        let in_list = || is_apart && group.split_once('.').is_some_and(|(list, _)| self.groups.contains(list));
         // "c" is the single group of a commit's file list.
         let in_folder = |(g, prefix): &(&str, String)| (*g == group || *g == "c" && !is_apart) && change.path.starts_with(prefix.as_str());
         in_list() || self.folders.iter().any(in_folder)
@@ -390,13 +411,13 @@ pub(super) fn directory_id(id: &str) -> Option<(&str, &str)> {
     rest.split_once(':')
 }
 
-/// Collapsed rows that hide `path`, so it can be revealed. The tests' header is one for a test alone.
-pub fn ancestors(path: &str, collapsed: &HashSet<String>, is_test: bool) -> Vec<String> {
+/// Collapsed rows that hide `path`, so it can be revealed. The header of a kind set apart hides that kind alone.
+pub fn ancestors(path: &str, collapsed: &HashSet<String>, kind: Option<ApartKind>) -> Vec<String> {
     collapsed
         .iter()
         .filter(|id| {
             if id.starts_with("g:") {
-                return is_test || !is_test_header(id);
+                return header_kind(id).is_none_or(|of| kind == Some(of));
             }
             directory_id(id).is_some_and(|(_, dir)| path.starts_with(&format!("{dir}/")))
         })
@@ -432,7 +453,7 @@ mod tests {
         }
         let picked = files_for(&["d:changes:app/src/main".to_string()].into_iter().collect(), &changes, false);
         assert_eq!(picked.len(), 2);
-        let hidden = ancestors("app/src/main/A.kt", &["d:changes:app/src/main".to_string()].into_iter().collect(), false);
+        let hidden = ancestors("app/src/main/A.kt", &["d:changes:app/src/main".to_string()].into_iter().collect(), None);
         assert_eq!(hidden.len(), 1);
     }
 

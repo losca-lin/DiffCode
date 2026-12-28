@@ -62,7 +62,8 @@ pub mod worktrees;
 pub mod terminal;
 pub mod folder_comparison;
 pub mod text_comparison;
-pub mod tests_apart;
+pub mod files_apart;
+pub mod feature_tips;
 pub mod themes;
 pub mod update;
 pub mod three_panes;
@@ -80,7 +81,7 @@ use file_tree::TreeRow;
 use jobs::Jobs;
 use project::{Project, ProjectEvent, ProjectId, ProjectTab, WorktreesStamp};
 use settings::{Appearance, Settings};
-use tests_apart::FileList;
+use files_apart::FileList;
 use viewer::{Viewer, ViewerEvent};
 
 use crate::core::diff::{DiffRequest, Source};
@@ -228,11 +229,25 @@ pub struct Menu {
     /// Where its bottom goes when there is no room below: the top of the button it drops from, so that it does not
     /// cover the button. None: `at`, as for a menu at the pointer.
     pub above: Option<f32>,
+    /// The menu open beside one of its items (#210), by the item's place.
+    pub sub: Option<(usize, Box<Menu>)>,
+    /// The item the pointer came to, and when: once it has rested there, its menu opens, and one open beside another goes.
+    pub going: Option<(usize, Instant)>,
 }
 
 impl Menu {
     pub fn new(at: Point, items: Vec<MenuItem>) -> Self {
-        Menu { at, items, hovered: None, scroll: Default::default(), reveal: None, over_dialog: false, above: None }
+        Menu {
+            at,
+            items,
+            hovered: None,
+            scroll: Default::default(),
+            reveal: None,
+            over_dialog: false,
+            above: None,
+            sub: None,
+            going: None,
+        }
     }
 }
 
@@ -252,15 +267,24 @@ pub struct MenuItem {
     pub checked: bool,
     pub separator: bool,
     pub action: Option<AppCallback>,
+    /// What the menu that opens beside it has (#210), made each time it opens; in place of an action.
+    pub submenu: Option<Submenu>,
 }
 
+pub type Submenu = std::rc::Rc<dyn Fn(&mut App) -> Vec<MenuItem>>;
+
 impl MenuItem {
+    /// An item with a menu of its own, which opens beside it once the pointer rests on it.
+    pub fn with_menu(title: impl Into<String>, items: impl Fn(&mut App) -> Vec<MenuItem> + 'static) -> Self {
+        MenuItem { action: None, submenu: Some(std::rc::Rc::new(items)), ..Self::new(title, |_| {}) }
+    }
+
     pub fn new(title: impl Into<String>, action: impl FnOnce(&mut App) + 'static) -> Self {
-        MenuItem { title: title.into(), shortcut: String::new(), enabled: true, checked: false, separator: false, action: Some(Box::new(action)) }
+        MenuItem { title: title.into(), shortcut: String::new(), enabled: true, checked: false, separator: false, action: Some(Box::new(action)), submenu: None }
     }
 
     pub fn separator() -> Self {
-        MenuItem { title: String::new(), shortcut: String::new(), enabled: false, checked: false, separator: true, action: None }
+        MenuItem { title: String::new(), shortcut: String::new(), enabled: false, checked: false, separator: true, action: None, submenu: None }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -510,6 +534,7 @@ pub struct App {
     pub system_chinese: bool,
     /// The window has the keyboard (a bell elsewhere flashes the taskbar).
     pub window_active: bool,
+    pub tips: feature_tips::FeatureTips,
     /// Notifications of finished commands on their way to the system (#134).
     pub notes: Vec<crate::platform::Note>,
     /// What earlier ones told was looked at.
@@ -643,6 +668,7 @@ impl App {
             single: None,
             pending_folders: Vec::new(),
             window_active: true,
+            tips: Default::default(),
             notes: Vec::new(),
             clears_notes: false,
             restarting: false,
@@ -861,7 +887,7 @@ impl App {
         project.shows_ignored = self.settings.show_ignored_files;
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
-        project.sets_tests_apart = self.settings.tests_apart;
+        project.sets_files_apart = self.settings.files_apart;
         project.tracks_last_change = !self.orders_projects_by_hand();
         self.apply_display_name(&mut project);
         self.apply_own_icon(&mut project);
@@ -1474,7 +1500,7 @@ impl App {
         project.shows_ignored = self.settings.show_ignored_files;
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
-        project.sets_tests_apart = self.settings.tests_apart;
+        project.sets_files_apart = self.settings.files_apart;
         project.tracks_last_change = !self.orders_projects_by_hand();
         project.worktree_of = Some(owner);
         project.is_derived = true;
@@ -3469,6 +3495,7 @@ impl Program for App {
             self.started = true;
             self.bootstrap(platform);
         }
+        self.tips.note_typing(ui.event.as_ref());
         if let Some(Event::FocusChanged(active)) = &ui.event {
             if self.window_active && !active {
                 self.left_front(platform);

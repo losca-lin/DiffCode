@@ -695,7 +695,7 @@ enum DebugHooks {
             // As the ✕ of the tab that shows (#75).
             if let session = store.terminals.shown(in: store.currentProject) { store.terminals.close(session) }
         case "termlist":
-            FileHandle.standardError.write(Data("termlist: shown=\(store.terminals.listShown(sidebarVisible: store.sidebarVisible)) visible=\(store.terminals.isVisible)\n".utf8))
+            FileHandle.standardError.write(Data("termlist: shown=\(store.terminals.listShown) visible=\(store.terminals.isVisible)\n".utf8))
         case "termmax": store.terminals.toggleMaximized()
         case "termsplit": store.terminals.split(argument == "down" ? .column : .row) // "termsplit:right|down" (#121)
         case "termpanes":
@@ -759,6 +759,12 @@ enum DebugHooks {
             } else if let number = Int(argument) {
                 manager.select(number: number)
             }
+        case "tip":
+            // "tip:filesApart": the feature's bubble, whatever keeps it away; "tip:use" and "tip:close" press its buttons.
+            switch argument {
+            case "use", "close": store.answerTip(using: argument == "use")
+            default: FeatureTip(rawValue: argument).map(store.pointOut)
+            }
         case "projecttabs":
             // The project tabs in the row (#64), the one on screen marked.
             let active = store.activeTab
@@ -768,7 +774,7 @@ enum DebugHooks {
             // The tab list as the panel shows it, the shown tab marked, and how big the shown terminal is.
             let manager = store.terminals
             let shown = manager.shown(in: store.currentProject), shownTab = manager.shownTab(in: store.currentProject)
-            let list = manager.tabs.map { tab -> String in
+            let list = manager.listedTabs.map { tab -> String in
                 let owner = tab.projectID.flatMap { store.project($0)?.name } ?? "~"
                 return (tab.id == shownTab?.id ? "*" : "") + owner + (manager.focusedID.map(tab.panes.contains) == true ? "(focus)" : "")
             }

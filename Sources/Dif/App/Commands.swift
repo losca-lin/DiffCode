@@ -319,8 +319,8 @@ extension AppStore {
                 self.settings.flatList.toggle()
                 self.settings.save()
             },
-            AppCommand(id: "view.testsApart", title: L("Group Tests Separately", "测试代码单独分组"), symbol: "testtube.2", group: .view) { [weak self] in
-                self?.toggleTestsApart()
+            AppCommand(id: "view.testsApart", title: L("Group Tests and Images Separately", "测试和图片单独分组"), symbol: "testtube.2", group: .view) { [weak self] in
+                self?.toggleFilesApart()
             },
             // The projects' list (#132), as its header's buttons do; during a search, what the search found.
             AppCommand(id: "projects.expandAll", title: L("Expand All Projects", "全部展开项目"), symbol: "arrow.up.and.line.horizontal.and.arrow.down",

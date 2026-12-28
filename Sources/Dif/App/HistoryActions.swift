@@ -297,7 +297,7 @@ extension AppStore {
         project.compareCounts = nil
         project.clearCompared()
         project.compareSelectedID = nil
-        project.compareCollapsed = ChangeTree.testHeaders
+        project.compareCollapsed = ChangeTree.apartHeaders
         project.compareError = nil
         project.browsedPath = nil
         project.tab = .changes

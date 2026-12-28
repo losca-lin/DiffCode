@@ -14,7 +14,8 @@ use crate::app::listing::{FilesByPlace, Listing, ListingKey, ListingPart};
 use crate::app::patch_actions::PatchSource;
 use crate::app::project::{CompareCounts, Comparison, ProjectId, ProjectTab};
 use crate::app::settings::{AuthorAvatars, LogDetails};
-use crate::app::tests_apart::FileList;
+use crate::app::feature_tips::FeatureTip;
+use crate::app::files_apart::FileList;
 use crate::app::{ids, App, MenuItem, PlatformRequest};
 use crate::commit_message::MessageAct;
 use crate::canvas::Inclusion;
@@ -106,8 +107,8 @@ fn tabs(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
     let room = right - x;
     let wide = |buttons: f32| room >= size.w * buttons + t.s(4.0 * buttons);
     let all = wide(4.0);
-    // Where the tests' button would leave no room for another, the stashes' gives way.
-    let tests = all && app.project(id).is_some_and(|p| p.shows_mixed_tests()) && (tab == Some(ProjectTab::Changes) || app.settings.log_details != LogDetails::Message);
+    // Where the button for the tests and the images would leave no room for another, the stashes' gives way.
+    let tests = all && app.project(id).is_some_and(|p| p.shows_mixed_files()) && (tab == Some(ProjectTab::Changes) || app.settings.log_details != LogDetails::Message);
     let stashes = !tests || comparing || wide(5.0);
     let some = room >= size.w + t.s(8.0);
     let next = |right: &mut f32| {
@@ -125,7 +126,7 @@ fn tabs(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
             app.settings.save();
         }
         if tests {
-            tests_apart_button(app, ui, Id::new("tab-tests"), next(&mut right));
+            files_apart_button(app, ui, Id::new("tab-tests"), next(&mut right));
         }
         if tab == Some(ProjectTab::Changes) && stashes {
             let r = next(&mut right);
@@ -492,12 +493,17 @@ pub(super) fn index_share_tip(share: IndexShare) -> String {
     }
 }
 
-/// Sets the tests of the lists apart, or puts them back among the other files: beside a list that has both.
-pub(super) fn tests_apart_button(app: &mut App, ui: &mut Ui, id: Id, rect: Rect) {
-    let on = app.settings.tests_apart;
-    let tip = if on { l("Put the tests back among the other files", "测试代码放回其他文件之间") } else { l("Group the tests separately, folded", "测试代码单独分组并折叠") };
+/// Sets the tests and the images of the lists apart, or puts them back among the other files: beside a list that has both.
+pub(super) fn files_apart_button(app: &mut App, ui: &mut Ui, id: Id, rect: Rect) {
+    let on = app.settings.files_apart;
+    let tip = if on {
+        l("Put tests and images back among the other files", "测试和图片放回其他文件之间")
+    } else {
+        l("Group tests and images separately, folded", "测试和图片单独分组并折叠")
+    };
+    app.tips.button(FeatureTip::FilesApart, rect);
     if icon_button(ui, id, rect, Icon::Beaker, &tip, true, on).clicked {
-        app.toggle_tests_apart();
+        app.toggle_files_apart();
     }
 }
 
@@ -646,7 +652,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     let from = p.listed_from().to_string();
     let mut key = listing_key(app, id, p.listed_version(), FileList::Changes, &from);
     key.parts[0].only_conflicts = p.shows_only_conflicts();
-    let tests_apart = key.parts[0].tests_apart;
+    let files_apart = key.parts[0].files_apart;
     let shown = p.shown();
     let listing = vs.listing(list_id.with(("changes", id)), key, |key| file_listing(&shown, key, true));
     let rows = &listing.rows;
@@ -686,7 +692,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     }
     if let Some(i) = clicks.tick {
         // A partly ticked file or folder becomes wholly ticked, as a mixed checkbox does.
-        let files = change_tree::files_for(&HashSet::from([rows[i].id.clone()]), app.visible_changes(id), tests_apart);
+        let files = change_tree::files_for(&HashSet::from([rows[i].id.clone()]), app.visible_changes(id), files_apart);
         if let Some(p) = app.project(id) {
             if !files.is_empty() {
                 let all_on = files.iter().all(|f| p.inclusion(f) == Inclusion::On);
@@ -772,16 +778,16 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
 /// `from`: the folder its rows start at.
 fn listing_key(app: &App, id: ProjectId, version: u64, list: FileList, from: &str) -> ListingKey {
     let p = app.project(id);
-    let tests = p.map(|p| p.tests_in(list)).unwrap_or_default();
+    let apart = p.map(|p| p.apart_in(list)).unwrap_or_default();
     let part = ListingPart {
         project: id,
         version,
         staging: p.is_some_and(|p| p.staging()),
         title: String::new(),
-        collapsed: tests.collapsed,
+        collapsed: apart.collapsed,
         from: from.to_string(),
         only_conflicts: false,
-        tests_apart: tests.is_on,
+        files_apart: apart.is_on,
     };
     ListingKey {
         parts: vec![part],
@@ -794,8 +800,8 @@ fn listing_key(app: &App, id: ProjectId, version: u64, list: FileList, from: &st
 
 fn file_listing(changes: &[FileChange], key: &ListingKey, split: bool) -> Listing {
     let part = &key.parts[0];
-    let rows = change_tree::rows_from(&part.from, changes, key.flat, &part.collapsed, &key.filter, split, part.tests_apart);
-    Listing::new(rows, vec![FilesByPlace::new(changes, &key.filter, split, &part.from, part.tests_apart)])
+    let rows = change_tree::rows_from(&part.from, changes, key.flat, &part.collapsed, &key.filter, split, part.files_apart);
+    Listing::new(rows, vec![FilesByPlace::new(changes, &key.filter, split, &part.from, part.files_apart)])
 }
 
 /// A tooltip for the row under the pointer (the file's path, or where it was renamed from).
@@ -1548,7 +1554,7 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
 /// Tests folded while something was typed over the list are open again the next time.
 fn forget_search_folding(app: &mut App, id: ProjectId) {
     if let Some(p) = app.project_mut(id).filter(|p| p.filter.text.is_empty()) {
-        p.tests_folded_in_search.clear();
+        p.apart_folded_in_search.clear();
     }
 }
 

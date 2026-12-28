@@ -101,6 +101,25 @@ final class MergeConflictTests: XCTestCase {
         XCTAssertFalse(container.canvas.showsRevertButtons)
     }
 
+    /// Past the last change it goes round to the first conflict: the file is not left with some open (#211).
+    @MainActor func testF7StaysInAFileWithConflictsOpen() async throws {
+        let (store, project, container) = open()
+        let viewer = store.viewer
+        try await settleMerge(store, project) { viewer.conflictCount == 2 }
+        XCTAssertEqual(container.canvas.conflicts.count, 2)
+        // Against HEAD each conflict is two changes: the line before its own lines, and what comes after them.
+        XCTAssertEqual(viewer.hunkCount, 4)
+        func step(_ delta: Int) -> Int? {
+            store.toast = nil
+            viewer.stepDifference(delta)
+            XCTAssertEqual(store.toast?.contains("2"), true, "how many there are is said")
+            return viewer.focusedHunk
+        }
+        viewer.focus(hunk: 3)
+        XCTAssertEqual(step(1), 0)
+        XCTAssertEqual(step(-1), 2)
+    }
+
     @MainActor func testWithoutAMergeMarkersAreText() async throws {
         try git("add", "story.txt")
         let (store, project, container) = open()

@@ -50,7 +50,7 @@ extension AppStore {
     func selectedChanges(in project: Project) -> [FileChange] {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
-        return ChangeTree.files(for: ids, in: visibleChanges(in: project), testsApart: project.changesTests.isOn)
+        return ChangeTree.files(for: ids, in: visibleChanges(in: project), filesApart: project.changesApart.isOn)
     }
 
     /// Whether Rollback has anything to act on in the selection: asked each time its button is drawn.
@@ -58,7 +58,7 @@ extension AppStore {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
         guard !ids.isEmpty else { return false }
-        let rows = ChangeTree.RowSet(ids, testsApart: project.changesTests.isOn)
+        let rows = ChangeTree.RowSet(ids, filesApart: project.changesApart.isOn)
         return visibleChanges(in: project).contains { Self.canRollback($0) && rows.holds($0) }
     }
 
@@ -67,7 +67,7 @@ extension AppStore {
         if project.selectedChangeIDs.count > 1, project.selectedChangeIDs.contains(row.id) {
             return selectedChanges(in: project)
         }
-        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project), testsApart: project.changesTests.isOn)
+        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project), filesApart: project.changesApart.isOn)
     }
 
     /// The local change the viewer is showing, if that is what it shows.

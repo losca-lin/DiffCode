@@ -258,6 +258,20 @@ impl App {
         tabs.into_iter().map(|t| t.2).collect()
     }
 
+    /// The tabs the panel lists, and the keys go by: of the project on screen, with those of no project; of every project
+    /// where the list is the way to the others, maximized or with the sidebar hidden (#212).
+    pub fn listed_terminal_tabs(&self) -> Vec<TabId> {
+        let mut tabs = self.terminal_tabs();
+        if !self.lists_every_terminal() {
+            tabs.retain(|id| self.terminals.tab(*id).is_some_and(|t| t.project.is_none() || t.project == self.selected));
+        }
+        tabs
+    }
+
+    fn lists_every_terminal(&self) -> bool {
+        self.terminals.maximized || !self.sidebar_visible
+    }
+
     /// The tab the panel shows. Maximized, the one picked last, whatever it belongs to. Otherwise the one picked last
     /// while it belongs to the current project (a tab of no project: while the project it was picked in is current),
     /// else the current project's own.
@@ -279,16 +293,11 @@ impl App {
         self.shown_tab().and_then(|id| self.terminals.tab(id)).map(|t| t.active)
     }
 
-    /// Whether the panel lists its tabs (#76). With one terminal in each project the list only repeats the sidebar's
-    /// projects, so it goes; it comes back with a second terminal in a project. A home folder's tab doesn't bring it:
-    /// people seldom work there. Maximized or with the sidebar hidden it always shows: there it is the way to the
-    /// other tabs.
+    /// Whether the panel lists its tabs (#76): with a second terminal in the project on screen. A home folder's tab
+    /// doesn't bring the list: people seldom work there. Maximized or with the sidebar hidden it always shows: there it is
+    /// the way to the other tabs.
     pub fn terminal_list_shown(&self) -> bool {
-        if self.terminals.maximized || !self.sidebar_visible {
-            return true;
-        }
-        let mut seen = std::collections::HashSet::new();
-        self.terminals.tabs.iter().any(|t| t.project.is_some_and(|p| !seen.insert(p)))
+        self.lists_every_terminal() || self.terminals.tabs.iter().filter(|t| t.project.is_some() && t.project == self.selected).count() > 1
     }
 
     /// The terminal commands act on in a project: the focused one, else the one last used there.
@@ -665,7 +674,7 @@ impl App {
 
     /// Alt+1 to Alt+9 in a terminal: the tab at that place in the list.
     pub fn select_terminal_number(&mut self, number: usize) {
-        if let Some(id) = number.checked_sub(1).and_then(|i| self.terminal_tabs().get(i).copied()) {
+        if let Some(id) = number.checked_sub(1).and_then(|i| self.listed_terminal_tabs().get(i).copied()) {
             self.select_terminal(id);
         }
     }
@@ -673,7 +682,7 @@ impl App {
     /// With a terminal focused, Ctrl+Tab (and Alt+Left/Right) walks the tabs. Returns whether one had the keyboard.
     pub fn cycle_terminal(&mut self, delta: i32) -> bool {
         let Some(focused) = self.focused_terminal() else { return false };
-        let tabs = self.terminal_tabs();
+        let tabs = self.listed_terminal_tabs();
         let current = self.terminals.tab_of(focused).map(|t| t.id);
         if let Some(index) = tabs.iter().position(|id| Some(*id) == current) {
             if tabs.len() > 1 {
@@ -938,7 +947,7 @@ impl App {
 
     /// Drops a tab whose terminals have ended, and the keyboard moves on. Maximized, to the tab below it in the list
     /// (above, for the last); otherwise to the project's next tab. With none the panel stays, empty for this project,
-    /// while other projects' tabs are in its list (#75), and goes with the last tab.
+    /// while other projects have tabs (#75), and goes with the last one.
     fn drop_terminal_tab(&mut self, id: TabId) {
         let Some(index) = self.terminals.tabs.iter().position(|t| t.id == id) else { return };
         let before = self.terminal_tabs();
@@ -987,7 +996,7 @@ impl App {
                 self.focus_tab(next);
             }
         } else if !self.terminal_tabs().is_empty() {
-            // Only the tab closed goes: the list keeps the others, and the panel offers a new tab here.
+            // Only the tab closed goes: other projects keep theirs, and the panel offers a new one here.
             if was_focused {
                 self.focus_after_hiding();
             }
@@ -1391,6 +1400,47 @@ mod tests {
         app.terminals.pane_rects = vec![(third, Rect::new(0.0, 0.0, 200.0, 400.0))];
         assert_eq!(app.split_terminal(PaneAxis::Row), None);
         assert!(app.split_terminal(PaneAxis::Column).is_some());
+    }
+
+    /// The list has what is of use on this project (#212): another one's terminals are a click on that project away.
+    #[test]
+    fn the_list_has_the_tabs_of_the_project_on_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_projects(dir.path());
+        let open = |app: &mut App, project| {
+            let id = app.open_terminal_with(project, None, false).unwrap();
+            app.terminals.tab_of(id).unwrap().id
+        };
+        let (shop, blog) = (open(&mut app, 1), open(&mut app, 2));
+        let more = open(&mut app, 2);
+        assert_eq!((app.listed_terminal_tabs(), app.terminal_list_shown()), (vec![shop], false), "the two of the other project bring no list");
+        let second = open(&mut app, 1);
+        assert_eq!((app.listed_terminal_tabs(), app.terminal_list_shown()), (vec![shop, second], true));
+
+        // The keys go by the list.
+        app.select_terminal_number(3);
+        assert_eq!(app.selected, Some(1));
+        app.select_terminal_number(2);
+        assert_eq!(app.shown_tab(), Some(second));
+        app.focus = app.focus_request.take();
+        assert!(app.cycle_terminal(1));
+        assert_eq!((app.shown_tab(), app.selected), (Some(shop), Some(1)));
+
+        // Where the list is the way to the others, it has them all.
+        app.sidebar_visible = false;
+        assert_eq!((app.listed_terminal_tabs(), app.terminal_list_shown()), (vec![shop, second, blog, more], true));
+        app.sidebar_visible = true;
+        app.terminals.maximized = true;
+        assert_eq!(app.listed_terminal_tabs().len(), 4);
+        app.terminals.maximized = false;
+
+        // A terminal in the home folder is of no project: it is in each one's list, and brings none.
+        app.open_terminal_home();
+        assert_eq!(app.listed_terminal_tabs().len(), 3);
+        app.select(2);
+        assert_eq!((app.listed_terminal_tabs().len(), app.listed_terminal_tabs()[..2].to_vec()), (3, vec![blog, more]));
+        app.close_terminal_tab(more);
+        assert_eq!((app.listed_terminal_tabs().len(), app.terminal_list_shown()), (2, false));
     }
 
     #[test]

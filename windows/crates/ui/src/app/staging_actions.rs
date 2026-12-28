@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::change_tree::{self, ChangeRow};
 use super::project::{ProjectId, ProjectTab};
-use super::tests_apart::FileList;
+use super::files_apart::FileList;
 use super::{App, UndoItem, UndoPart};
 use crate::core::commit::ChangeLine;
 use crate::core::git::{ChangeKind, FileChange, Stage};
@@ -152,20 +152,20 @@ impl App {
         let (Some(current), Some(stage)) = (p.selected_change_id.clone(), leaving.first().map(|c| c.stage)) else { return };
         let gone: HashSet<String> = leaving.iter().map(ChangeRow::change_id).collect();
         // A folder's row goes with the last file under it.
-        let tests = p.tests_in(FileList::Changes);
-        let own = change_tree::files_for(&HashSet::from([current]), self.visible_changes(id), tests.is_on);
+        let apart = p.apart_in(FileList::Changes);
+        let own = change_tree::files_for(&HashSet::from([current]), self.visible_changes(id), apart.is_on);
         if own.is_empty() || !own.iter().all(|c| gone.contains(&ChangeRow::change_id(c))) {
             return;
         }
         let listed = |folded: &HashSet<String>| -> Vec<String> {
-            let rows = change_tree::rows_from(p.listed_from(), &p.shown(), self.settings.flat_list, folded, &p.filter.text, true, tests.is_on);
-            let files = rows.iter().filter_map(ChangeRow::file).filter(|c| c.stage == stage && (!tests.hides(c) || gone.contains(&ChangeRow::change_id(c))));
+            let rows = change_tree::rows_from(p.listed_from(), &p.shown(), self.settings.flat_list, folded, &p.filter.text, true, apart.is_on);
+            let files = rows.iter().filter_map(ChangeRow::file).filter(|c| c.stage == stage && (!apart.hides(c) || gone.contains(&ChangeRow::change_id(c))));
             files.map(ChangeRow::change_id).collect()
         };
-        let (all, on_screen) = (listed(&HashSet::new()), listed(&tests.collapsed));
+        let (all, on_screen) = (listed(&HashSet::new()), listed(&apart.collapsed));
         let Some(last) = all.iter().rposition(|i| gone.contains(i)) else { return };
         let mut order = all[last + 1..].iter().chain(all[..last].iter().rev()).filter(|i| !gone.contains(*i));
-        // One in a folded folder only when no other is left, and no test folded away.
+        // One in a folded folder only when no other is left, and none that is set apart and folded away.
         let Some(next) = order.clone().find(|i| on_screen.contains(i)).or_else(|| order.next()).cloned() else { return };
         let shows = self.selected == Some(id) && p.tab == ProjectTab::Changes && p.follows_list;
         let p = self.project_mut(id).expect("project");
