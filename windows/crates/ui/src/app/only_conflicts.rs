@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use super::change_tree::{self, ChangeRow};
 use super::project::Project;
+use super::tests_apart::FileList;
 use super::{App, ProjectId};
 use crate::core::git::{ChangeKind, FileChange};
 
@@ -33,7 +34,7 @@ impl App {
         if !p.shows_only_conflicts() {
             return;
         }
-        let hidden: Vec<String> = p.shown().iter().flat_map(|c| change_tree::ancestors(&c.path, &p.collapsed)).collect();
+        let hidden: Vec<String> = p.shown().iter().flat_map(|c| change_tree::ancestors(&c.path, &p.collapsed, false)).collect();
         for row in hidden {
             p.collapsed.remove(&row);
         }
@@ -79,8 +80,7 @@ impl App {
 
     fn shown_in_order(&self, id: ProjectId) -> Vec<String> {
         let Some(p) = self.project(id) else { return Vec::new() };
-        let files = change_tree::ordered_files_from(p.listed_from(), &p.shown(), self.settings.flat_list, &p.filter.text, true);
-        files.iter().map(ChangeRow::change_id).collect()
+        p.in_order(FileList::Changes, self.settings.flat_list).iter().map(ChangeRow::change_id).collect()
     }
 }
 
@@ -164,7 +164,7 @@ mod tests {
     /// The paths of the rows, in their order, as the list has them.
     fn rows(app: &App) -> Vec<String> {
         let p = &app.projects[0];
-        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.flat_list, &p.collapsed, &p.filter.text, true);
+        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.flat_list, &p.collapsed, &p.filter.text, true, false);
         rows.iter().filter_map(|r| r.file().map(|c| c.path.clone())).collect()
     }
 

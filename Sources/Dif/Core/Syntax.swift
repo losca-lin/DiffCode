@@ -107,8 +107,12 @@ extension LanguageSpec {
         $0.quotes = [UInt8(ascii: "\"")]
     }
 
-    static let javascript = LanguageSpec("JavaScript", .cLike) {
-        $0.keywords("""
+    static let javascript = script("JavaScript")
+    /// HarmonyOS's TypeScript: a page or component is a `struct` (#209).
+    static let arkTS = script("ArkTS", andKeywords: "struct")
+
+    private static func script(_ name: String, andKeywords more: String = "") -> LanguageSpec { LanguageSpec(name, .cLike) {
+        $0.keywords(more + " " + """
         abstract any as async await boolean break case catch class const constructor continue debugger declare \
         default delete do else enum export extends false finally for from function get if implements import in \
         infer instanceof interface is keyof let module namespace never new null number object of package private \
@@ -120,7 +124,7 @@ extension LanguageSpec {
         $0.quotes = [UInt8(ascii: "\""), UInt8(ascii: "'"), UInt8(ascii: "`")]
         $0.multilineQuotes = [UInt8(ascii: "`")]
         $0.annotations = true
-    }
+    } }
 
     static let python = LanguageSpec("Python", .cLike) {
         $0.keywords("""
@@ -312,6 +316,7 @@ extension LanguageSpec {
         add(java, "java aidl")
         add(swift, "swift")
         add(javascript, "js jsx ts tsx mjs cjs mts cts vue svelte")
+        add(arkTS, "ets")
         add(python, "py pyi pyw bzl bazel")
         add(go, "go")
         add(rust, "rs")

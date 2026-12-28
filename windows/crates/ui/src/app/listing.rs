@@ -79,6 +79,8 @@ pub struct ListingPart {
     /// The folder the rows start at, "" for the repository's top.
     pub from: String,
     pub only_conflicts: bool,
+    /// The tests are under a header of their own.
+    pub tests_apart: bool,
 }
 
 /// A list's rows, and which files are under each.
@@ -101,36 +103,52 @@ impl Listing {
 pub struct FilesByPlace {
     /// Places in the list of changes this was made from.
     order: Vec<u32>,
-    split: bool,
+    /// The rank of each change's group.
+    ranks: Vec<u8>,
+}
+
+/// Where a group is in `order`: the tests at the end of a list of the staging-area mode right after its other files.
+fn rank(group: &str) -> u8 {
+    match group {
+        "staged" | "c" => 0,
+        "staged.tests" => 1,
+        "changes" => 2,
+        "changes.tests" => 3,
+        "unversioned" => 4,
+        "unversioned.tests" => 5,
+        _ => 6,
+    }
 }
 
 impl FilesByPlace {
-    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, and `from` too.
-    pub fn new(changes: &[FileChange], filter: &str, split: bool, from: &str) -> Self {
+    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `tests_apart` too.
+    pub fn new(changes: &[FileChange], filter: &str, split: bool, from: &str, tests_apart: bool) -> Self {
         let needle = filter.trim().to_lowercase();
+        let group = |c: &FileChange| match change_tree::group_in(c, tests_apart) {
+            group if split || group == "tests" => rank(group),
+            _ => rank("c"),
+        };
+        let ranks: Vec<u8> = changes.iter().map(group).collect();
         let mut order: Vec<u32> = (0..changes.len() as u32).filter(|&i| change_tree::passes(&changes[i as usize], &needle, from)).collect();
-        let group = |i: u32| if split { change_tree::group_of(&changes[i as usize]) } else { "" };
-        order.sort_by(|&a, &b| (group(a), &changes[a as usize].path).cmp(&(group(b), &changes[b as usize].path)));
-        FilesByPlace { order, split }
+        order.sort_by(|&a, &b| (ranks[a as usize], &changes[a as usize].path).cmp(&(ranks[b as usize], &changes[b as usize].path)));
+        FilesByPlace { order, ranks }
     }
 
     /// The files under a folder's or a group's row, or all of them for None (a repository's header).
     fn under(&self, row: Option<&str>, changes: &[FileChange]) -> &[u32] {
         let Some(row) = row else { return &self.order };
         let change = |i: &u32| &changes[*i as usize];
-        let within = |group: &str| -> Range<usize> {
-            if !self.split {
-                return 0..self.order.len();
-            }
-            let start = self.order.partition_point(|i| change_tree::group_of(change(i)) < group);
-            let end = self.order.partition_point(|i| change_tree::group_of(change(i)) <= group);
-            start..end
+        let within = |first: u8, last: u8| -> Range<usize> {
+            let start = self.order.partition_point(|i| self.ranks[*i as usize] < first);
+            start..self.order.partition_point(|i| self.ranks[*i as usize] <= last)
         };
         if let Some(group) = row.strip_prefix("g:") {
-            return &self.order[within(group)];
+            // A list of the staging-area mode has its tests too.
+            let has_tests = change_tree::is_test_header(&format!("{row}.tests"));
+            return &self.order[within(rank(group), rank(group) + u8::from(has_tests))];
         }
         let Some((group, dir)) = change_tree::directory_id(row) else { return &[] };
-        let files = &self.order[within(group)];
+        let files = &self.order[within(rank(group), rank(group))];
         let prefix = format!("{dir}/");
         let start = files.partition_point(|i| change(i).path.as_str() < prefix.as_str());
         let end = start + files[start..].partition_point(|i| change(i).path.starts_with(&prefix));
@@ -189,11 +207,11 @@ mod tests {
             for filter in ["", "mod", "nothing"] {
                 for split in [true, false] {
                     let rows = change_tree::rows(changes, false, &HashSet::new(), filter, split);
-                    let files = FilesByPlace::new(changes, filter, split, "");
+                    let files = FilesByPlace::new(changes, filter, split, "", false);
                     let shown: Vec<FileChange> = changes.iter().filter(|c| c.path.contains(filter)).cloned().collect();
                     for row in rows.iter().filter(|r| r.file().is_none()) {
                         let mut found: Vec<FileChange> = files.under(Some(&row.id), changes).iter().map(|i| changes[*i as usize].clone()).collect();
-                        let mut wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown);
+                        let mut wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, false);
                         let by_place = |a: &FileChange, b: &FileChange| (&a.path, a.is_staged()).cmp(&(&b.path, b.is_staged()));
                         found.sort_by(by_place);
                         wanted.sort_by(by_place);
@@ -214,7 +232,7 @@ mod tests {
     #[test]
     fn a_folders_tick_says_whether_all_some_or_none_go_in() {
         let changes = [change("a/1", ChangeKind::Modified), change("a/2", ChangeKind::Modified), change("b/1", ChangeKind::Modified)];
-        let files = FilesByPlace::new(&changes, "", true, "");
+        let files = FilesByPlace::new(&changes, "", true, "", false);
         let tick = |row: Option<&str>, on: &[&str], mixed: &[&str]| {
             files.inclusion(row, &changes, |c| match c.path.as_str() {
                 p if on.contains(&p) => Inclusion::On,

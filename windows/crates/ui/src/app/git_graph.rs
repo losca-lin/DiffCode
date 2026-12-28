@@ -18,7 +18,7 @@ use super::settings::{BranchDoubleClick, BranchFolds};
 use super::{App, MenuItem, Popup};
 use crate::core::git::{self, Commit, FileChange, LogAuthor};
 use crate::core::history::{self, GitRef, GraphRow, RefKind, RefLabel};
-use crate::core::{commit_places, ref_edits};
+use crate::core::{commit_places, ref_edits, test_files};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::geom::Point;
@@ -101,6 +101,8 @@ pub struct GraphDetails {
     pub files: Versioned<Vec<FileChange>>,
     /// The branches that hold it (#82), local ones first; None while they are read.
     pub branches: Option<Vec<String>>,
+    /// Whether there are tests among the files, to set apart (`TestsApart`).
+    pub mixes_tests: bool,
 }
 
 /// What was read of a project's branches when its graph was last open: shown at once when it opens again, until they
@@ -153,6 +155,8 @@ pub struct GitGraph {
     pub selected_branch_ids: HashSet<String>,
     pub branch_filter: TextField,
     pub collapsed_sections: HashSet<&'static str>,
+    /// The tests among a commit's files are folded away, where they are under a header of their own.
+    pub tests_folded: bool,
     pub favorite_overrides: HashMap<String, bool>,
     pub expanded_paths: HashSet<String>,
     listing: Option<(BranchListingKey, Rc<BranchListing>)>,
@@ -229,6 +233,7 @@ impl Default for GitGraph {
             selected_branch_ids: HashSet::new(),
             branch_filter: TextField::new(),
             collapsed_sections: ["tags"].into_iter().collect(),
+            tests_folded: true,
             favorite_overrides: HashMap::new(),
             expanded_paths: ["remote:origin".to_string()].into_iter().collect(),
             listing: None,
@@ -959,7 +964,8 @@ impl App {
                 let files = git::commit_files(&commit, &root).unwrap_or_default();
                 let body = git::commit_body(&commit.hash, &root);
                 let message = if body.is_empty() { commit.subject.clone() } else { body };
-                Some(GraphDetails { hash: commit.hash.clone(), message, files: files.into(), branches: None })
+                let mixes_tests = test_files::are_mixed(&files);
+                Some(GraphDetails { hash: commit.hash.clone(), message, files: files.into(), branches: None, mixes_tests })
             },
             move |app: &mut App, details: Option<GraphDetails>| {
                 let g = &mut app.git_graph;

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ihou.github.io/DiffCode/"><b>Website</b></a> · Download for <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac</b></a>, <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac</b></a> or <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows</b></a> (about 5 MB)<br>
+  <a href="https://ihou.github.io/DiffCode/"><b>Website</b></a> · Download for <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode.pkg"><b>Mac</b></a>, <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Intel.pkg"><b>Intel Mac</b></a> or <a href="https://github.com/losca-lin/DiffCode/releases/latest/download/DiffCode-Setup-x64.exe"><b>Windows</b></a> (5–6 MB)<br>
   English · <a href="README.zh-CN.md">简体中文</a>
 </p>
 

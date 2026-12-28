@@ -131,12 +131,20 @@ final class GitGraphModel {
     struct Details {
         var hash: String
         var message: String
-        var files: [FileChange]
+        let files: [FileChange]
+        /// Whether there are tests among other files, to set apart (`TestsApart`).
+        let mixesTests: Bool
         /// The branches that hold it (#82), local ones first; nil while they are read.
         var branches: [String]?
+
+        init(hash: String, message: String, files: [FileChange]) {
+            (self.hash, self.message, self.files, mixesTests) = (hash, message, files, TestFiles.areMixed(in: files))
+        }
     }
 
     var details: Details?
+    /// The tests among a commit's files are folded away, where they are under a header of their own.
+    var testsFolded = true
     @ObservationIgnored private var detailsTask: Task<Void, Never>?
 
     /// What was read of a project's branches when its graph was last open: shown at once when it opens again, until they

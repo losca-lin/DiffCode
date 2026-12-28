@@ -541,9 +541,21 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     // The files as they are listed, kept while they are this commit's.
     let list_id = ids::graph_files();
     let listing = loaded.zip(g.project).map(|(d, project)| {
-        let part = ListingPart { project, version: d.files.version(), staging: false, title: String::new(), collapsed: HashSet::new(), from: String::new(), only_conflicts: false };
-        let key = ListingKey { parts: vec![part], flat: true, filter: String::new(), folded: HashSet::new(), chinese: false };
-        let make = |_: &ListingKey| Listing::new(change_tree::rows(&d.files, true, &HashSet::new(), "", false), Vec::new());
+        let part = ListingPart {
+            project,
+            version: d.files.version(),
+            staging: false,
+            title: String::new(),
+            collapsed: if g.tests_folded { change_tree::test_headers() } else { HashSet::new() },
+            from: String::new(),
+            only_conflicts: false,
+            tests_apart: app.settings.tests_apart && d.mixes_tests,
+        };
+        let key = ListingKey { parts: vec![part], flat: true, filter: String::new(), folded: HashSet::new(), chinese: crate::core::lang::is_chinese() };
+        let make = |key: &ListingKey| {
+            let part = &key.parts[0];
+            Listing::new(change_tree::rows_from("", &d.files, true, &part.collapsed, "", false, part.tests_apart), Vec::new())
+        };
         (d.files.len(), vs.listing(list_id.with("rows"), key, make))
     });
 
@@ -686,7 +698,11 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     let result = components::list(ui, vs.list(list_id.with("memory")), view, |ui, i, r, _, _| {
         draw_change_row(ui, list_id, &rows[i], i, r, Some(""), None, &mut clicks);
     });
-    if let Some((i, rect)) = hovered_row(ui, vs, area, list_id.with("memory"), rows.len(), t.s(24.0)) {
+    // The only row that folds is the header of the tests.
+    if clicks.chevron.is_some() || result.double_clicked.is_some_and(|i| rows[i].file().is_none()) {
+        app.git_graph.tests_folded = !app.git_graph.tests_folded;
+    }
+    if let Some((i, rect)) = hovered_row(ui, vs, area, list_id.with("memory"), rows.len(), t.s(24.0)).filter(|(i, _)| rows[*i].file().is_some()) {
         let id = list_id.with(("tip", i));
         let response = Response { id, rect, hovered: true, ..Default::default() };
         let tip = if app.graph_docked() { l("Show the diff", "查看差异") } else { l("Show the diff in the Log", "在「历史」中查看差异") };

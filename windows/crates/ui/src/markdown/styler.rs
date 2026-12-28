@@ -167,6 +167,7 @@ pub fn language_named(name: &str) -> &'static LanguageSpec {
     const ALIASES: &[(&str, &str)] = &[
         ("javascript", "js"),
         ("typescript", "ts"),
+        ("arkts", "ets"),
         ("node", "js"),
         ("python", "py"),
         ("python3", "py"),

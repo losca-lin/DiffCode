@@ -46,7 +46,6 @@ extension AppStore {
     }
 
     private func shownInOrder(_ project: Project) -> [String] {
-        ChangeTree.orderedFiles(from: project.listedFrom, changes: project.shown, flat: settings.flatList, filter: project.filter,
-                                splitUnversioned: true).map { ChangeRow.fileID($0) }
+        project.changesInOrder(flat: settings.flatList).map { ChangeRow.fileID($0) }
     }
 }

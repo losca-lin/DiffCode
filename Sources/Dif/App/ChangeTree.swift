@@ -76,21 +76,45 @@ enum ChangeTree {
     ///   - from: the folder the tree starts at: the way there, the same for every file, is not drawn. What is elsewhere
     ///     follows by its whole path. "" for the repository's top.
     ///   - splitUnversioned: show untracked files under their own "Unversioned Files" header, as IntelliJ does.
+    ///   - testsApart: the tests come last, under a header of their own (`TestsApart`). In the staging-area mode each of
+    ///     its lists has them at its own end, as what a commit takes is what is under "Staged".
     static func rows(from: String = "", changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String,
-                     splitUnversioned: Bool) -> [ChangeRow] {
+                     splitUnversioned: Bool, testsApart: Bool = false) -> [ChangeRow] {
         let needle = needle(filter)
         let visible = needle.isEmpty ? changes : changes.filter { passes($0, needle, from: from) }
 
-        guard splitUnversioned else {
-            return build(visible, group: "c", depth: 0, flat: flat, collapsed: collapsed, from: from)
-        }
         // The staging-area mode (#35) lists what is staged first, then what is not.
-        let staging = changes.contains { $0.stage != nil }
-        let groups: [(String, String)] = staging
+        let staging = splitUnversioned && changes.contains { $0.stage != nil }
+        var groups: [(String, String)] = staging
             ? [("staged", L("Staged", "已暂存")), ("changes", L("Unstaged", "未暂存")), ("unversioned", L("Unversioned Files", "未跟踪文件"))]
             : [("changes", L("Changes", "变更")), ("unversioned", L("Unversioned Files", "未跟踪文件"))]
-        return grouped(visible, groups, flat: flat, collapsed: collapsed, from: from, by: group(of:))
+        func files(_ files: [FileChange], _ key: String, depth: Int) -> [ChangeRow] {
+            build(files, group: key, depth: depth, flat: flat, collapsed: collapsed, from: from)
+        }
+        func tests(_ list: [FileChange], _ key: String, depth: Int) -> [ChangeRow] {
+            section(key, L("Tests", "测试代码"), list, depth: depth, collapsed: collapsed) { files(list, key, depth: depth + 1) }
+        }
+        guard testsApart else {
+            return splitUnversioned ? grouped(visible, groups, flat: flat, collapsed: collapsed, from: from, by: group(of:)) : files(visible, "c", depth: 0)
+        }
+        guard splitUnversioned else {
+            return files(visible.filter { !TestFiles.holds($0) }, "c", depth: 0) + tests(visible.filter(TestFiles.holds), "tests", depth: 0)
+        }
+        guard staging else {
+            groups.append(("tests", L("Tests", "测试代码")))
+            return grouped(visible, groups, flat: flat, collapsed: collapsed, from: from) { group(of: $0, testsApart: true) }
+        }
+        return groups.flatMap { key, title in
+            let list = visible.filter { group(of: $0) == key }
+            return section(key, title, list, collapsed: collapsed) {
+                files(list.filter { !TestFiles.holds($0) }, key, depth: 1) + tests(list.filter(TestFiles.holds), key + ".tests", depth: 1)
+            }
+        }
     }
+
+    /// The headers tests are under, folded until they are opened: in the usual lists, and at the end of each of the
+    /// staging-area mode's.
+    static let testHeaders: Set<String> = ["g:tests", "g:staged.tests", "g:changes.tests", "g:unversioned.tests"]
 
     /// The rows of two folders compared (#146): what differs, then what only one of them has.
     static func sideRows(changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String) -> [ChangeRow] {
@@ -116,18 +140,21 @@ enum ChangeTree {
 
     private static func grouped(_ visible: [FileChange], _ groups: [(String, String)], flat: Bool, collapsed: Set<String>,
                                 from: String, by group: (FileChange) -> String) -> [ChangeRow] {
-        var rows: [ChangeRow] = []
-        for (key, title) in groups {
+        groups.flatMap { key, title in
             let list = visible.filter { group($0) == key }
-            guard !list.isEmpty else { continue }
-            let id = "g:" + key
-            let expanded = !collapsed.contains(id)
-            rows.append(ChangeRow(id: id, depth: 0, kind: .group(title: title, count: list.count), isExpanded: expanded))
-            if expanded {
-                rows += build(list, group: key, depth: 1, flat: flat, collapsed: collapsed, from: from)
+            return section(key, title, list, collapsed: collapsed) {
+                build(list, group: key, depth: 1, flat: flat, collapsed: collapsed, from: from)
             }
         }
-        return rows
+    }
+
+    /// The header of some files, with `rows` under it unless it is folded; nothing for no files.
+    private static func section(_ key: String, _ title: String, _ files: [FileChange], depth: Int = 0, collapsed: Set<String>,
+                                rows: () -> [ChangeRow]) -> [ChangeRow] {
+        guard !files.isEmpty else { return [] }
+        let id = "g:" + key, expanded = !collapsed.contains(id)
+        let header = ChangeRow(id: id, depth: depth, kind: .group(title: title, count: files.count), isExpanded: expanded)
+        return expanded ? [header] + rows() : [header]
     }
 
     private static func build(_ changes: [FileChange], group: String, depth: Int, flat: Bool, collapsed: Set<String>,
@@ -185,8 +212,10 @@ enum ChangeTree {
     }
 
     /// Files in display order, ignoring collapsed state. `from` as `rows` takes it.
-    static func orderedFiles(from: String = "", changes: [FileChange], flat: Bool, filter: String, splitUnversioned: Bool) -> [FileChange] {
-        rows(from: from, changes: changes, flat: flat, collapsed: [], filter: filter, splitUnversioned: splitUnversioned).compactMap(\.file)
+    static func orderedFiles(from: String = "", changes: [FileChange], flat: Bool, filter: String, splitUnversioned: Bool,
+                             testsApart: Bool = false) -> [FileChange] {
+        rows(from: from, changes: changes, flat: flat, collapsed: [], filter: filter, splitUnversioned: splitUnversioned, testsApart: testsApart)
+            .compactMap(\.file)
     }
 
     /// Which group of the list a change is under: "staged" (#35), "unversioned" or "changes".
@@ -195,10 +224,17 @@ enum ChangeTree {
         return change.kind == .untracked ? "unversioned" : "changes"
     }
 
+    /// `group(of:)`, in a list that may set its tests apart: "tests", or in the staging-area mode "staged.tests" and the like.
+    static func group(of change: FileChange, testsApart: Bool) -> String {
+        let group = group(of: change)
+        guard testsApart, TestFiles.holds(change) else { return group }
+        return change.stage == nil ? "tests" : group + ".tests"
+    }
+
     /// The files a set of rows stands for: file rows themselves, and everything under folder and group rows.
     /// Returned in the order of `changes`, each file once.
-    static func files(for ids: Set<String>, in changes: [FileChange]) -> [FileChange] {
-        let rows = RowSet(ids)
+    static func files(for ids: Set<String>, in changes: [FileChange], testsApart: Bool = false) -> [FileChange] {
+        let rows = RowSet(ids, testsApart: testsApart)
         return changes.filter(rows.holds)
     }
 
@@ -207,8 +243,10 @@ enum ChangeTree {
         private var staged = Set<String>(), others = Set<String>()
         private var groups = Set<String>()
         private var folders: [(group: String, prefix: String)] = []
+        private let testsApart: Bool
 
-        init(_ ids: Set<String>) {
+        init(_ ids: Set<String>, testsApart: Bool = false) {
+            self.testsApart = testsApart
             for id in ids {
                 if id.hasPrefix("f:") {
                     let path = ChangeRow.path(ofFileID: id)
@@ -221,14 +259,22 @@ enum ChangeTree {
             }
         }
 
-        func holds(_ change: FileChange) -> Bool { holds(change, in: ChangeTree.group(of: change)) }
+        func holds(_ change: FileChange) -> Bool {
+            // Files alone are asked for most, of every change each time a button is drawn: no need to know their groups then.
+            if groups.isEmpty, folders.isEmpty { return isPicked(change) }
+            return holds(change, in: ChangeTree.group(of: change, testsApart: testsApart))
+        }
+
+        private func isPicked(_ change: FileChange) -> Bool { (change.stage == .staged ? staged : others).contains(change.path) }
 
         /// `holds`, in a list that has the change under `group`.
         func holds(_ change: FileChange, in group: String) -> Bool {
-            if (change.stage == .staged ? staged : others).contains(change.path) { return true }
+            if isPicked(change) || groups.contains(group) { return true }
+            let isApart = testsApart && ChangeTree.testHeaders.contains("g:" + group)
+            // The staging-area mode's lists hold their tests too.
+            if isApart, group.hasSuffix(".tests"), groups.contains(String(group.dropLast(6))) { return true }
             // "c" is the single, unsplit group of a commit's file list.
-            if groups.contains(group) { return true }
-            return folders.contains { ($0.group == group || $0.group == "c") && change.path.hasPrefix($0.prefix) }
+            return folders.contains { ($0.group == group || $0.group == "c" && !isApart) && change.path.hasPrefix($0.prefix) }
         }
     }
 
@@ -239,9 +285,10 @@ enum ChangeTree {
         return (String(parts[1]), String(parts[2]))
     }
 
-    /// Collapsed-row ids that hide `path`, so it can be revealed.
-    static func ancestors(of path: String, in collapsed: Set<String>) -> [String] {
+    /// Collapsed-row ids that hide `path`, so it can be revealed. The tests' header is one for a test alone.
+    static func ancestors(of path: String, in collapsed: Set<String>, isTest: Bool = false) -> [String] {
         collapsed.filter { id in
+            if testHeaders.contains(id) { return isTest }
             if id.hasPrefix("g:") { return true }
             return directory(ofID: id).map { path.hasPrefix($0.folder + "/") } ?? false
         }

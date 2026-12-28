@@ -12,6 +12,7 @@ use super::file_details;
 use super::file_tree::{self, FileTreeIndex, TreeRow};
 use super::jobs::Jobs;
 use super::polling::Polled;
+use super::tests_apart::FileList;
 use super::AppCallback;
 use crate::canvas::Inclusion;
 use crate::core::commit::{ChangeLine, CommitResult};
@@ -271,6 +272,11 @@ pub struct Project {
     pub selected_change_ids: HashSet<String>,
     pub collapsed: HashSet<String>,
     pub filter: crate::text_field::TextField,
+    /// The headers of tests folded while something is typed over a list, which opens them (`TestsApart`).
+    pub tests_folded_in_search: HashSet<String>,
+    /// The tests are listed under a header of their own (the setting).
+    pub sets_tests_apart: bool,
+    pub(super) test_mixes: super::tests_apart::TestMixes,
     /// "Show Only Conflicts" was clicked (#195): `shows_only_conflicts` says whether there are any to show.
     pub only_conflicts: bool,
 
@@ -490,8 +496,11 @@ impl Project {
             shows_files: false,
             selected_change_id: None,
             selected_change_ids: HashSet::new(),
-            collapsed: HashSet::new(),
+            collapsed: change_tree::test_headers(),
             filter: Default::default(),
+            tests_folded_in_search: HashSet::new(),
+            sets_tests_apart: false,
+            test_mixes: Default::default(),
             only_conflicts: false,
             commit_overrides: HashMap::new(),
             uses_staging_area: false,
@@ -561,7 +570,7 @@ impl Project {
             combined: None,
             commit_message_view: Default::default(),
             selected_commit_file_id: None,
-            commit_collapsed: HashSet::new(),
+            commit_collapsed: change_tree::test_headers(),
             log_stale: false,
             graph_stale: false,
             history: None,
@@ -573,7 +582,7 @@ impl Project {
             commit_left_out: 0,
             compare_counts: None,
             compare_selected_id: None,
-            compare_collapsed: HashSet::new(),
+            compare_collapsed: change_tree::test_headers(),
             is_loading_compare: false,
             compare_error: None,
             watcher: None,
@@ -1379,7 +1388,7 @@ impl Project {
                     let keep =
                         p.selected_commit_file_id.clone().filter(|id| p.commit_files.iter().any(|f| ChangeRow::change_id(f) == *id));
                     p.selected_commit_file_id =
-                        keep.or_else(|| change_tree::ordered_files_from(p.commit_files_from(), &p.commit_files, false, "", false).first().map(ChangeRow::change_id));
+                        keep.or_else(|| p.in_order(FileList::Commit, false).first().map(ChangeRow::change_id));
                     p.events.push(ProjectEvent::Callback(completion));
                 },
             );
@@ -1415,9 +1424,7 @@ impl Project {
                     .selected_commit_file_id
                     .clone()
                     .filter(|id| p.commit_files.iter().any(|f| ChangeRow::change_id(f) == *id));
-                p.selected_commit_file_id = keep.or_else(|| {
-                    change_tree::ordered_files_from(p.commit_files_from(), &p.commit_files, false, "", false).first().map(ChangeRow::change_id)
-                });
+                p.selected_commit_file_id = keep.or_else(|| p.in_order(FileList::Commit, false).first().map(ChangeRow::change_id));
                 p.events.push(ProjectEvent::Callback(completion));
             },
         );

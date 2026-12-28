@@ -27,6 +27,8 @@ struct ListingKey: Equatable {
         /// The folder the rows start at, "" for the repository's top.
         var from = ""
         var onlyConflicts = false
+        /// The tests are under a header of their own.
+        var testsApart = false
     }
 
     var parts: [Part]
@@ -64,29 +66,37 @@ struct FilesByPlace {
     /// draws a row once more as its list goes away, when a commit has already taken the files out of that one (#159).
     private let changes: [FileChange]
     private let order: [Int32]
-    private let split: Bool
+    /// The rank of each change's group.
+    private let ranks: [UInt8]
 
-    /// - Parameter split: the list has its files under group headers, as `ChangeTree.rows` takes it, and `from` too.
-    init(changes: [FileChange], filter: String, split: Bool, from: String = "") {
+    /// - Parameter split: the list has its files under group headers, as `ChangeTree.rows` takes it, `from` and
+    ///   `testsApart` too.
+    init(changes: [FileChange], filter: String, split: Bool, from: String = "", testsApart: Bool = false) {
         let needle = ChangeTree.needle(filter)
+        let ranks = changes.map { change in
+            let group = ChangeTree.group(of: change, testsApart: testsApart)
+            return Self.rank(ofGroup: split || group == "tests" ? group : "c")
+        }
         var order = (0..<Int32(changes.count)).filter { ChangeTree.passes(changes[Int($0)], needle, from: from) }
         order.sort { a, b in
-            let (a, b) = (changes[Int(a)], changes[Int(b)])
-            let (first, second) = (split ? Self.rank(a) : 0, split ? Self.rank(b) : 0)
-            return first == second ? Self.compare(a.path, b.path) < 0 : first < second
+            let (first, second) = (ranks[Int(a)], ranks[Int(b)])
+            return first == second ? Self.compare(changes[Int(a)].path, changes[Int(b)].path) < 0 : first < second
         }
         self.changes = changes
         self.order = order
-        self.split = split
+        self.ranks = ranks
     }
 
-    private static func rank(_ change: FileChange) -> Int { rank(ofGroup: ChangeTree.group(of: change)) }
-
-    private static func rank(ofGroup group: String) -> Int {
+    /// The tests at the end of a list of the staging-area mode come right after its other files.
+    private static func rank(ofGroup group: String) -> UInt8 {
         switch group {
-        case "staged": 0
-        case "changes": 1
-        default: 2
+        case "staged", "c": 0
+        case "staged.tests": 1
+        case "changes": 2
+        case "changes.tests": 3
+        case "unversioned": 4
+        case "unversioned.tests": 5
+        default: 6
         }
     }
 
@@ -120,15 +130,14 @@ struct FilesByPlace {
 
     private func places(under row: String?) -> ArraySlice<Int32> {
         guard let row else { return order[...] }
-        func within(_ group: String) -> Range<Int> {
-            guard split else { return order.indices }
-            let rank = Self.rank(ofGroup: group)
-            let start = firstPlace(in: order.indices) { Self.rank(changes[$0]) < rank }
-            return start..<firstPlace(in: start..<order.endIndex) { Self.rank(changes[$0]) <= rank }
+        func within(_ group: String, andTests: Bool) -> Range<Int> {
+            let rank = Self.rank(ofGroup: group), last = andTests && ChangeTree.testHeaders.contains("g:\(group).tests") ? rank + 1 : rank
+            let start = firstPlace(in: order.indices) { ranks[$0] < rank }
+            return start..<firstPlace(in: start..<order.endIndex) { ranks[$0] <= last }
         }
-        if row.hasPrefix("g:") { return order[within(String(row.dropFirst(2)))] }
+        if row.hasPrefix("g:") { return order[within(String(row.dropFirst(2)), andTests: true)] }
         guard let (group, folder) = ChangeTree.directory(ofID: row) else { return [] }
-        let range = within(group)
+        let range = within(group, andTests: false)
         let prefix = folder + "/"
         let start = firstPlace(in: range) { Self.compare(changes[$0].path, prefix) < 0 }
         return order[start..<firstPlace(in: start..<range.upperBound) { changes[$0].path.utf8.starts(with: prefix.utf8) }]

@@ -242,6 +242,20 @@ final class SyntaxTests: XCTestCase {
         XCTAssertEqual(kind(of: "// why"), .comment)
     }
 
+    /// A HarmonyOS page (#209): TypeScript, but for the `struct`.
+    func testArkTSTokens() {
+        let line = "@Component struct Index { build() { Text('a') } }"
+        func words(_ path: String) -> [String: TokenKind] {
+            Highlighter.highlight([line], language: .detect(path: path))[0].reduce(into: [:]) {
+                $0[(line as NSString).substring(with: NSRange(location: Int($1.start), length: Int($1.length)))] = $1.kind
+            }
+        }
+        let page = words("pages/Index.ets")
+        XCTAssertEqual([page["@Component"], page["struct"], page["'a'"]], [.annotation, .keyword, .string])
+        XCTAssertNotEqual(words("Index.ts")["struct"], .keyword, "a name there")
+        XCTAssertEqual(LanguageSpec.named("arkts").name, "ArkTS")
+    }
+
     func testBlockCommentCarriesAcrossLines() {
         let spans = Highlighter.highlight(["/* open", "still comment */ val x"], language: .detect(path: "a.java"))
         XCTAssertEqual(spans[1].first?.kind, .comment)

@@ -4,6 +4,7 @@
 
 pub mod lang;
 pub mod typed_path;
+pub mod test_files;
 pub mod util;
 pub mod text_codec;
 pub mod json;

@@ -241,8 +241,13 @@ final class Project: Identifiable {
     }
     /// Every selected row of the Changes list, for commands that act on several files. Includes `selectedChangeID`.
     var selectedChangeIDs: Set<String> = []
-    var collapsed: Set<String> = []
-    var filter = ""
+    var collapsed = ChangeTree.testHeaders
+    var filter = "" { didSet { if filter.isEmpty, !testsFoldedInSearch.isEmpty { testsFoldedInSearch = [] } } }
+    /// The headers of tests folded while something is typed over a list, which opens them (`TestsApart`).
+    var testsFoldedInSearch: Set<String> = []
+    /// The tests are listed under a header of their own (the setting).
+    var setsTestsApart = false
+    @ObservationIgnored var testMixes = TestMixes()
 
     // Commit
     /// Ticks the user changed. Everything else follows the default: tracked changes ticked, unversioned files not.
@@ -401,7 +406,7 @@ final class Project: Identifiable {
             if selectedCommitFileID != oldValue { revisionView = nil }
         }
     }
-    var commitCollapsed: Set<String> = []
+    var commitCollapsed = ChangeTree.testHeaders
 
     // History
     /// The Log lists this file's (or these lines') commits instead of a branch's.
@@ -421,7 +426,7 @@ final class Project: Identifiable {
             if compareSelectedID != oldValue { revisionView = nil }
         }
     }
-    var compareCollapsed: Set<String> = []
+    var compareCollapsed = ChangeTree.testHeaders
     var isLoadingCompare = false
     var compareError: String?
 
@@ -533,20 +538,38 @@ final class Project: Identifiable {
     }
     @ObservationIgnored private var versions = Versions()
 
-    var changesPart: ListingKey.Part {
+    var changesVersion: Int {
         _ = (status, narrowed)
-        return ListingKey.Part(project: id, version: narrowsChanges ? versions.narrowed : versions.status, isStaging: isStaging,
-                               collapsed: collapsed, from: listedFrom, onlyConflicts: showsOnlyConflicts)
+        return narrowsChanges ? versions.narrowed : versions.status
+    }
+
+    var comparedVersion: Int {
+        _ = compareChanges
+        return versions.compareChanges
+    }
+
+    var commitFilesVersion: Int {
+        _ = commitFiles
+        return versions.commitFiles
+    }
+
+    var changesPart: ListingKey.Part { changesPart(filter: filter) }
+
+    /// - Parameter filter: what is typed over the list, which may be a group's.
+    func changesPart(filter: String) -> ListingKey.Part {
+        let tests = changesTests(filter: filter)
+        return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: tests.collapsed, from: listedFrom,
+                               onlyConflicts: showsOnlyConflicts, testsApart: tests.isOn)
     }
 
     var comparePart: ListingKey.Part {
-        _ = compareChanges
-        return ListingKey.Part(project: id, version: versions.compareChanges, collapsed: compareCollapsed, from: comparedFrom)
+        let tests = comparedTests
+        return ListingKey.Part(project: id, version: comparedVersion, collapsed: tests.collapsed, from: comparedFrom, testsApart: tests.isOn)
     }
 
     var commitPart: ListingKey.Part {
-        _ = commitFiles
-        return ListingKey.Part(project: id, version: versions.commitFiles, collapsed: commitCollapsed, from: commitFilesFrom)
+        let tests = commitTests
+        return ListingKey.Part(project: id, version: commitFilesVersion, collapsed: tests.collapsed, from: commitFilesFrom, testsApart: tests.isOn)
     }
 
     /// What `treeRows` is made from.
@@ -1031,9 +1054,7 @@ final class Project: Identifiable {
                 self.commitFiles = files.map(\.change)
                 self.commitBody = picked.map { "\($0.shortHash)  \($0.subject)" }.joined(separator: "\n")
                 let keep = self.selectedCommitFileID.flatMap { id in self.commitFiles.contains { ChangeRow.fileID($0) == id } ? id : nil }
-                self.selectedCommitFileID = keep ?? ChangeTree.orderedFiles(from: self.commitFilesFrom, changes: self.commitFiles, flat: false,
-                                                                            filter: "", splitUnversioned: false)
-                    .first.map { ChangeRow.fileID($0) }
+                self.selectedCommitFileID = keep ?? self.commitFilesInOrder(flat: false).first.map { ChangeRow.fileID($0) }
                 completion()
             }
             return
@@ -1061,9 +1082,7 @@ final class Project: Identifiable {
                 }
             }
             let keep = self.selectedCommitFileID.flatMap { id in files.contains { ChangeRow.fileID($0) == id } ? id : nil }
-            self.selectedCommitFileID = keep ?? ChangeTree.orderedFiles(from: self.commitFilesFrom, changes: files, flat: false, filter: "",
-                                                                        splitUnversioned: false)
-                .first.map { ChangeRow.fileID($0) }
+            self.selectedCommitFileID = keep ?? self.commitFilesInOrder(flat: false).first.map { ChangeRow.fileID($0) }
             completion()
         }
     }

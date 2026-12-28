@@ -68,6 +68,9 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         }
         return;
     }
+    if app.group_filter.text.is_empty() {
+        app.projects.iter_mut().for_each(|p| p.tests_folded_in_search.clear());
+    }
     let listing = vs.listing(ids::list().with("group-changes"), app.group_listing_key(&folder), |key| app.group_listing(&folder, key));
     if listing.rows.is_empty() {
         components::empty_state(ui, area, Icon::Filter, &l("No files match", "没有匹配的文件"), "");
@@ -103,6 +106,9 @@ fn tabs(app: &mut App, ui: &mut Ui, folder: &Path, total: usize, rect: Rect) {
     if icon_button(ui, Id::new("group-flat"), next(), icon, &l("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), true, false).clicked {
         app.settings.flat_list = !app.settings.flat_list;
         app.settings.save();
+    }
+    if app.group_projects(folder).into_iter().any(|id| app.project(id).is_some_and(|p| p.changes_mix_tests())) {
+        super::project_panel::tests_apart_button(app, ui, Id::new("group-tests"), next());
     }
     if icon_button(ui, Id::new("group-refresh"), next(), Icon::ArrowClockwise, &app.tip(l("Refresh", "刷新"), "git.refresh"), true, false).clicked {
         app.refresh_group_changes(folder);

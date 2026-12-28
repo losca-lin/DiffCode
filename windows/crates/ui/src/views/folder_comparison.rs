@@ -241,7 +241,16 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     let list_id = ids::list();
     let memory = list_id.with("folders");
     let key = ListingKey {
-        parts: vec![ListingPart { project: 0, version: folders.outcome.version(), staging: false, title: String::new(), collapsed: folders.collapsed.clone(), from: String::new(), only_conflicts: false }],
+        parts: vec![ListingPart {
+            project: 0,
+            version: folders.outcome.version(),
+            staging: false,
+            title: String::new(),
+            collapsed: folders.collapsed.clone(),
+            from: String::new(),
+            only_conflicts: false,
+            tests_apart: false,
+        }],
         flat: app.settings.flat_list,
         filter: folders.filter.text.clone(),
         folded: HashSet::new(),
@@ -283,7 +292,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
         if key == Key::Escape {
             handled = app.folders.as_mut().is_some_and(|f| !f.filter.text.is_empty() && { f.filter.set_text(""); true });
         } else if let Some(folders) = app.folders.as_mut() {
-            match tree_key(key, index.map(|i| &rows[i]), rows, &mut folders.collapsed) {
+            match tree_key(key, index.map(|i| &rows[i]), rows, |row| toggle_collapsed(&mut folders.collapsed, row)) {
                 Some(TreeKey::Select(row)) => {
                     folders.picked = HashSet::from([row.clone()]);
                     picked = Some(Some(row));

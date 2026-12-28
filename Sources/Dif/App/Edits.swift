@@ -50,7 +50,7 @@ extension AppStore {
     func selectedChanges(in project: Project) -> [FileChange] {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
-        return ChangeTree.files(for: ids, in: visibleChanges(in: project))
+        return ChangeTree.files(for: ids, in: visibleChanges(in: project), testsApart: project.changesTests.isOn)
     }
 
     /// Whether Rollback has anything to act on in the selection: asked each time its button is drawn.
@@ -58,7 +58,7 @@ extension AppStore {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
         guard !ids.isEmpty else { return false }
-        let rows = ChangeTree.RowSet(ids)
+        let rows = ChangeTree.RowSet(ids, testsApart: project.changesTests.isOn)
         return visibleChanges(in: project).contains { Self.canRollback($0) && rows.holds($0) }
     }
 
@@ -67,7 +67,7 @@ extension AppStore {
         if project.selectedChangeIDs.count > 1, project.selectedChangeIDs.contains(row.id) {
             return selectedChanges(in: project)
         }
-        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project))
+        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project), testsApart: project.changesTests.isOn)
     }
 
     /// The local change the viewer is showing, if that is what it shows.
@@ -778,8 +778,7 @@ extension AppStore {
     private func moveSelection(awayFrom leaving: [FileChange], in project: Project) {
         let gone = Set(leaving.map { ChangeRow.fileID($0) })
         guard !gone.isEmpty else { return }
-        let ordered = ChangeTree.orderedFiles(from: project.listedFrom, changes: project.shown, flat: settings.flatList,
-                                              filter: project.filter, splitUnversioned: true).map { ChangeRow.fileID($0) }
+        let ordered = project.changesInOrder(flat: settings.flatList).map { ChangeRow.fileID($0) }
         defer { project.selectedChangeIDs = project.selectedChangeID.map { [$0] } ?? [] }
         guard let current = project.selectedChangeID, gone.contains(current) || !current.hasPrefix("f:"),
               let last = ordered.lastIndex(where: gone.contains) else { return }

@@ -29,6 +29,7 @@ struct ProjectPanel: View {
     private var tabs: some View {
         ViewThatFits(in: .horizontal) {
             tabRow(buttons: .all)
+            tabRow(buttons: .most)
             tabRow(buttons: .refresh)
             tabRow(buttons: .none)
         }
@@ -41,12 +42,14 @@ struct ProjectPanel: View {
         .background { if store.isAtTop(.list) { WindowDragArea() } }
     }
 
-    private enum RowButtons { case all, refresh, none }
+    /// `most`: all but the stashes', so that one more button, the tests', costs no other its place.
+    private enum RowButtons { case all, most, refresh, none }
 
     private func tabRow(buttons: RowButtons) -> some View {
         // Three tabs stand closer, so that the buttons still fit beside them in a list of the usual width.
         let three = store.settings.treeInList
         let files = store.showsFilesTab(project)
+        let most = buttons == .all || buttons == .most
         return HStack(spacing: three ? 2 : 4) {
             TabButton(title: L("Changes", "变更"), count: project.comparison != nil ? project.compareChanges.count : project.listedFiles.count,
                       shortcut: store.shortcutLabel("view.changes"), isSelected: project.tab == .changes && !files, tight: three) {
@@ -61,7 +64,7 @@ struct ProjectPanel: View {
                 }
             }
             Spacer(minLength: 0)
-            if buttons == .all, project.tab == .changes, !files, project.comparison == nil {
+            if most, project.tab == .changes, !files, project.comparison == nil {
                 let canRollback = store.canRollbackSelection(in: project)
                 IconButton(symbol: "arrow.uturn.backward", help: store.tip(L("Rollback…", "回滚…"), "git.rollback"), size: 11.5) {
                     store.rollback(store.selectedChanges(in: project).filter(AppStore.canRollback), in: project)
@@ -90,7 +93,10 @@ struct ProjectPanel: View {
             if buttons == .all, project.tab == .changes, !files {
                 IconButton(symbol: "tray.full", help: L("Stashes…", "Stash 列表…"), size: 11.5) { store.showStashes() }
             }
-            if buttons == .all, !files {
+            if most, !files, project.showsMixedTests, project.tab == .changes || store.settings.logDetails != .message {
+                TestsApartButton()
+            }
+            if most, !files {
                 IconButton(symbol: store.settings.flatList ? "list.bullet" : "list.bullet.indent",
                            help: L("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), size: 12) {
                     store.settings.flatList.toggle()
@@ -102,6 +108,18 @@ struct ProjectPanel: View {
                 LayoutSwitches()
             }
         }
+    }
+}
+
+/// Sets the tests of the lists apart, or puts them back among the other files: beside a list that has both.
+struct TestsApartButton: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let isOn = store.settings.testsApart
+        IconButton(symbol: "testtube.2", help: isOn ? L("Put the tests back among the other files", "测试代码放回其他文件之间")
+                                                    : L("Group the tests separately, folded", "测试代码单独分组并折叠"),
+                   isActive: isOn, size: 11.5) { store.toggleTestsApart() }
     }
 }
 
@@ -150,12 +168,13 @@ struct ChangesList: View {
     @State private var kept = Kept<ListingKey, ChangeListing>()
 
     var body: some View {
-        let key = ListingKey(parts: [project.changesPart], flat: store.settings.flatList, filter: project.filter)
+        let part = project.changesPart
+        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.filter)
         let from = project.listedFrom
         let listing = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.shown, flat: key.flat, collapsed: project.collapsed, filter: key.filter,
-                                                splitUnversioned: true),
-                          files: [FilesByPlace(changes: project.shown, filter: key.filter, split: true, from: from)])
+            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.shown, flat: key.flat, collapsed: part.collapsed, filter: key.filter,
+                                                splitUnversioned: true, testsApart: part.testsApart),
+                          files: [FilesByPlace(changes: project.shown, filter: key.filter, split: true, from: from, testsApart: part.testsApart)])
         }
         let rows = listing.rows
         // Read here, so that a tick changing draws the rows again: each works its own out when it comes on screen.
@@ -227,7 +246,7 @@ struct ChangesList: View {
 
     private func toggle(_ row: ChangeRow) {
         guard row.file == nil else { return }
-        if project.collapsed.contains(row.id) { project.collapsed.remove(row.id) } else { project.collapsed.insert(row.id) }
+        project.fold(row.id, row.isExpanded, in: \.collapsed, filter: project.filter)
     }
 
     /// A row's tick: a file's own, or for a folder or group whether all, some or none of the files under it go in.
@@ -237,7 +256,7 @@ struct ChangesList: View {
     }
 
     private func toggleInclusion(_ row: ChangeRow) {
-        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project))
+        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project), testsApart: project.changesTests.isOn)
         guard !files.isEmpty else { return }
         // A partly ticked file or folder becomes wholly ticked, as a mixed checkbox does.
         project.setIncluded(!files.allSatisfy { project.inclusion($0) == .on }, files)
@@ -248,14 +267,14 @@ struct ChangesList: View {
         case 123: // ← collapse, or move to the parent row
             guard let row else { return true }
             if row.file == nil, row.isExpanded {
-                project.collapsed.insert(row.id)
+                toggle(row)
             } else if let index = rows.firstIndex(where: { $0.id == row.id }),
                       let parent = rows[..<index].last(where: { $0.depth < row.depth }) {
                 project.selectedChangeID = parent.id
             }
             return true
         case 124: // → expand
-            if let row, row.file == nil, !row.isExpanded { project.collapsed.remove(row.id) }
+            if let row, !row.isExpanded { toggle(row) }
             return true
         case 36, 76: // ↩
             if let row, row.file == nil { toggle(row) } else { store.focusViewer() }
@@ -370,7 +389,7 @@ struct ChangesList: View {
             addIgnoreItems(row, to: menu)
             addPatchItems(row, to: menu)
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
-            menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.collapsed.removeAll() })
+            menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.unfoldAll(in: \.collapsed) })
             if let folder = row.folder, let only = store.onlyFolderItem(folder, in: project) {
                 menu.addItem(.separator())
                 menu.addItem(only)
@@ -666,11 +685,12 @@ struct ComparisonList: View {
     @State private var kept = Kept<ListingKey, ChangeListing>()
 
     var body: some View {
-        let key = ListingKey(parts: [project.comparePart], flat: store.settings.flatList, filter: project.filter)
+        let part = project.comparePart
+        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.filter)
         let from = project.comparedFrom, leftOut = project.compareLeftOut.count
         let rows = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.compareChanges, flat: key.flat, collapsed: project.compareCollapsed,
-                                                filter: key.filter, splitUnversioned: true))
+            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.compareChanges, flat: key.flat, collapsed: part.collapsed,
+                                                filter: key.filter, splitUnversioned: true, testsApart: part.testsApart))
         }.rows
         VStack(spacing: 0) {
             if let comparison = project.comparison {
@@ -728,7 +748,7 @@ struct ComparisonList: View {
 
     private func toggle(_ row: ChangeRow) {
         guard row.file == nil else { return }
-        if project.compareCollapsed.contains(row.id) { project.compareCollapsed.remove(row.id) } else { project.compareCollapsed.insert(row.id) }
+        project.fold(row.id, row.isExpanded, in: \.compareCollapsed, filter: project.filter)
     }
 
     private func handleKey(_ event: NSEvent, _ row: ChangeRow?, _ rows: [ChangeRow]) -> Bool {
@@ -736,14 +756,14 @@ struct ComparisonList: View {
         case 123: // ← collapse, or move to the parent row
             guard let row else { return true }
             if row.file == nil, row.isExpanded {
-                project.compareCollapsed.insert(row.id)
+                toggle(row)
             } else if let index = rows.firstIndex(where: { $0.id == row.id }),
                       let parent = rows[..<index].last(where: { $0.depth < row.depth }) {
                 project.compareSelectedID = parent.id
             }
             return true
         case 124: // → expand
-            if let row, row.file == nil, !row.isExpanded { project.compareCollapsed.remove(row.id) }
+            if let row, !row.isExpanded { toggle(row) }
             return true
         case 36, 76: // ↩
             if let row, row.file == nil { toggle(row) } else { store.focusViewer() }
@@ -760,7 +780,7 @@ struct ComparisonList: View {
         let menu = NSMenu()
         guard let file = row.file else {
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
-            menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.compareCollapsed.removeAll() })
+            menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.unfoldAll(in: \.compareCollapsed) })
             return menu
         }
         menu.addItem(ClosureMenuItem(L("Show Diff", "查看差异")) {
@@ -1823,8 +1843,8 @@ private struct CommitDetail: View {
         let part = project.commitPart
         let key = ListingKey(parts: [part], flat: store.settings.flatList)
         let rows = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: part.from, changes: project.commitFiles, flat: key.flat, collapsed: project.commitCollapsed,
-                                                filter: "", splitUnversioned: false))
+            ChangeListing(rows: ChangeTree.rows(from: part.from, changes: project.commitFiles, flat: key.flat, collapsed: part.collapsed,
+                                                filter: "", splitUnversioned: false, testsApart: part.testsApart))
         }.rows
         let shows = store.settings.logDetails
         VStack(spacing: 0) {
@@ -1958,7 +1978,7 @@ private struct CommitDetail: View {
 
     private func toggle(_ row: ChangeRow) {
         guard row.file == nil else { return }
-        if project.commitCollapsed.contains(row.id) { project.commitCollapsed.remove(row.id) } else { project.commitCollapsed.insert(row.id) }
+        project.fold(row.id, row.isExpanded, in: \.commitCollapsed)
     }
 }
 

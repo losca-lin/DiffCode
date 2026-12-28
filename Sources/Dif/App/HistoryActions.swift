@@ -297,7 +297,7 @@ extension AppStore {
         project.compareCounts = nil
         project.clearCompared()
         project.compareSelectedID = nil
-        project.compareCollapsed = []
+        project.compareCollapsed = ChangeTree.testHeaders
         project.compareError = nil
         project.browsedPath = nil
         project.tab = .changes
@@ -410,9 +410,7 @@ extension AppStore {
                 return
             }
         }
-        let ordered = ChangeTree.orderedFiles(from: project.comparedFrom, changes: project.compareChanges, flat: settings.flatList,
-                                              filter: project.filter, splitUnversioned: true)
-        if let first = ordered.first {
+        if let first = project.comparedInOrder(flat: settings.flatList).first {
             project.compareSelectedID = ChangeRow.fileID(first)
             showCompared(first, with: comparison, in: project)
         } else if !project.isLoadingCompare {

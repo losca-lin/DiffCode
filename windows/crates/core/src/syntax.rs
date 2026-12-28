@@ -206,9 +206,12 @@ language!(
         })
 );
 
-language!(
-    JAVASCRIPT,
-    LanguageSpec::new("JavaScript", Family::CLike)
+language!(JAVASCRIPT, script("JavaScript"));
+// HarmonyOS's TypeScript: a page or component is a `struct` (#209).
+language!(ARKTS, script("ArkTS").keywords("struct"));
+
+fn script(name: &'static str) -> LanguageSpec {
+    LanguageSpec::new(name, Family::CLike)
         .keywords(
             "abstract any as async await boolean break case catch class const constructor continue debugger declare \
              default delete do else enum export extends false finally for from function get if implements import in \
@@ -223,7 +226,7 @@ language!(
             s.multiline_quotes = vec![b'`'];
             s.annotations = true;
         })
-);
+}
 
 language!(
     PYTHON,
@@ -509,6 +512,7 @@ fn by_extension(ext: &str) -> Option<&'static LanguageSpec> {
         "java" | "aidl" => &JAVA,
         "swift" => &SWIFT,
         "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "vue" | "svelte" => &JAVASCRIPT,
+        "ets" => &ARKTS,
         "py" | "pyi" | "pyw" | "bzl" | "bazel" => &PYTHON,
         "go" => &GO,
         "rs" => &RUST,
@@ -1457,6 +1461,17 @@ mod tests {
         assert_eq!(detect("Dockerfile.dev").name, "Shell");
         assert_eq!(detect("setup.ps1").name, "PowerShell");
         assert_eq!(detect("README").name, "Text");
+        assert_eq!((detect("pages/Index.ets").name, detect("Index.ts").name), ("ArkTS", "JavaScript"));
+    }
+
+    /// A HarmonyOS page (#209): TypeScript, but for the `struct`.
+    #[test]
+    fn arkts() {
+        let k = kinds("@Component struct Index { @State n: number = 0; build() { Text('a') } }", &ARKTS);
+        assert_eq!(k[0], ("@Component".into(), TokenKind::Annotation));
+        assert_eq!(k[1], ("struct".into(), TokenKind::Keyword));
+        assert!(k.contains(&("'a'".into(), TokenKind::String)) && k.contains(&("0".into(), TokenKind::Number)), "{k:?}");
+        assert!(!kinds("struct", &JAVASCRIPT).contains(&("struct".into(), TokenKind::Keyword)), "a name there");
     }
 
     #[test]

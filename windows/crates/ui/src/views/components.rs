@@ -604,7 +604,7 @@ fn file_glyph(path: &str) -> (Glyph, u32) {
         "properties" | "toml" | "ini" | "cfg" | "conf" => (Icon(self::Icon::Settings), 0x8C93A1),
         "md" | "txt" => (Icon(self::Icon::DocumentText), if ext == "md" { 0x4C9FE8 } else { 0x8C93A1 }),
         "js" | "jsx" | "mjs" | "cjs" => (Letter("J"), 0xE2C12E),
-        "ts" | "tsx" => (Letter("T"), 0x3D8FD9),
+        "ts" | "tsx" | "ets" => (Letter("T"), 0x3D8FD9),
         "py" => (Letter("P"), 0x4B8BBE),
         "go" => (Letter("G"), 0x2AB3CF),
         "rs" => (Letter("R"), 0xD9773A),

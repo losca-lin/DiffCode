@@ -1,5 +1,5 @@
 ﻿; The Windows installer, built with Inno Setup 6 by .github/workflows/windows.yml:
-;   ISCC /DAppVersion=0.69.0 /DAppBuild=131 windows\installer\DiffCode.iss
+;   ISCC /DAppVersion=0.70.0 /DAppBuild=132 windows\installer\DiffCode.iss
 ; after, in windows\, `cargo build -p diffcode --release` and `python installer\notices.py target\THIRD-PARTY-NOTICES.txt`.
 ;
 ; It installs for the current user (no administrator prompt) into %LOCALAPPDATA%\Programs\DiffCode, with a Start
@@ -21,7 +21,7 @@
 ; The files whose Open with lists DiffCode, by extension: every language it colours (crates/core/src/syntax.rs, whose
 ; tests compare the two), then other text and code.
 #define FileTypes ""
-#define FileTypes FileTypes + "kt kts java aidl swift js jsx ts tsx mjs cjs mts cts vue svelte py pyi pyw bzl bazel go rs "
+#define FileTypes FileTypes + "kt kts java aidl swift js jsx ts tsx mjs cjs mts cts ets vue svelte py pyi pyw bzl bazel go rs "
 #define FileTypes FileTypes + "c h cc cpp cxx hpp hh hxx m mm inl metal glsl vert frag hlsl cs dart gradle groovy rb podspec "
 #define FileTypes FileTypes + "gemspec rake php sh bash zsh fish command ps1 psm1 psd1 bat cmd sql css scss less sass lua proto "
 #define FileTypes FileTypes + "json json5 jsonc webmanifest map arb cmake xml html htm xhtml svg plist storyboard xib iml xsd "

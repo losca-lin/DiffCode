@@ -229,7 +229,7 @@ fi
 # Some kinds of text macOS knows only once Xcode is there, and gives to TextEdit then. They are described here in Xcode's
 # words, for a Mac without it, and not claimed by extension, which would take them from TextEdit. So is Markdown, which
 # macOS 15 does not know.
-BY_EXTENSION="ts jsx cjs cts vue svelte kt kts aidl gradle groovy go rs cs dart lua bzl bazel pyi pyw podspec gemspec rake fish \
+BY_EXTENSION="ts jsx cjs cts ets vue svelte kt kts aidl gradle groovy go rs cs dart lua bzl bazel pyi pyw podspec gemspec rake fish \
 ps1 psm1 psd1 bat cmd metal glsl vert frag scss less sass json5 jsonc webmanifest map arb cmake plist storyboard xib iml \
 xsd xsl xslt pom csproj jsp xaml vcxproj props targets resx manifest properties conf env pro gitconfig editorconfig lock \
 mdx mdown mkd mkdn rst adoc tex scala clj ex exs erl hs jl tf hcl graphql nix zig asm"

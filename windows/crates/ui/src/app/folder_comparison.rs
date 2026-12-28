@@ -314,7 +314,7 @@ impl App {
         let Some(target) = self.folder_step_target(delta) else { return false };
         let Some(folders) = self.folders.as_mut() else { return false };
         // Its folder or its group may be folded away.
-        for id in change_tree::ancestors(&target.path, &folders.collapsed) {
+        for id in change_tree::ancestors(&target.path, &folders.collapsed, false) {
             folders.collapsed.remove(&id);
         }
         folders.select(Some(ChangeRow::change_id(&target)));

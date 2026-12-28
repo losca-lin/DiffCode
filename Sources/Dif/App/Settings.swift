@@ -173,6 +173,8 @@ final class Settings {
     var foldUnchanged: Bool
     var foldContext: Int
     var flatList: Bool
+    /// The tests of a list of files under a header of their own (`TestsApart`).
+    var testsApart: Bool
     var sidebarWidth: Double
     var listWidth: Double
     var terminalHeight: Double
@@ -357,6 +359,7 @@ final class Settings {
         foldContext = min(Self.foldContextRange.upperBound,
                           max(Self.foldContextRange.lowerBound, defaults.object(forKey: "foldContext") as? Int ?? 3))
         flatList = defaults.bool(forKey: "flatList")
+        testsApart = defaults.bool(forKey: "testsApart")
         let sidebar = defaults.object(forKey: "sidebarWidth") as? Double ?? 240
         sidebarWidth = min(Self.sidebarRange.upperBound, max(Self.sidebarRange.lowerBound, sidebar))
         listWidth = defaults.object(forKey: "listWidth") as? Double ?? 300
@@ -455,6 +458,7 @@ final class Settings {
         defaults.set(foldUnchanged, forKey: "foldUnchanged")
         defaults.set(foldContext, forKey: "foldContext")
         defaults.set(flatList, forKey: "flatList")
+        defaults.set(testsApart, forKey: "testsApart")
         defaults.set(sidebarWidth, forKey: "sidebarWidth")
         defaults.set(listWidth, forKey: "listWidth")
         defaults.set(terminalHeight, forKey: "terminalHeight")

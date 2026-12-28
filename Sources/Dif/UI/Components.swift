@@ -1026,7 +1026,7 @@ struct FileIcon: View {
         "json": ("curlybraces", 0xD9A520), "yaml": ("list.bullet.indent", 0xC9566B), "yml": ("list.bullet.indent", 0xC9566B),
         "gradle": ("gearshape.fill", 0x3BA99C), "properties": ("gearshape.fill", 0x8C93A1), "toml": ("gearshape.fill", 0x8C93A1),
         "md": ("text.alignleft", 0x4C9FE8), "txt": ("text.alignleft", 0x8C93A1),
-        "js": ("j.square.fill", 0xE2C12E), "ts": ("t.square.fill", 0x3D8FD9), "tsx": ("t.square.fill", 0x3D8FD9), "jsx": ("j.square.fill", 0xE2C12E),
+        "js": ("j.square.fill", 0xE2C12E), "ts": ("t.square.fill", 0x3D8FD9), "tsx": ("t.square.fill", 0x3D8FD9), "ets": ("t.square.fill", 0x3D8FD9), "jsx": ("j.square.fill", 0xE2C12E),
         "py": ("p.square.fill", 0x4B8BBE), "go": ("g.square.fill", 0x2AB3CF), "rs": ("r.square.fill", 0xD9773A),
         "c": ("c.square.fill", 0x5A8FD6), "h": ("h.square.fill", 0x8D6FD1), "cpp": ("c.square.fill", 0x5A8FD6), "cc": ("c.square.fill", 0x5A8FD6),
         "m": ("m.square.fill", 0x5A8FD6), "mm": ("m.square.fill", 0x5A8FD6), "dart": ("d.square.fill", 0x2CB7F6),

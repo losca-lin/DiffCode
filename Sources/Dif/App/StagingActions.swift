@@ -62,17 +62,19 @@ extension AppStore {
         guard project.browsedPath == nil, let current = project.selectedChangeID, let stage = leaving.first?.stage else { return }
         let gone = Set(leaving.map { ChangeRow.fileID($0) })
         // A folder's row goes with the last file under it.
-        let own = ChangeTree.files(for: [current], in: visibleChanges(in: project))
+        let tests = project.changesTests
+        let own = ChangeTree.files(for: [current], in: visibleChanges(in: project), testsApart: tests.isOn)
         guard !own.isEmpty, own.allSatisfy({ gone.contains(ChangeRow.fileID($0)) }) else { return }
-        func listed(folded: Set<String>) -> [String] {
+        func listed(folded: Set<String>) -> [FileChange] {
             ChangeTree.rows(from: project.listedFrom, changes: project.shown, flat: settings.flatList, collapsed: folded,
-                            filter: project.filter, splitUnversioned: true)
-                .compactMap(\.file).filter { $0.stage == stage }.map { ChangeRow.fileID($0) }
+                            filter: project.filter, splitUnversioned: true, testsApart: tests.isOn)
+                .compactMap(\.file).filter { $0.stage == stage }
         }
-        let all = listed(folded: []), onScreen = Set(listed(folded: project.collapsed))
+        let all = listed(folded: []).filter { !tests.hides($0) || gone.contains(ChangeRow.fileID($0)) }.map { ChangeRow.fileID($0) }
+        let onScreen = Set(listed(folded: tests.collapsed).map { ChangeRow.fileID($0) })
         guard let last = all.lastIndex(where: gone.contains) else { return }
         let order = (all[(last + 1)...] + all[..<last].reversed()).filter { !gone.contains($0) }
-        // One in a folded folder only when no other is left.
+        // One in a folded folder only when no other is left, and no test folded away.
         guard let next = order.first(where: onScreen.contains) ?? order.first else { return }
         project.selectedChangeIDs = [next]
         project.selectedChangeID = next

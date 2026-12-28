@@ -340,6 +340,7 @@ pub fn default_commands(app: &App) -> Vec<Command> {
             a.settings.flat_list = !a.settings.flat_list;
             a.settings.save();
         }),
+        Command::new("view.testsApart", l("Group Tests Separately", "测试代码单独分组"), Icon::Beaker, View, |a| a.toggle_tests_apart()),
         // The projects' list (#132), as its header's buttons do; during a search, what the search found.
         Command::new("projects.expandAll", l("Expand All Projects", "全部展开项目"), Icon::ArrowExpandAll, View, |a| a.expand_all_projects()),
         Command::new("projects.collapseAll", l("Collapse All Projects", "全部折叠项目"), Icon::ArrowCollapseAll, View, |a| a.collapse_all_projects()),

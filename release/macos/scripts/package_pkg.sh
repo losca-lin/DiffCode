@@ -112,6 +112,8 @@ version="$(parse_project_version)"
 [[ -n "$version" ]] || fail "cannot parse MARKETING_VERSION from release/version.env"
 bundle_id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_dist_path/Contents/Info.plist" 2>/dev/null || true)"
 [[ -n "$bundle_id" ]] || fail "cannot parse bundle identifier from app Info.plist"
+min_macos="$(/usr/bin/plutil -extract LSMinimumSystemVersion raw -o - "$app_dist_path/Contents/Info.plist" 2>/dev/null || true)"
+[[ -n "$min_macos" ]] || fail "cannot parse LSMinimumSystemVersion from app Info.plist"
 
 pkg_path="$DIST_DIR/${APP_NAME}-${version}.pkg"
 unsigned_pkg_path="$DIST_DIR/${APP_NAME}-${version}-unsigned.pkg"
@@ -151,12 +153,15 @@ fi
 print_step "Verified component entry has BundleIsRelocatable=false: $main_bundle_path"
 
 print_step "Building signed installer package"
+# 不写压缩方式，pkgbuild 就用 10.5 时代的那种。应用反正要 macOS 14 以上，用新的：7.2 MB 的安装包变成 4.7 MB。
 pkgbuild \
   --root "$stage_root" \
   --identifier "$bundle_id" \
   --version "$version" \
   --install-location "$PKG_INSTALL_LOCATION" \
   --component-plist "$component_plist" \
+  --compression latest \
+  --min-os-version "$min_macos" \
   "$unsigned_pkg_path"
 
 print_step "Inspecting unsigned package internals"

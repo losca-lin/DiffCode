@@ -484,6 +484,8 @@ pub struct Settings {
     pub fold_context: usize,
     pub ignore_whitespace: bool,
     pub flat_list: bool,
+    /// The tests of a list of files under a header of their own (`TestsApart`).
+    pub tests_apart: bool,
     /// The floor plan the window is laid out by (#43), and the lengths of its parts as dragged (unscaled).
     pub layout: Preset,
     pub sizes: Sizes,
@@ -759,6 +761,7 @@ impl Default for Settings {
             fold_context: 3,
             ignore_whitespace: false,
             flat_list: false,
+            tests_apart: false,
             layout: Preset::Standard,
             sizes: Sizes::default(),
             sidebar_visible: true,
@@ -995,6 +998,7 @@ impl Settings {
         }
         s.ignore_whitespace = b("ignoreWhitespace").unwrap_or(false);
         s.flat_list = b("flatList").unwrap_or(false);
+        s.tests_apart = b("testsApart").unwrap_or(false);
         for key in SizeKey::ALL {
             if let Some(v) = f(key.name()) {
                 let (lo, hi) = key.range();
@@ -1164,6 +1168,7 @@ impl Settings {
         put("foldContext", self.fold_context.to_string());
         put("ignoreWhitespace", self.ignore_whitespace.to_string());
         put("flatList", self.flat_list.to_string());
+        put("testsApart", self.tests_apart.to_string());
         put("layout", self.layout.key().to_string());
         for key in SizeKey::ALL {
             put(key.name(), self.sizes.get(key).to_string());

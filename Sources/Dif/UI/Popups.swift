@@ -1056,10 +1056,7 @@ struct SettingsView: View {
                 }
                 .padding(10)
                 .frame(width: UI.s(Self.sidebarWidth), alignment: .topLeading)
-                ScrollView {
-                    pages
-                }
-                .scrollBounceBehavior(.basedOnSize)
+                KeptPages(pages: Section.allCases.filter(visited.contains), shown: section) { page($0) }
                 // No least height: in a short window the panel gets shorter and the rows scroll, rather than run off
                 // the bottom.
                 .frame(idealHeight: UI.s(496), maxHeight: UI.s(496))
@@ -1100,24 +1097,6 @@ struct SettingsView: View {
     }
 
     private static let sidebarWidth: CGFloat = 150
-
-    /// The group picked, over the others laid out unseen: the panel keeps the height of the tallest, whichever shows.
-    /// Keep each page's identity stable across section switches so AppKit pickers are not torn down and rebuilt.
-    private var pages: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(Section.allCases, id: \.self) { item in
-                if visited.contains(item) {
-                    let selected = item == section
-                    page(item)
-                        .opacity(selected ? 1 : 0)
-                        .allowsHitTesting(selected)
-                        .disabled(!selected)
-                        .accessibilityHidden(!selected)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
 
     @ViewBuilder private func page(_ section: Section) -> some View {
         switch section {
@@ -1757,6 +1736,29 @@ struct SettingsView: View {
             IconButton(symbol: "minus", help: down) { change(-1) }
             Text("\(Int(value)) pt").font(.ui(size: 12.5, design: .rounded)).frame(width: UI.s(44))
             IconButton(symbol: "plus", help: up) { change(1) }
+        }
+    }
+}
+
+/// The page picked, over the others laid out unseen, so that AppKit's pickers are not torn down and built again. Each scrolls
+/// by itself: in one scroll view they had the height of the tallest, and the place of the one scrolled last (#211).
+struct KeptPages<Page: Hashable, Content: View>: View {
+    let pages: [Page]
+    let shown: Page
+    @ViewBuilder let content: (Page) -> Content
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(pages, id: \.self) { page in
+                let isShown = page == shown
+                ScrollView { content(page).frame(maxWidth: .infinity, alignment: .topLeading) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .opacity(isShown ? 1 : 0)
+                    .allowsHitTesting(isShown)
+                    .disabled(!isShown)
+                    .accessibilityHidden(!isShown)
+                    .zIndex(isShown ? 1 : 0)
+            }
         }
     }
 }

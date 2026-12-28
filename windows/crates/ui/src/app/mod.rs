@@ -62,6 +62,7 @@ pub mod worktrees;
 pub mod terminal;
 pub mod folder_comparison;
 pub mod text_comparison;
+pub mod tests_apart;
 pub mod themes;
 pub mod update;
 pub mod three_panes;
@@ -79,6 +80,7 @@ use file_tree::TreeRow;
 use jobs::Jobs;
 use project::{Project, ProjectEvent, ProjectId, ProjectTab, WorktreesStamp};
 use settings::{Appearance, Settings};
+use tests_apart::FileList;
 use viewer::{Viewer, ViewerEvent};
 
 use crate::core::diff::{DiffRequest, Source};
@@ -859,6 +861,7 @@ impl App {
         project.shows_ignored = self.settings.show_ignored_files;
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
+        project.sets_tests_apart = self.settings.tests_apart;
         project.tracks_last_change = !self.orders_projects_by_hand();
         self.apply_display_name(&mut project);
         self.apply_own_icon(&mut project);
@@ -1471,6 +1474,7 @@ impl App {
         project.shows_ignored = self.settings.show_ignored_files;
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
+        project.sets_tests_apart = self.settings.tests_apart;
         project.tracks_last_change = !self.orders_projects_by_hand();
         project.worktree_of = Some(owner);
         project.is_derived = true;
@@ -2147,7 +2151,7 @@ impl App {
                         return;
                     }
                 }
-                let ordered = change_tree::ordered_files_from(p.listed_from(), &p.shown(), self.settings.flat_list, &p.filter.text, true);
+                let ordered = p.in_order(FileList::Changes, self.settings.flat_list);
                 if let Some(first) = ordered.first().cloned() {
                     self.project_mut(id).expect("project").selected_change_id = Some(ChangeRow::change_id(&first));
                     self.show_change(&first, id);
@@ -2279,10 +2283,8 @@ impl App {
         }
         let file_id = ChangeRow::file_id(path);
         if p.comparison.is_some() {
-            if p.compare_changes.iter().any(|c| c.path == path) {
-                for a in change_tree::ancestors(path, &p.compare_collapsed) {
-                    p.compare_collapsed.remove(&a);
-                }
+            if let Some(change) = p.compare_changes.iter().find(|c| c.path == path).cloned() {
+                p.unfold(&change, FileList::Compared);
                 p.compare_selected_id = Some(file_id);
             } else {
                 p.compare_selected_id = None;
@@ -2293,11 +2295,9 @@ impl App {
         let staged = self.viewer.request.as_ref().is_some_and(|r| r.is_staged());
         let Some(p) = self.project_mut(id) else { return };
         let found = p.listed().iter().find(|c| c.path == path && c.is_staged() == staged).or_else(|| p.listed().iter().find(|c| c.path == path));
-        if let Some(row) = found.map(ChangeRow::change_id) {
-            for a in change_tree::ancestors(path, &p.collapsed) {
-                p.collapsed.remove(&a);
-            }
-            p.selected_change_id = Some(row);
+        if let Some(change) = found.cloned() {
+            p.unfold(&change, FileList::Changes);
+            p.selected_change_id = Some(ChangeRow::change_id(&change));
         } else {
             p.selected_change_id = None;
         }
@@ -2477,16 +2477,13 @@ impl App {
         }
         match p.tab {
             ProjectTab::Changes if p.comparison.is_some() => {
-                let files = change_tree::ordered_files_from(p.compared_from(), &p.compare_changes, flat, &p.filter.text, true);
-                neighbour(&files, p.compare_selected_id.as_deref(), delta).map(FileStep::Compare)
+                neighbour(&p.in_order(FileList::Compared, flat), p.compare_selected_id.as_deref(), delta).map(FileStep::Compare)
             }
             ProjectTab::Changes => {
-                let files = change_tree::ordered_files_from(p.listed_from(), &p.shown(), flat, &p.filter.text, true);
-                neighbour(&files, p.selected_change_id.as_deref(), delta).map(FileStep::Changes)
+                neighbour(&p.in_order(FileList::Changes, flat), p.selected_change_id.as_deref(), delta).map(FileStep::Changes)
             }
             ProjectTab::Log => {
-                let files = change_tree::ordered_files_from(p.commit_files_from(), &p.commit_files, flat, "", false);
-                neighbour(&files, p.selected_commit_file_id.as_deref(), delta).map(FileStep::Log)
+                neighbour(&p.in_order(FileList::Commit, flat), p.selected_commit_file_id.as_deref(), delta).map(FileStep::Log)
             }
         }
     }
@@ -2525,26 +2522,20 @@ impl App {
             }
             FileStep::Compare(target) => {
                 let p = self.project_mut(id).expect("project");
-                for a in change_tree::ancestors(&target.path, &p.compare_collapsed) {
-                    p.compare_collapsed.remove(&a);
-                }
+                p.unfold(&target, FileList::Compared);
                 p.compare_selected_id = Some(ChangeRow::change_id(&target));
                 self.compare_selection_changed(id);
             }
             FileStep::Changes(target) => {
                 let p = self.project_mut(id).expect("project");
-                for a in change_tree::ancestors(&target.path, &p.collapsed) {
-                    p.collapsed.remove(&a);
-                }
+                p.unfold(&target, FileList::Changes);
                 p.selected_change_id = Some(ChangeRow::change_id(&target));
                 p.selected_change_ids = [ChangeRow::change_id(&target)].into_iter().collect();
                 self.change_selection_changed(id);
             }
             FileStep::Log(target) => {
                 let p = self.project_mut(id).expect("project");
-                for a in change_tree::ancestors(&target.path, &p.commit_collapsed) {
-                    p.commit_collapsed.remove(&a);
-                }
+                p.unfold(&target, FileList::Commit);
                 p.selected_commit_file_id = Some(ChangeRow::change_id(&target));
                 self.commit_file_selection_changed(id);
             }

@@ -138,7 +138,7 @@ extension LanguageSpec {
     /// The language a code fence names (`swift`, `js`, `c++`…), by the names people write there.
     static func named(_ name: String) -> LanguageSpec {
         let aliases: [String: String] = [
-            "javascript": "js", "typescript": "ts", "node": "js", "python": "py", "python3": "py", "kotlin": "kt", "rust": "rs",
+            "javascript": "js", "typescript": "ts", "arkts": "ets", "node": "js", "python": "py", "python3": "py", "kotlin": "kt", "rust": "rs",
             "ruby": "rb", "shell": "sh", "bash": "sh", "zsh": "sh", "console": "sh", "terminal": "sh", "shellscript": "sh",
             "c++": "cpp", "cxx": "cpp", "objective-c": "m", "objc": "m", "objectivec": "m", "csharp": "cs", "c#": "cs",
             "golang": "go", "yml": "yaml", "jsonc": "json", "html": "html", "markdown": "md", "protobuf": "proto",

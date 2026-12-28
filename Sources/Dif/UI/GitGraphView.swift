@@ -658,7 +658,8 @@ private struct CommitDetailsPane: View {
         .padding(.horizontal, 12)
         .frame(height: UI.s(26))
         if let details {
-            let rows = ChangeTree.rows(changes: details.files, flat: true, collapsed: [], filter: "", splitUnversioned: false)
+            let rows = ChangeTree.rows(changes: details.files, flat: true, collapsed: model.testsFolded ? ChangeTree.testHeaders : [], filter: "",
+                                       splitUnversioned: false, testsApart: store.settings.testsApart && details.mixesTests)
             // Docked, the file whose diff is on screen beside them (#179).
             let onScreen = docked ? store.currentProject.flatMap { store.fileOnScreen(of: commit, in: $0) } : nil
             KeyboardList(rows: rows,
@@ -672,8 +673,9 @@ private struct CommitDetailsPane: View {
                              store.leaveGraph()
                              return true
                          }) { row, _, _ in
-                ChangeRowView(row: row, directoriesFrom: "") {}
-                    .help(docked ? L("Show the diff", "查看差异") : L("Show the diff in the Log", "在「历史」中查看差异"))
+                // The only row that folds is the header of the tests.
+                ChangeRowView(row: row, directoriesFrom: "") { model.testsFolded.toggle() }
+                    .help(row.file == nil ? "" : docked ? L("Show the diff", "查看差异") : L("Show the diff in the Log", "在「历史」中查看差异"))
             }
         } else {
             ProgressView().controlSize(.small).scaleEffect(0.6).frame(maxWidth: .infinity, maxHeight: .infinity)
