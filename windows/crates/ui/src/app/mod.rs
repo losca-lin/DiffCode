@@ -3724,7 +3724,7 @@ impl Program for App {
     fn least_size(&self) -> (i32, i32) {
         // The main window's top bar holds the tabs, the list's buttons, the Maven and terminal switches and the layout
         // button; narrower than this they were drawn over each other. The window stops there instead.
-        if self.file_window.is_some() { file_window::LEAST_SIZE } else { (1020, 560) }
+        if self.file_window.is_some() { file_window::LEAST_SIZE } else { (1280, 700) }
     }
 
     fn window_opened(&mut self, size: (i32, i32)) {
