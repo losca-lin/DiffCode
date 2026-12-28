@@ -51,7 +51,7 @@ final class OnlyConflictsTests: XCTestCase {
     /// The paths of the rows, in their order, as the list has them.
     @MainActor private func rows(_ store: AppStore, _ project: Project) -> [String] {
         ChangeTree.rows(from: project.listedFrom, changes: project.shown, flat: store.settings.flatList, collapsed: project.collapsed,
-                        filter: project.filter, splitUnversioned: true).compactMap { $0.file?.path }
+                        filter: project.fileFilter, splitUnversioned: true).compactMap { $0.file?.path }
     }
 
     @MainActor private func picked(_ project: Project) -> String? { project.selectedChangeID.map { ChangeRow.path(ofFileID: $0) } }

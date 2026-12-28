@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::app::file_filter::FileFilter;
 use crate::app::file_tree::TreeRow;
 use crate::app::listing::{Listing, ListingKey};
 use crate::app::project::Project;
@@ -909,6 +910,50 @@ pub fn filter_field_with(
     placeholder: &str,
     icon_kind: Icon,
 ) -> FieldOutcome {
+    filter_field_in(ui, platform, id, rect, field, placeholder, icon_kind, 0.0)
+}
+
+/// `filter_field` over a list of files, where a regular expression can be typed too (#213): ".*" at its end turns that on
+/// and off, for every such list.
+pub fn file_filter_field(ui: &mut Ui, platform: &mut dyn Platform, id: Id, rect: Rect, field: &mut TextField, is_pattern: bool) -> (FieldOutcome, bool) {
+    let t = ui.theme;
+    let button = Rect::new(rect.right() - t.s(24.0), rect.center().y - t.s(9.0), t.s(20.0), t.s(18.0));
+    let is_broken = FileFilter::new(&field.text, is_pattern).is_broken();
+    field.color = is_broken.then_some(t.removed);
+    let outcome = filter_field_in(ui, platform, id, rect, field, &l("Filter files", "筛选文件"), Icon::Filter, t.s(20.0));
+    let r = ui.interact(id.with("pattern"), button);
+    if is_pattern {
+        ui.round(button, t.s(5.0), t.selection);
+    } else if r.hovered {
+        ui.round(button, t.s(5.0), t.text3.alpha(0.15));
+    }
+    ui.label_with(button, ".*", t.font_w(12.0, Weight::Semibold), if is_pattern { t.accent } else { t.text3 }, Align::Center, Overflow::Clip);
+    ui.tooltip(&r, &if is_broken { broken_pattern() } else { l("Regular expression", "正则表达式") });
+    (outcome, r.clicked)
+}
+
+fn broken_pattern() -> String {
+    l("Not a valid regular expression", "正则表达式有误")
+}
+
+/// Nothing in a list of files passes what is typed over it.
+pub fn no_file_matches(ui: &mut Ui, rect: Rect, filter: &FileFilter) {
+    let title = if filter.is_broken() { broken_pattern() } else { l("No files match", "没有匹配的文件") };
+    empty_state(ui, rect, Icon::Filter, &title, "");
+}
+
+/// `room`: left free at the end, for a button.
+#[allow(clippy::too_many_arguments)]
+fn filter_field_in(
+    ui: &mut Ui,
+    platform: &mut dyn Platform,
+    id: Id,
+    rect: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    icon_kind: Icon,
+    room: f32,
+) -> FieldOutcome {
     let t = ui.theme;
     let outcome = field_input(ui, platform, id, field);
     let focused = ui.has_focus(id);
@@ -919,10 +964,10 @@ pub fn filter_field_with(
     }
     let icon = t.s(13.0);
     ui.icon(icon_kind, Rect::new(rect.x + t.s(8.0), rect.center().y - icon / 2.0, icon, icon), t.text3);
-    let mut inner = rect.inset_by(t.s(26.0), 0.0, t.s(8.0), 0.0);
+    let mut inner = rect.inset_by(t.s(26.0), 0.0, t.s(8.0) + room, 0.0);
     let mut cleared = false;
     if !field.text.is_empty() {
-        let b = Rect::new(rect.right() - t.s(22.0), rect.center().y - t.s(8.0), t.s(16.0), t.s(16.0));
+        let b = Rect::new(rect.right() - t.s(22.0) - room, rect.center().y - t.s(8.0), t.s(16.0), t.s(16.0));
         let r = ui.interact(id.with("clear"), b);
         ui.icon(Icon::DismissCircle, b, if r.hovered { t.text2 } else { t.text3 });
         ui.tooltip(&r, &crate::core::lang::l("Clear", "清除"));
@@ -946,13 +991,15 @@ pub fn filter_field_with(
 
 /// Speed search, as in the IDE's trees: typing while a list has the keyboard edits its filter without leaving the
 /// list. Returns true when the filter changed.
-pub fn speed_search(ui: &mut Ui, focused: bool, field: &mut TextField) -> bool {
+/// `is_pattern`: what is typed is a regular expression.
+pub fn speed_search(ui: &mut Ui, focused: bool, field: &mut TextField, is_pattern: bool) -> bool {
+    let others = if is_pattern { r"._-/^$*+?()[]{}|\" } else { "._-/" };
     if !focused || ui.is_consumed() {
         return false;
     }
     match ui.event.clone() {
         Some(Event::Text(s)) => {
-            let ok = !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "._-/".contains(c));
+            let ok = !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || others.contains(c));
             if ok {
                 let mut text = field.text.clone();
                 text.push_str(&s);

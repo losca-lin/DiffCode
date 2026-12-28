@@ -24,7 +24,7 @@ struct GroupPanel: View {
             GeometryReader { proxy in
                 VStack(spacing: 0) {
                     if total > 8 || !store.groupFilter.isEmpty {
-                        FilterField(text: $store.groupFilter, placeholder: L("Filter files", "筛选文件"))
+                        FilterField(files: $store.groupFilter)
                     }
                     if total == 0 {
                         if members.allSatisfy(\.hasLoaded), leftOut > 0 {
@@ -40,7 +40,7 @@ struct GroupPanel: View {
                             Spacer()
                         }
                     } else if rows.isEmpty {
-                        EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
+                        EmptyListState(noFileMatches: store.groupFileFilter)
                     } else {
                         list(listing, members)
                     }

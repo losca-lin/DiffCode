@@ -18,6 +18,7 @@ final class FolderComparisonModel {
     fileprivate(set) var includesIgnored = false
     var collapsed: Set<String> = []
     var filter = ""
+    var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern) }
     var selectedID: String?
     /// Every row picked, for what is done with several files at once.
     var pickedIDs: Set<String> = []
@@ -30,7 +31,7 @@ final class FolderComparisonModel {
     private static let listID = UUID()
 
     func listingKey(flat: Bool) -> ListingKey {
-        ListingKey(parts: [.init(project: Self.listID, version: version, collapsed: collapsed)], flat: flat, filter: filter)
+        ListingKey(parts: [.init(project: Self.listID, version: version, collapsed: collapsed)], flat: flat, filter: fileFilter)
     }
 
     var selectedChange: FileChange? {
@@ -47,12 +48,12 @@ final class FolderComparisonModel {
 
     /// The files that what is done with a row is for: those under it, or under every row picked when it is one of them.
     func files(under row: String) -> [FileChange] {
-        ChangeTree.sideFiles(for: pickedIDs.contains(row) ? pickedIDs : [row], in: outcome?.changes ?? [], filter: filter)
+        ChangeTree.sideFiles(for: pickedIDs.contains(row) ? pickedIDs : [row], in: outcome?.changes ?? [], filter: fileFilter)
     }
 
     /// The files of the list in its order, those folded away too.
     func files(flat: Bool) -> [FileChange] {
-        ChangeTree.sideRows(changes: outcome?.changes ?? [], flat: flat, collapsed: [], filter: filter).compactMap(\.file)
+        ChangeTree.sideRows(changes: outcome?.changes ?? [], flat: flat, collapsed: [], filter: fileFilter).compactMap(\.file)
     }
 
     /// Takes files out that are the same on both sides now. The one picked makes way for the next.

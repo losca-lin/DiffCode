@@ -463,7 +463,7 @@ enum DebugHooks {
             // The Changes list's rows with their ticks: "[x]", "[ ]", "[-]".
             if let project = store.currentProject {
                 let rows = ChangeTree.rows(changes: project.changes, flat: store.settings.flatList, collapsed: project.collapsed,
-                                           filter: project.filter, splitUnversioned: true)
+                                           filter: project.fileFilter, splitUnversioned: true)
                 let text = rows.map { row -> String in
                     let indent = String(repeating: "  ", count: row.depth)
                     switch row.kind {
@@ -1009,7 +1009,7 @@ enum DebugHooks {
         case "onlystate":
             guard let project = store.currentProject else { break }
             let rows = ChangeTree.rows(from: project.listedFrom, changes: project.listed, flat: store.settings.flatList, collapsed: project.collapsed,
-                                       filter: project.filter, splitUnversioned: true)
+                                       filter: project.fileFilter, splitUnversioned: true)
             let picked = project.selectedCommit?.subject ?? "-", folder = project.onlyFolder ?? "-"
             let parts: [String] = [
                 "folder: only=\(folder) narrows=\(project.narrowsChanges)",
@@ -1320,6 +1320,23 @@ enum DebugHooks {
             case "me": project.filterLog(by: project.me)
             default: if let i = Int(argument), i < project.logAuthors.count { project.filterLog(by: project.logAuthors[i]) }
             }
+        case "comparedby":
+            // "comparedby:all", "comparedby:<i>" (the i-th of the comparison's authors), or "comparedby:menu" to print its menu (#213).
+            guard let project = store.currentProject else { break }
+            if argument == "menu" {
+                let items = LogAuthorMenu.menu(comparedIn: project) { _ in }.items.map { $0.isSeparatorItem ? "—" : ($0.state == .on ? "✓" : "") + $0.title }
+                FileHandle.standardError.write(Data("comparedby \(items.joined(separator: " | "))\n".utf8))
+            } else {
+                let authors = project.comparedAuthors
+                store.showCompared(by: Int(argument).flatMap { $0 < authors.count ? authors[$0] : nil }, in: project)
+            }
+        case "filterfiles":
+            // What is typed over the list of files, and over the tree; "filterpattern" clicks ".*".
+            store.currentProject?.filter = argument
+            store.currentProject?.treeFilter = argument
+            store.currentProject?.updateTreeFilter()
+        case "filterpattern":
+            store.togglePatternFilter()
         case "cardstate":
             let card = CommitHoverCard.shared
             FileHandle.standardError.write(Data("cardstate shown=\(card.isShown) current=\(card.current.map { String($0.prefix(7)) } ?? "-") size=\(card.shownSize)\n".utf8))

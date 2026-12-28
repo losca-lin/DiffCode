@@ -51,7 +51,7 @@ final class FilesApartTests: XCTestCase {
 
     private func rows(_ project: Project) -> [String] {
         let part = project.changesPart
-        return describe(ChangeTree.rows(changes: project.shown, flat: false, collapsed: part.collapsed, filter: project.filter, splitUnversioned: true,
+        return describe(ChangeTree.rows(changes: project.shown, flat: false, collapsed: part.collapsed, filter: project.fileFilter, splitUnversioned: true,
                                         filesApart: part.filesApart))
     }
 
@@ -141,18 +141,18 @@ final class FilesApartTests: XCTestCase {
         var list = changes + [FileChange(path: "docs/order.png", kind: .modified), FileChange(path: "docs/new/cart.png", kind: .untracked)]
         func check(line: UInt = #line) {
             // Only the list of changes has halves, and it is split.
-            for (filter, split) in [("", true), ("order", true), ("", false), ("order", false)] where split || list[0].stage == nil {
+            for (filter, split) in [("", true), ("order", true), ("", false), ("order", false)] as [(FileFilter, Bool)] where split || list[0].stage == nil {
                 let rows = ChangeTree.rows(changes: list, flat: false, collapsed: [], filter: filter, splitUnversioned: split, filesApart: true)
                 let places = FilesByPlace(changes: list, filter: filter, split: split, filesApart: true)
-                let shown = list.filter { ChangeTree.passes($0, filter, from: "") }
+                let shown = ChangeTree.passing(list, filter)
                 XCTAssertEqual(rows.compactMap(\.file).count, shown.count, line: line)
                 XCTAssertEqual(places.files(under: nil).count, shown.count, line: line)
                 for row in rows where row.file == nil {
                     let found = places.files(under: row.id).map { ChangeRow.fileID($0) }.sorted()
                     XCTAssertEqual(found, ChangeTree.files(for: [row.id], in: shown, filesApart: true).map { ChangeRow.fileID($0) }.sorted(),
-                                   "\(row.id) with “\(filter)”", line: line)
+                                   "\(row.id) with “\(filter.text)”", line: line)
                     guard case .group(_, let count) = row.kind else { continue }
-                    XCTAssertEqual(found.count, count, "\(row.id) with “\(filter)”", line: line)
+                    XCTAssertEqual(found.count, count, "\(row.id) with “\(filter.text)”", line: line)
                 }
             }
         }
@@ -226,7 +226,7 @@ final class FilesApartTests: XCTestCase {
         XCTAssertEqual(rows(project), ["v Changes 1", "  src/ 1", "    src/Order.swift", "v Tests 1", "  Tests/ 1", "    Tests/OrderTests.swift"])
         XCTAssertEqual(project.changesInOrder(flat: false).count, 2)
         // Folded meanwhile, they stay so while it is typed.
-        project.fold("g:tests", true, in: \.collapsed, filter: project.filter)
+        project.fold("g:tests", true, in: \.collapsed, filter: project.fileFilter)
         project.filter = "orde"
         XCTAssertEqual(rows(project).last, "> Tests 1")
         project.filter = ""
@@ -261,6 +261,11 @@ final class FilesApartTests: XCTestCase {
         XCTAssertEqual(describe(GroupChangeTree.rows(members: members, flat: true, folded: [], filter: "")),
                        ["@ shop 5", "  src/Cart.swift", "  src/Order.swift", "  v Unversioned Files 1", "    notes.txt", "  > Tests 2",
                         "@ docs 1", "  Tests/OrderTests.swift", "@ site 2", "  src/Order.swift", "  > Tests 1"])
+        // The images alone set apart have a header no less deep.
+        let icon = FileChange(path: "icon.png", kind: .modified)
+        XCTAssertEqual(describe(GroupChangeTree.rows(members: [.init(id: id, title: "shop", branch: nil, changes: [changes[0], icon], collapsed: [], filesApart: true)],
+                                                     flat: true, folded: [], filter: "")),
+                       ["@ shop 2", "  src/Order.swift", "  v Images 1", "    icon.png"])
         let files = GroupChangeTree.files(for: [GroupChangeTree.id(id, "g:tests")], in: members, filter: "")
         XCTAssertEqual(files.map { $0.files.map(\.path) }, [["Tests/OrderTests.swift", "Tests/Helpers/Shop.swift"]])
         func order(picked: String?) -> [String] {
@@ -275,7 +280,7 @@ final class FilesApartTests: XCTestCase {
         XCTAssertEqual(store.groupMembers("/nonexistent-dif", projects: [project]).map(\.collapsed), [ChangeTree.apartHeaders])
         store.groupFilter = "order"
         XCTAssertEqual(store.groupMembers("/nonexistent-dif", projects: [project]).map(\.collapsed), [[]])
-        project.fold("g:tests", true, in: \.collapsed, filter: store.groupFilter)
+        project.fold("g:tests", true, in: \.collapsed, filter: store.groupFileFilter)
         XCTAssertEqual(store.groupMembers("/nonexistent-dif", projects: [project]).map(\.collapsed), [["g:tests"]])
         store.groupFilter = ""
         XCTAssertEqual(project.apartFoldedInSearch, [])

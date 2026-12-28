@@ -197,12 +197,15 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     if total > 8 || !folders.filter.text.is_empty() {
         let row = area.take_top(t.s(36.0));
         let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
-        let outcome = components::filter_field(ui, platform, Id::new("folders-filter"), field, &mut folders.filter, &l("Filter files", "筛选文件"));
+        let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("folders-filter"), field, &mut folders.filter, folders.filters_by_pattern);
         if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
             if outcome == FieldOutcome::Cancel {
                 folders.filter.set_text("");
             }
             app.focus_request = Some(ids::list());
+        }
+        if toggled {
+            app.toggle_pattern_filter();
         }
     }
     let comparing = app.folders.as_ref().is_some_and(|f| f.comparing.is_some());
@@ -252,14 +255,14 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
             files_apart: false,
         }],
         flat: app.settings.flat_list,
-        filter: folders.filter.text.clone(),
+        filter: folders.file_filter(),
         folded: HashSet::new(),
         chinese: crate::core::lang::is_chinese(),
     };
     let listing = vs.listing(memory, key, |key| Listing::new(change_tree::side_rows(folders.changes(), key.flat, &key.parts[0].collapsed, &key.filter), Vec::new()));
     let rows = &listing.rows;
     if rows.is_empty() {
-        components::empty_state(ui, area, Icon::Filter, &l("No files match", "没有匹配的文件"), "");
+        components::no_file_matches(ui, area, &folders.file_filter());
         return;
     }
     let (selected, several, flat, row_h) = (folders.selected.clone(), folders.picked.clone(), app.settings.flat_list, t.s(24.0));

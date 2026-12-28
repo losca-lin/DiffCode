@@ -164,7 +164,7 @@ mod tests {
     /// The paths of the rows, in their order, as the list has them.
     fn rows(app: &App) -> Vec<String> {
         let p = &app.projects[0];
-        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.flat_list, &p.collapsed, &p.filter.text, true, false);
+        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.flat_list, &p.collapsed, &p.file_filter(), true, false);
         rows.iter().filter_map(|r| r.file().map(|c| c.path.clone())).collect()
     }
 
@@ -193,7 +193,7 @@ mod tests {
         pick(&mut app, "app/calm.txt");
         let p = &mut app.projects[0];
         p.selected_change_ids.insert(ChangeRow::file_id("web/new.txt"));
-        p.collapsed = change_tree::rows(p.listed(), false, &Default::default(), "", true).iter().filter(|r| r.file().is_none()).map(|r| r.id.clone()).collect();
+        p.collapsed = change_tree::rows(p.listed(), false, &Default::default(), &"".into(), true).iter().filter(|r| r.file().is_none()).map(|r| r.id.clone()).collect();
         assert!(rows(&app).is_empty());
         let takes = |app: &App| app.projects[0].included_changes().into_iter().map(|c| c.path).collect::<Vec<_>>();
         let ticked = takes(&app);

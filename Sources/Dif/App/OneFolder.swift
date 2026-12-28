@@ -23,12 +23,12 @@ enum OneFolder {
         touches(folder, change) || change.kind == .conflicted
     }
 
-    /// The files under `folder` that `query` finds, by their paths from there: the way to the folder, which they all
+    /// The files under `folder` that `filter` finds, by their paths from there: the way to the folder, which they all
     /// share, tells none of them apart.
-    static func rank(query: String, under folder: String, in paths: [String], limit: Int, isCancelled: () -> Bool = { false }) -> [Fuzzy.Ranked] {
+    static func rank(_ filter: FileFilter, under folder: String, in paths: [String], limit: Int, isCancelled: () -> Bool = { false }) -> [Fuzzy.Ranked] {
         let skipped = folder.utf8.count + 1
         let inside = paths.compactMap { holds(folder, $0) ? String($0.utf8.dropFirst(skipped)) : nil }
-        return Fuzzy.rank(query: query, in: inside, limit: limit, isCancelled: isCancelled).map { found in
+        return filter.rank(inside, limit: limit, isCancelled: isCancelled).map { found in
             Fuzzy.Ranked(path: folder + "/" + found.path, score: found.score, positions: found.positions.map { $0 + skipped })
         }
     }
@@ -138,6 +138,7 @@ extension Project {
     func clearCompared() {
         compareChanges = []
         compareLeftOut = []
+        setWhoChanged(nil)
     }
 }
 

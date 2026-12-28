@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use super::listing::Versioned;
 use super::one_folder::{is_under, Narrowed};
 use super::change_tree::{self, ChangeRow};
+use super::compared_authors::{CommitsRead, ComparedAuthors};
 use super::file_details;
+use super::file_filter::FileFilter;
 use super::file_tree::{self, FileTreeIndex, TreeRow};
 use super::jobs::Jobs;
 use super::polling::Polled;
@@ -18,7 +20,7 @@ use crate::canvas::Inclusion;
 use crate::core::commit::{ChangeLine, CommitResult};
 use crate::core::commit_places;
 use crate::core::diff::{DiffRequest, Source};
-use crate::core::fuzzy::{self, Ranked};
+use crate::core::fuzzy::Ranked;
 use crate::core::git::{self, ChangeKind, Commit, FileChange, RepoStatus, Stage, EMPTY_TREE, INDEX_REV};
 use crate::core::history;
 use crate::core::history_edits::{self, StashEntry};
@@ -276,6 +278,8 @@ pub struct Project {
     pub apart_folded_in_search: HashSet<String>,
     /// The tests and the images are listed under headers of their own (the setting).
     pub sets_files_apart: bool,
+    /// What is typed over its lists is a regular expression: the setting, as it is.
+    pub filters_by_pattern: bool,
     pub(super) apart_mixes: super::files_apart::ApartMixes,
     /// "Show Only Conflicts" was clicked (#195): `shows_only_conflicts` says whether there are any to show.
     pub only_conflicts: bool,
@@ -418,6 +422,8 @@ pub struct Project {
     pub compare_error: Option<String>,
     /// Commits only on each side of the comparison (#37). None until counted, and for a stash.
     pub compare_counts: Option<CompareCounts>,
+    /// Who changed the files compared (#213).
+    pub compared_by: ComparedAuthors,
 
     watcher: Option<FileWatcher>,
     /// A watch is being set up in the background; the number tells a stopped one from the current one.
@@ -500,6 +506,7 @@ impl Project {
             filter: Default::default(),
             apart_folded_in_search: HashSet::new(),
             sets_files_apart: false,
+            filters_by_pattern: false,
             apart_mixes: Default::default(),
             only_conflicts: false,
             commit_overrides: HashMap::new(),
@@ -581,6 +588,7 @@ impl Project {
             whole_commit: None,
             commit_left_out: 0,
             compare_counts: None,
+            compared_by: Default::default(),
             compare_selected_id: None,
             compare_collapsed: change_tree::apart_headers(),
             is_loading_compare: false,
@@ -1446,6 +1454,8 @@ impl Project {
             self.is_loading_compare = true;
         }
         let url = self.url.clone();
+        // With one person's files listed, who changed what is known before the list is; it follows it otherwise.
+        let (by_author, head, known) = (self.compared_author().is_some(), self.status.head_oid.clone(), self.commits_read());
         self.jobs.spawn(
             {
                 let comparison = comparison.clone();
@@ -1480,10 +1490,11 @@ impl Project {
                         let newer = current.other.as_ref().map_or("HEAD", |o| o.hash.as_str());
                         git::left_right_counts(&comparison.target, newer, &url).map(|(older, newer)| CompareCounts { newer, older })
                     };
-                    (current, gone, files, counts)
+                    let read = by_author.then(|| CommitsRead::of(&current, head.as_deref(), known, &url)).flatten();
+                    (current, gone, files, counts, read)
                 }
             },
-            move |p: &mut Project, (current, gone, files, counts): (Comparison, Option<String>, Option<Vec<FileChange>>, Option<CompareCounts>)| {
+            move |p: &mut Project, (current, gone, files, counts, read): (Comparison, Option<String>, Option<Vec<FileChange>>, Option<CompareCounts>, Option<CommitsRead>)| {
                 if p.compare_generation != generation {
                     return;
                 }
@@ -1499,7 +1510,13 @@ impl Project {
                 let title = &comparison.title;
                 match files {
                     Some(files) => {
+                        if by_author {
+                            p.set_who_changed(read);
+                        }
                         p.set_compared(files);
+                        if !by_author {
+                            p.load_who_changed(false);
+                        }
                         p.compare_error = gone.map(|title| {
                             lf!("{title} no longer exists · showing the last commit found", "{title} 已不存在 · 显示的是上次找到的提交")
                         });
@@ -1728,11 +1745,20 @@ impl Project {
         rows
     }
 
+    /// What is typed over the changes, and over a comparison's files.
+    pub fn file_filter(&self) -> FileFilter {
+        FileFilter::new(&self.filter.text, self.filters_by_pattern)
+    }
+
+    pub fn tree_file_filter(&self) -> FileFilter {
+        FileFilter::new(&self.tree_filter.text, self.filters_by_pattern)
+    }
+
     pub fn update_tree_filter(&mut self) {
         self.tree_filter_generation += 1;
         let generation = self.tree_filter_generation;
-        let query = self.tree_filter.text.trim().to_string();
-        if query.is_empty() || self.tree_index.is_none() {
+        let filter = self.tree_file_filter();
+        if filter.is_empty() || self.tree_index.is_none() {
             self.tree_matches.clear();
             return;
         }
@@ -1744,8 +1770,8 @@ impl Project {
         let folder = self.only_folder().map(str::to_string);
         self.jobs.spawn(
             move || match folder {
-                Some(folder) => super::one_folder::rank_under(&folder, &query, &paths),
-                None => fuzzy::rank(&query, &paths, 200, || false),
+                Some(folder) => super::one_folder::rank_under(&folder, &filter, &paths),
+                None => filter.rank(&paths, 200),
             },
             move |p: &mut Project, ranked: Vec<Ranked>| {
                 if p.tree_filter_generation != generation {

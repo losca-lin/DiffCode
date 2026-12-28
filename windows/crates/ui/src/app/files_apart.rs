@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use super::change_tree::{self, ChangeRow};
+use super::file_filter::FileFilter;
 use super::project::{Project, ProjectTab};
 use super::App;
 use crate::core::apart_kind::{ApartKind, ApartMix};
@@ -71,7 +72,7 @@ impl Project {
     }
 
     fn compared_mix(&self) -> ApartMix {
-        mix(&self.apart_mixes.compared, self.compare_changes.version(), &self.compare_changes)
+        mix(&self.apart_mixes.compared, self.compared_shown().version(), self.compared_shown())
     }
 
     fn commit_mix(&self) -> ApartMix {
@@ -79,19 +80,28 @@ impl Project {
     }
 
     pub fn apart_in(&self, list: FileList) -> FilesApart {
-        self.apart_under(list, if list == FileList::Commit { "" } else { &self.filter.text })
+        self.apart_under(list, &self.filter_over(list))
+    }
+
+    /// What is typed over the list: nothing over a commit's files.
+    fn filter_over(&self, list: FileList) -> FileFilter {
+        if list == FileList::Commit {
+            FileFilter::default()
+        } else {
+            self.file_filter()
+        }
     }
 
     /// `filter`: what is typed over the list they are in, which may be a group's. It is looked for in what is set apart
     /// too: it is open then, whatever it is without it.
-    pub fn apart_under(&self, list: FileList, filter: &str) -> FilesApart {
+    pub fn apart_under(&self, list: FileList, filter: &FileFilter) -> FilesApart {
         let (collapsed, mix) = match list {
             FileList::Changes => (&self.collapsed, self.changes_mix()),
             FileList::Compared => (&self.compare_collapsed, self.compared_mix()),
             FileList::Commit => (&self.commit_collapsed, self.commit_mix()),
         };
         let mut apart = FilesApart { is_on: self.sets_files_apart && mix.is_mixed(), collapsed: collapsed.clone() };
-        if apart.is_on && !filter.trim().is_empty() {
+        if apart.is_on && !filter.is_empty() {
             apart.collapsed.retain(|row| change_tree::header_kind(row).is_none());
             apart.collapsed.extend(self.apart_folded_in_search.iter().cloned());
         }
@@ -115,17 +125,17 @@ impl Project {
     /// The files of a list, top to bottom, those in folded folders too, but not those set apart while they are folded away.
     pub fn in_order(&self, list: FileList, flat: bool) -> Vec<FileChange> {
         let apart = self.apart_in(list);
-        let filter = &self.filter.text;
+        let filter = &self.filter_over(list);
         let (files, picked) = match list {
             FileList::Changes => {
                 (change_tree::ordered_files_from(self.listed_from(), &self.shown(), flat, filter, true, apart.is_on), &self.selected_change_id)
             }
             FileList::Compared => (
-                change_tree::ordered_files_from(self.compared_from(), &self.compare_changes, flat, filter, true, apart.is_on),
+                change_tree::ordered_files_from(self.compared_from(), self.compared_shown(), flat, filter, true, apart.is_on),
                 &self.compare_selected_id,
             ),
             FileList::Commit => (
-                change_tree::ordered_files_from(self.commit_files_from(), &self.commit_files, flat, "", false, apart.is_on),
+                change_tree::ordered_files_from(self.commit_files_from(), &self.commit_files, flat, filter, false, apart.is_on),
                 &self.selected_commit_file_id,
             ),
         };
@@ -144,13 +154,12 @@ impl Project {
 
     /// Folds a row of a list, or opens it.
     pub fn fold(&mut self, row: &str, folded: bool, list: FileList) {
-        let filter = if list == FileList::Commit { String::new() } else { self.filter.text.clone() };
-        self.fold_under(row, folded, list, &filter);
+        self.fold_under(row, folded, list, &self.filter_over(list));
     }
 
     /// A header of files set apart, folded while something is typed over the list, is open again the next time.
-    pub fn fold_under(&mut self, row: &str, folded: bool, list: FileList, filter: &str) {
-        let searching = change_tree::header_kind(row).is_some() && !filter.trim().is_empty();
+    pub fn fold_under(&mut self, row: &str, folded: bool, list: FileList, filter: &FileFilter) {
+        let searching = change_tree::header_kind(row).is_some() && !filter.is_empty();
         let rows = if searching { &mut self.apart_folded_in_search } else { self.folded_in(list) };
         if folded {
             rows.insert(row.to_string());
@@ -173,7 +182,7 @@ impl Project {
 
     /// Opens what hides a file in one of the lists: its folders, and the header it is set apart under.
     pub fn unfold(&mut self, change: &FileChange, list: FileList) {
-        let kind = self.apart_under(list, "").kind(change);
+        let kind = self.apart_under(list, &FileFilter::default()).kind(change);
         let rows = self.folded_in(list);
         for row in change_tree::ancestors(&change.path, rows, kind) {
             rows.remove(&row);
@@ -266,7 +275,7 @@ mod tests {
 
     fn rows(p: &Project) -> Vec<String> {
         let apart = p.apart_in(FileList::Changes);
-        describe(&change_tree::rows_from("", &p.shown(), false, &apart.collapsed, &p.filter.text, true, apart.is_on))
+        describe(&change_tree::rows_from("", &p.shown(), false, &apart.collapsed, &p.file_filter(), true, apart.is_on))
     }
 
     fn paths(files: &[FileChange]) -> Vec<&str> {
@@ -341,7 +350,7 @@ mod tests {
             staged("bTests.swift", Stage::Unstaged, ChangeKind::Modified),
             staged("cTests.swift", Stage::Unstaged, ChangeKind::Untracked),
         ];
-        let shown = |folded: &HashSet<String>| describe(&change_tree::rows_from("", &list, true, folded, "", true, true));
+        let shown = |folded: &HashSet<String>| describe(&change_tree::rows_from("", &list, true, folded, &"".into(), true, true));
         let folded = [
             "v staged 3",
             "  a.swift (staged)",
@@ -377,7 +386,7 @@ mod tests {
             "  v changes.images 1",
             "    a.png",
         ];
-        assert_eq!(describe(&change_tree::rows_from("", &images, true, &HashSet::new(), "", true, true)), wanted);
+        assert_eq!(describe(&change_tree::rows_from("", &images, true, &HashSet::new(), &"".into(), true, true)), wanted);
         let under = |row: &str| change_tree::files_for(&HashSet::from([row.to_string()]), &images, true).len();
         assert_eq!((under("g:staged"), under("g:staged.images")), (3, 1));
     }
@@ -389,9 +398,9 @@ mod tests {
         let check = |list: &[FileChange], splits: &[bool]| {
             for filter in ["", "order"] {
                 for &split in splits {
-                    let rows = change_tree::rows_from("", list, false, &HashSet::new(), filter, split, true);
-                    let places = FilesByPlace::new(list, filter, split, "", true);
-                    let shown: Vec<FileChange> = list.iter().filter(|c| change_tree::passes(c, filter, "")).cloned().collect();
+                    let rows = change_tree::rows_from("", list, false, &HashSet::new(), &filter.into(), split, true);
+                    let places = FilesByPlace::new(list, &filter.into(), split, "", true);
+                    let shown: Vec<FileChange> = change_tree::passing(list, &filter.into(), "").into_iter().cloned().collect();
                     assert_eq!(rows.iter().filter(|r| r.file().is_some()).count(), shown.len());
                     for row in rows.iter().filter(|r| r.file().is_none()) {
                         let wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, true);
@@ -428,7 +437,7 @@ mod tests {
         p.commit_files = all[..2].to_vec().into();
         let apart = p.apart_in(FileList::Commit);
         assert!(apart.is_on);
-        assert_eq!(describe(&change_tree::rows_from("", &p.commit_files, true, &apart.collapsed, "", false, true)), ["src/Order.swift", "> tests 1"]);
+        assert_eq!(describe(&change_tree::rows_from("", &p.commit_files, true, &apart.collapsed, &"".into(), false, true)), ["src/Order.swift", "> tests 1"]);
         assert!(p.shows_mixed_files());
         assert_eq!(paths(&p.in_order(FileList::Commit, true)), ["src/Order.swift"]);
         // A folder of the program's files has none of the tests, though a test is in a folder of the same name.
@@ -541,11 +550,11 @@ mod tests {
             "  src/Order.swift",
             "  > tests 1",
         ];
-        assert_eq!(describe(&group_changes::rows(&members, true, &HashSet::new(), "")), wanted);
-        let files = group_changes::files_for(&HashSet::from([group_changes::row_id(1, "g:tests")]), &members, "");
+        assert_eq!(describe(&group_changes::rows(&members, true, &HashSet::new(), &"".into())), wanted);
+        let files = group_changes::files_for(&HashSet::from([group_changes::row_id(1, "g:tests")]), &members, &"".into());
         assert_eq!(files.len(), 1);
         assert_eq!(paths(&files[0].1), ["Tests/OrderTests.swift", "Tests/Helpers/Shop.swift"]);
-        let order = |picked: Option<&str>| group_changes::ordered_files(&members, true, "", picked).len();
+        let order = |picked: Option<&str>| group_changes::ordered_files(&members, true, &"".into(), picked).len();
         assert_eq!((order(None), order(Some("1|f:Tests/Helpers/Shop.swift"))), (5, 6));
     }
 
@@ -558,7 +567,7 @@ mod tests {
         assert_eq!(folded(&app), change_tree::apart_headers());
         app.group_filter.set_text("order");
         assert_eq!(folded(&app), HashSet::new());
-        app.projects[0].fold_under("g:tests", true, FileList::Changes, "order");
+        app.projects[0].fold_under("g:tests", true, FileList::Changes, &"order".into());
         assert_eq!(folded(&app), HashSet::from(["g:tests".to_string()]));
     }
 }

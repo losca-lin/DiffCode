@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use diffcode_core::text_editing::{character_boundary, word_boundary};
 
-use crate::geom::{Point, Rect};
+use crate::geom::{Color, Point, Rect};
 use crate::input::{EditCommand, Event, Key};
 use crate::paint::{CursorIcon, Font, Overflow, TextLayout, TextRequest, TextStyle};
 use crate::ui::{Id, Response, Ui};
@@ -56,6 +56,8 @@ pub struct TextField {
     pub read_only: bool,
     /// A secret: shown as dots, and never copied or cut.
     pub masked: bool,
+    /// Of its text, where that is not the usual one.
+    pub color: Option<Color>,
     scroll_x: f32,
     scroll_y: Scroll,
     /// The wheel or the bar moved the view: it stays there until the caret moves or the text changes (#184).
@@ -505,7 +507,7 @@ impl TextField {
                 ui.fill(rr.offset(origin.x, origin.y), t.canvas.selection);
             }
         }
-        ui.painter.text(layout.as_ref(), origin, t.text);
+        ui.painter.text(layout.as_ref(), origin, self.color.unwrap_or(t.text));
         if let Some(range) = pre_range {
             for rr in layout.range_rects(range) {
                 let y = origin.y + rr.bottom() - 1.0;

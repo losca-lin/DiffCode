@@ -21,7 +21,7 @@ final class ChangeListingTests: XCTestCase {
             change("readme.md", .modified),
         ]
         func check(line: UInt = #line) {
-            for filter in ["", "mod", "nothing"] {
+            for filter: FileFilter in ["", "mod", "nothing", FileFilter("^src/.*rs$", isPattern: true), FileFilter("(mod", isPattern: true)] {
                 for split in [true, false] {
                     let rows = ChangeTree.rows(changes: changes, flat: false, collapsed: [], filter: filter, splitUnversioned: split)
                     let files = FilesByPlace(changes: changes, filter: filter, split: split)
@@ -29,7 +29,7 @@ final class ChangeListingTests: XCTestCase {
                     for row in rows where row.file == nil {
                         let found = files.files(under: row.id).map { ChangeRow.fileID($0) }.sorted()
                         let wanted = ChangeTree.files(for: [row.id], in: shown).map { ChangeRow.fileID($0) }.sorted()
-                        XCTAssertEqual(found, wanted, "\(row.id) with \(filter)", line: line)
+                        XCTAssertEqual(found, wanted, "\(row.id) with \(filter.text)", line: line)
                         XCTAssertFalse(found.isEmpty, line: line)
                     }
                     XCTAssertEqual(files.files(under: nil).count, shown.count, line: line)
@@ -65,7 +65,7 @@ final class ChangeListingTests: XCTestCase {
         let project = Project(url: URL(fileURLWithPath: "/tmp/listing"))
         let kept = Kept<ListingKey, Int>()
         var made = 0
-        func rows(filter: String = "") -> Int {
+        func rows(filter: FileFilter = "") -> Int {
             kept.value(for: ListingKey(parts: [project.changesPart], flat: false, filter: filter)) { made += 1; return made }
         }
         XCTAssertEqual(rows(), 1)

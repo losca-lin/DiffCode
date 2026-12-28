@@ -92,7 +92,7 @@ final class OneFolderTests: XCTestCase {
 
     /// The rows of the changes, folders and files, each with the name it shows.
     @MainActor private func rows(_ project: Project) -> [String] {
-        ChangeTree.rows(from: project.listedFrom, changes: project.listed, flat: false, collapsed: [], filter: project.filter, splitUnversioned: true).map { row in
+        ChangeTree.rows(from: project.listedFrom, changes: project.listed, flat: false, collapsed: [], filter: project.fileFilter, splitUnversioned: true).map { row in
             switch row.kind {
             case .directory(let name, let count): return String(repeating: "  ", count: row.depth) + "\(name)/ \(count)"
             case .file(let file): return String(repeating: "  ", count: row.depth) + file.name

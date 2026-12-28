@@ -216,6 +216,20 @@ struct KeyCatcher: NSViewRepresentable {
         var onCopy: (() -> Void)? { didSet { handlesCopy = onCopy != nil } }
         nonisolated(unsafe) private var handlesCopy = false
         var lastToken = Int.min
+        /// The keyboard was asked for before the list was in the window: it gets it once it is.
+        private var awaitsWindow = false
+
+        func takeKeyboard() {
+            awaitsWindow = window == nil
+            window?.makeFirstResponder(self)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, awaitsWindow else { return }
+            awaitsWindow = false
+            DispatchQueue.main.async { [weak self] in self?.takeKeyboard() }
+        }
 
         override var acceptsFirstResponder: Bool { true }
         override func selectAll(_ sender: Any?) { onSelectAll?() }
@@ -251,7 +265,7 @@ struct KeyCatcher: NSViewRepresentable {
             view.lastToken = focusToken
             let requested = Self.pending.token == focusToken && CACurrentMediaTime() - Self.pending.time < 1
             if !first || requested {
-                DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+                DispatchQueue.main.async { view.takeKeyboard() }
             }
         }
     }

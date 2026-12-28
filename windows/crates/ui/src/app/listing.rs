@@ -6,6 +6,7 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::change_tree::{self, ChangeRow};
+use super::file_filter::FileFilter;
 use super::project::ProjectId;
 use crate::canvas::Inclusion;
 use crate::core::apart_kind::ApartKind;
@@ -61,7 +62,7 @@ impl<T> DerefMut for Versioned<T> {
 pub struct ListingKey {
     pub parts: Vec<ListingPart>,
     pub flat: bool,
-    pub filter: String,
+    pub filter: FileFilter,
     /// The headers of repositories folded in a group's list (#32).
     pub folded: HashSet<String>,
     /// The headers' words are part of the rows.
@@ -125,14 +126,14 @@ const RANKS_OF_LIST: u8 = ApartKind::ALL.len() as u8 + 1;
 
 impl FilesByPlace {
     /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `files_apart` too.
-    pub fn new(changes: &[FileChange], filter: &str, split: bool, from: &str, files_apart: bool) -> Self {
-        let needle = filter.trim().to_lowercase();
+    pub fn new(changes: &[FileChange], filter: &FileFilter, split: bool, from: &str, files_apart: bool) -> Self {
+        let finder = filter.finder();
         let group = |c: &FileChange| match change_tree::group_in(c, files_apart) {
             group if split || change_tree::apart_kind(group).is_some() => rank(group),
             _ => rank("c"),
         };
         let ranks: Vec<u8> = changes.iter().map(group).collect();
-        let mut order: Vec<u32> = (0..changes.len() as u32).filter(|&i| change_tree::passes(&changes[i as usize], &needle, from)).collect();
+        let mut order: Vec<u32> = (0..changes.len() as u32).filter(|&i| change_tree::passes(&changes[i as usize], &finder, from)).collect();
         order.sort_by(|&a, &b| (ranks[a as usize], &changes[a as usize].path).cmp(&(ranks[b as usize], &changes[b as usize].path)));
         FilesByPlace { order, ranks }
     }
@@ -209,8 +210,8 @@ mod tests {
         let check = |changes: &[FileChange]| {
             for filter in ["", "mod", "nothing"] {
                 for split in [true, false] {
-                    let rows = change_tree::rows(changes, false, &HashSet::new(), filter, split);
-                    let files = FilesByPlace::new(changes, filter, split, "", false);
+                    let rows = change_tree::rows(changes, false, &HashSet::new(), &filter.into(), split);
+                    let files = FilesByPlace::new(changes, &filter.into(), split, "", false);
                     let shown: Vec<FileChange> = changes.iter().filter(|c| c.path.contains(filter)).cloned().collect();
                     for row in rows.iter().filter(|r| r.file().is_none()) {
                         let mut found: Vec<FileChange> = files.under(Some(&row.id), changes).iter().map(|i| changes[*i as usize].clone()).collect();
@@ -235,7 +236,7 @@ mod tests {
     #[test]
     fn a_folders_tick_says_whether_all_some_or_none_go_in() {
         let changes = [change("a/1", ChangeKind::Modified), change("a/2", ChangeKind::Modified), change("b/1", ChangeKind::Modified)];
-        let files = FilesByPlace::new(&changes, "", true, "", false);
+        let files = FilesByPlace::new(&changes, &"".into(), true, "", false);
         let tick = |row: Option<&str>, on: &[&str], mixed: &[&str]| {
             files.inclusion(row, &changes, |c| match c.path.as_str() {
                 p if on.contains(&p) => Inclusion::On,

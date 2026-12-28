@@ -7,6 +7,7 @@ use super::change_tree::{self, ChangeRow};
 use super::dialog::{DialogItem, DialogRequest, DialogStyle};
 use super::file_tree::{TreeMove, TreeRow};
 use super::project::{ProjectId, ProjectTab};
+use super::file_filter::Finder;
 use super::files_apart::FileList;
 use super::{ids, App, UndoItem, UndoPart};
 use crate::core::diff::Source;
@@ -105,13 +106,13 @@ impl App {
 
     /// The changes the list shows, i.e. with its filter applied, and of the conflicts alone when it has only those.
     pub fn visible_changes(&self, id: ProjectId) -> impl Iterator<Item = &FileChange> {
-        let (changes, needle, from) = match self.project(id) {
-            Some(p) => (p.listed(), p.filter.text.trim().to_lowercase(), p.listed_from()),
-            None => (&[][..], String::new(), ""),
+        let (changes, filter, from) = match self.project(id) {
+            Some(p) => (p.listed(), p.file_filter().finder(), p.listed_from()),
+            None => (&[][..], Finder::Everything, ""),
         };
         let only_conflicts = self.project(id).is_some_and(|p| p.shows_only_conflicts());
         let is_shown = move |c: &FileChange| !only_conflicts || c.kind == ChangeKind::Conflicted;
-        changes.iter().filter(move |c| is_shown(c) && change_tree::passes(c, &needle, from))
+        changes.iter().filter(move |c| is_shown(c) && change_tree::passes(c, &filter, from))
     }
 
     /// Every file selected in the Changes list; a selected folder or group stands for the files under it.

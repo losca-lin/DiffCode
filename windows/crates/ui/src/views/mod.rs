@@ -18,7 +18,7 @@ mod project_rail;
 mod project_tabs;
 mod group_panel;
 mod layout_switches;
-mod project_panel;
+pub(crate) mod project_panel;
 mod commit_panel;
 mod sidebar;
 mod terminal_panel;

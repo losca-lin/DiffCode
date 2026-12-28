@@ -295,6 +295,7 @@ extension AppStore {
         endComparisonCommits(in: project)
         project.comparison = comparison
         project.compareCounts = nil
+        project.compareAuthor = nil
         project.clearCompared()
         project.compareSelectedID = nil
         project.compareCollapsed = ChangeTree.apartHeaders

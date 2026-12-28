@@ -63,6 +63,8 @@ pub mod terminal;
 pub mod folder_comparison;
 pub mod text_comparison;
 pub mod files_apart;
+pub mod file_filter;
+pub mod compared_authors;
 pub mod feature_tips;
 pub mod themes;
 pub mod update;
@@ -611,7 +613,8 @@ impl App {
             folders: None,
             file_window: None,
             codex_turns: None,
-            codex_home: crate::core::codex_records::home(),
+            // A test never goes through what Codex did on the computer it runs on.
+            codex_home: if cfg!(test) { "no-codex-in-tests".into() } else { crate::core::codex_records::home() },
             opened_size: None,
             overwriting: None,
             closes_after_edit: false,
@@ -888,6 +891,7 @@ impl App {
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
         project.sets_files_apart = self.settings.files_apart;
+        project.filters_by_pattern = self.settings.filters_by_pattern;
         project.tracks_last_change = !self.orders_projects_by_hand();
         self.apply_display_name(&mut project);
         self.apply_own_icon(&mut project);
@@ -1501,6 +1505,7 @@ impl App {
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
         project.sets_files_apart = self.settings.files_apart;
+        project.filters_by_pattern = self.settings.filters_by_pattern;
         project.tracks_last_change = !self.orders_projects_by_hand();
         project.worktree_of = Some(owner);
         project.is_derived = true;

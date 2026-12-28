@@ -487,6 +487,8 @@ pub struct Settings {
     /// The tests and the images of a list of files under headers of their own (`FilesApart`). Saved as "testsApart": it was
     /// for the tests alone at first.
     pub files_apart: bool,
+    /// What is typed over a list of files is a regular expression (#213).
+    pub filters_by_pattern: bool,
     /// The features pointed out already, or in use without that (`FeatureTip`).
     pub seen_tips: Vec<String>,
     /// The floor plan the window is laid out by (#43), and the lengths of its parts as dragged (unscaled).
@@ -765,6 +767,7 @@ impl Default for Settings {
             ignore_whitespace: false,
             flat_list: false,
             files_apart: false,
+            filters_by_pattern: false,
             seen_tips: Vec::new(),
             layout: Preset::Standard,
             sizes: Sizes::default(),
@@ -1004,6 +1007,7 @@ impl Settings {
         s.ignore_whitespace = b("ignoreWhitespace").unwrap_or(false);
         s.flat_list = b("flatList").unwrap_or(false);
         s.files_apart = b("testsApart").unwrap_or(false);
+        s.filters_by_pattern = b("filtersByPattern").unwrap_or(false);
         for key in SizeKey::ALL {
             if let Some(v) = f(key.name()) {
                 let (lo, hi) = key.range();
@@ -1174,6 +1178,7 @@ impl Settings {
         put("ignoreWhitespace", self.ignore_whitespace.to_string());
         put("flatList", self.flat_list.to_string());
         put("testsApart", self.files_apart.to_string());
+        put("filtersByPattern", self.filters_by_pattern.to_string());
         put("layout", self.layout.key().to_string());
         for key in SizeKey::ALL {
             put(key.name(), self.sizes.get(key).to_string());

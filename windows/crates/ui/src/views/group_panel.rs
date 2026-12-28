@@ -45,7 +45,10 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     if total > 8 || !app.group_filter.text.is_empty() {
         let row = area.take_top(t.s(36.0));
         let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
-        let outcome = components::filter_field(ui, platform, Id::new("group-filter"), field, &mut app.group_filter, &l("Filter files", "筛选文件"));
+        let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("group-filter"), field, &mut app.group_filter, app.settings.filters_by_pattern);
+        if toggled {
+            app.toggle_pattern_filter();
+        }
         if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
             if outcome == FieldOutcome::Cancel {
                 app.group_filter.set_text("");
@@ -73,7 +76,7 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     }
     let listing = vs.listing(ids::list().with("group-changes"), app.group_listing_key(&folder), |key| app.group_listing(&folder, key));
     if listing.rows.is_empty() {
-        components::empty_state(ui, area, Icon::Filter, &l("No files match", "没有匹配的文件"), "");
+        components::no_file_matches(ui, area, &app.group_file_filter());
         return;
     }
     list(app, vs, ui, &folder, &listing, area);

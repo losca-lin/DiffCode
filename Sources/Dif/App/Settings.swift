@@ -173,6 +173,8 @@ final class Settings {
     var foldUnchanged: Bool
     var foldContext: Int
     var flatList: Bool
+    /// What is typed over a list of files is a regular expression (#213).
+    var filtersByPattern: Bool
     /// The tests and the images of a list of files under headers of their own (`FilesApart`). Saved as "testsApart": it was
     /// for the tests alone at first.
     var filesApart: Bool
@@ -362,6 +364,7 @@ final class Settings {
         foldContext = min(Self.foldContextRange.upperBound,
                           max(Self.foldContextRange.lowerBound, defaults.object(forKey: "foldContext") as? Int ?? 3))
         flatList = defaults.bool(forKey: "flatList")
+        filtersByPattern = defaults.bool(forKey: "filtersByPattern")
         filesApart = defaults.bool(forKey: "testsApart")
         seenTips = Set(defaults.stringArray(forKey: "seenTips") ?? [])
         let sidebar = defaults.object(forKey: "sidebarWidth") as? Double ?? 240
@@ -462,6 +465,7 @@ final class Settings {
         defaults.set(foldUnchanged, forKey: "foldUnchanged")
         defaults.set(foldContext, forKey: "foldContext")
         defaults.set(flatList, forKey: "flatList")
+        defaults.set(filtersByPattern, forKey: "filtersByPattern")
         defaults.set(filesApart, forKey: "testsApart")
         defaults.set(seenTips.sorted(), forKey: "seenTips")
         defaults.set(sidebarWidth, forKey: "sidebarWidth")

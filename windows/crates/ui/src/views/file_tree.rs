@@ -61,7 +61,10 @@ pub fn file_tree(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
     }
     let Some(p) = app.project_mut(id) else { return };
     let was_filtering = !p.tree_filter.text.is_empty();
-    let outcome = components::filter_field(ui, platform, Id::new("tree-filter"), field_rect, &mut p.tree_filter, &l("Filter files", "筛选文件"));
+    let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("tree-filter"), field_rect, &mut p.tree_filter, p.filters_by_pattern);
+    if toggled {
+        app.toggle_pattern_filter();
+    }
     if outcome == FieldOutcome::Changed {
         filter_changed(app, id, was_filtering);
     } else if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
@@ -120,9 +123,11 @@ pub fn file_tree(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
             None => {}
         }
     }
+    if rows.is_empty() && filtering {
+        return components::no_file_matches(ui, area, &p.tree_file_filter());
+    }
     if rows.is_empty() {
         let (icon, title, detail) = match &only {
-            _ if filtering => (Icon::Filter, l("No files match", "没有匹配的文件"), String::new()),
             // Another branch may not have it.
             Some(folder) => (Icon::Folder, l("This folder is not here now", "现在没有这个文件夹"), lf!("{folder} may be on another branch, or moved or deleted.", "{folder} 可能在别的分支上，或者已经移走、删除。")),
             None => (Icon::Folder, l("No files", "没有文件"), String::new()),
@@ -153,7 +158,7 @@ pub fn file_tree(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
     // Typing in the tree filters it (speed search).
     let mut filter_text_changed = false;
     if let Some(p) = app.project_mut(id) {
-        filter_text_changed = components::speed_search(ui, focused, &mut p.tree_filter);
+        filter_text_changed = components::speed_search(ui, focused, &mut p.tree_filter, p.filters_by_pattern);
     }
     if filter_text_changed {
         filter_changed(app, id, was_filtering);

@@ -385,6 +385,7 @@ impl App {
         self.end_comparison_commits(id);
         let Some(p) = self.project_mut(id) else { return };
         p.comparison = Some(comparison);
+        p.set_compared_author(None);
         p.compare_counts = None;
         p.clear_compared();
         p.compare_selected_id = None;
@@ -426,6 +427,7 @@ impl App {
         self.end_comparison_commits(id);
         let Some(p) = self.project_mut(id) else { return };
         p.comparison = None;
+        p.set_compared_author(None);
         p.compare_counts = None;
         p.clear_compared();
         p.compare_selected_id = None;

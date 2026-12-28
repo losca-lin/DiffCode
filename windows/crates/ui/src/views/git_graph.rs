@@ -10,6 +10,7 @@ use super::components::{self, ListView, ViewState};
 use super::layout_switches;
 use super::project_panel::{draw_change_row, labels_and_subject, CopiedText, RowClicks, SubjectRoom};
 use crate::app::change_tree;
+use crate::app::file_filter::FileFilter;
 use crate::app::git_graph::{BranchRow, BranchRowKind, SEARCH_LIMIT};
 use crate::app::listing::{Listing, ListingKey, ListingPart};
 use crate::app::project::{ProjectId, ProjectTab};
@@ -238,7 +239,7 @@ fn branch_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dy
     let rows = &listing.rows;
     let list_id = ids::graph_branches();
     let focused = ui.has_focus(list_id);
-    if components::speed_search(ui, focused, &mut app.git_graph.branch_filter) {
+    if components::speed_search(ui, focused, &mut app.git_graph.branch_filter, false) {
         ui.request_repaint();
     }
     let selectable = |i: usize| rows[i].is_selectable();
@@ -551,10 +552,10 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
             only_conflicts: false,
             files_apart: app.settings.files_apart && d.is_mixed,
         };
-        let key = ListingKey { parts: vec![part], flat: true, filter: String::new(), folded: HashSet::new(), chinese: crate::core::lang::is_chinese() };
+        let key = ListingKey { parts: vec![part], flat: true, filter: FileFilter::default(), folded: HashSet::new(), chinese: crate::core::lang::is_chinese() };
         let make = |key: &ListingKey| {
             let part = &key.parts[0];
-            Listing::new(change_tree::rows_from("", &d.files, true, &part.collapsed, "", false, part.files_apart), Vec::new())
+            Listing::new(change_tree::rows_from("", &d.files, true, &part.collapsed, &key.filter, false, part.files_apart), Vec::new())
         };
         (d.files.len(), vs.listing(list_id.with("rows"), key, make))
     });

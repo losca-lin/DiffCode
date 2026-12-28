@@ -33,7 +33,7 @@ struct ListingKey: Equatable {
 
     var parts: [Part]
     var flat: Bool
-    var filter = ""
+    var filter: FileFilter = ""
     /// The headers of repositories folded in a group's list (#32).
     var folded: Set<String> = []
 }
@@ -71,14 +71,14 @@ struct FilesByPlace {
 
     /// - Parameter split: the list has its files under group headers, as `ChangeTree.rows` takes it, `from` and
     ///   `filesApart` too.
-    init(changes: [FileChange], filter: String, split: Bool, from: String = "", filesApart: Bool = false) {
-        let needle = ChangeTree.needle(filter)
+    init(changes: [FileChange], filter: FileFilter, split: Bool, from: String = "", filesApart: Bool = false) {
+        let finder = filter.finder
         let ranks = changes.map { change in
             let kind = filesApart ? ApartKind.of(change) : nil
             if kind != nil, change.stage == nil { return Self.rank(ofList: nil, kind) }
             return Self.rank(ofList: split ? ChangeTree.group(of: change) : "c", kind)
         }
-        var order = (0..<Int32(changes.count)).filter { ChangeTree.passes(changes[Int($0)], needle, from: from) }
+        var order = (0..<Int32(changes.count)).filter { finder.keeps(ChangeTree.path(changes[Int($0)].path, from: from)) }
         order.sort { a, b in
             let (first, second) = (ranks[Int(a)], ranks[Int(b)])
             return first == second ? Self.compare(changes[Int(a)].path, changes[Int(b)].path) < 0 : first < second

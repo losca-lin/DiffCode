@@ -171,13 +171,13 @@ private struct FolderComparisonList: View {
         }
         VStack(spacing: 0) {
             if changes.count > 8 || !folders.filter.isEmpty {
-                FilterField(text: $folders.filter, placeholder: L("Filter files", "筛选文件"))
+                FilterField(files: $folders.filter)
             }
             if let outcome = folders.outcome {
                 if changes.isEmpty {
                     EmptyListState(symbol: "equal.circle", title: L("No differences", "没有差异"), detail: Self.summary(outcome))
                 } else if rows.isEmpty {
-                    EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
+                    EmptyListState(noFileMatches: folders.fileFilter)
                 } else {
                     list(rows)
                 }

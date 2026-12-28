@@ -11,6 +11,7 @@ use super::dialog::{DialogItem, DialogRequest, DialogStyle};
 use super::edits::{can_delete, can_rollback};
 use super::listing::{FilesByPlace, Listing, ListingKey, ListingPart};
 use super::project::{ProjectId, ProjectTab};
+use super::file_filter::FileFilter;
 use super::files_apart::{FileList, FilesApart};
 use super::{ids, project_tree, App, PlatformRequest};
 use crate::canvas::Inclusion;
@@ -54,14 +55,13 @@ pub fn split(id: &str) -> Option<(ProjectId, Option<&str>)> {
 }
 
 /// A repository's changes a filter typed over the list keeps.
-pub fn visible(member: &Member, filter: &str) -> Vec<FileChange> {
-    let needle = filter.trim().to_lowercase();
-    member.changes.iter().filter(|c| change_tree::passes(c, &needle, member.from)).cloned().collect()
+pub fn visible(member: &Member, filter: &FileFilter) -> Vec<FileChange> {
+    change_tree::passing(member.changes, filter, member.from).into_iter().cloned().collect()
 }
 
 /// The repositories with changes `filter` keeps, in turn. Under each header, its changes as its own list shows them,
 /// except that the tracked ones need no "Changes" header of their own: new files keep theirs.
-pub fn rows(members: &[Member], flat: bool, folded: &HashSet<String>, filter: &str) -> Vec<ChangeRow> {
+pub fn rows(members: &[Member], flat: bool, folded: &HashSet<String>, filter: &FileFilter) -> Vec<ChangeRow> {
     let mut out = Vec::new();
     for m in members {
         // Files, not rows: a file both staged and not (#35) counts once.
@@ -86,7 +86,8 @@ pub fn rows(members: &[Member], flat: bool, folded: &HashSet<String>, filter: &s
             if row.id == "g:changes" && !staging {
                 continue;
             }
-            if row.id == "g:unversioned" || row.id == "g:tests" {
+            // The first with a header of its own: what follows has one too, and is as deep.
+            if row.id == "g:unversioned" || change_tree::header_kind(&row.id).is_some() {
                 apart = true;
             }
             out.push(ChangeRow { id: row_id(m.id, &row.id), depth: row.depth + usize::from(staging || apart), ..row });
@@ -96,7 +97,7 @@ pub fn rows(members: &[Member], flat: bool, folded: &HashSet<String>, filter: &s
 }
 
 /// The files `ids` stand for in each repository (a header for all of them), in the order of `members`.
-pub fn files_for(ids: &HashSet<String>, members: &[Member], filter: &str) -> Vec<(ProjectId, Vec<FileChange>)> {
+pub fn files_for(ids: &HashSet<String>, members: &[Member], filter: &FileFilter) -> Vec<(ProjectId, Vec<FileChange>)> {
     let mut own: HashMap<ProjectId, HashSet<String>> = HashMap::new();
     let mut whole: HashSet<ProjectId> = HashSet::new();
     for id in ids {
@@ -121,7 +122,7 @@ pub fn files_for(ids: &HashSet<String>, members: &[Member], filter: &str) -> Vec
 }
 
 /// Every file in list order, folded or not, but for the tests folded away: what Next and Previous File walk through.
-pub fn ordered_files(members: &[Member], flat: bool, filter: &str, picked: Option<&str>) -> Vec<(ProjectId, FileChange)> {
+pub fn ordered_files(members: &[Member], flat: bool, filter: &FileFilter, picked: Option<&str>) -> Vec<(ProjectId, FileChange)> {
     let picked = picked.and_then(split);
     let files = |m: &Member| {
         let files = change_tree::ordered_files_from(m.from, m.changes, flat, filter, true, m.files_apart);
@@ -190,11 +191,12 @@ impl App {
     }
 
     pub fn group_members(&self, folder: &Path) -> Vec<Member<'_>> {
+        let filter = self.group_file_filter();
         self.group_projects(folder)
             .into_iter()
             .filter_map(|id| {
                 let p = self.project(id)?;
-                let apart = p.apart_under(FileList::Changes, &self.group_filter.text);
+                let apart = p.apart_under(FileList::Changes, &filter);
                 Some(Member {
                     id,
                     title: self.group_heading(id, folder),
@@ -210,9 +212,10 @@ impl App {
 
     /// What the group's list is made from.
     pub fn group_listing_key(&self, folder: &Path) -> ListingKey {
+        let filter = self.group_file_filter();
         let part = |id: ProjectId| {
             let p = self.project(id)?;
-            let apart = p.apart_under(FileList::Changes, &self.group_filter.text);
+            let apart = p.apart_under(FileList::Changes, &filter);
             Some(ListingPart {
                 project: id,
                 version: p.listed_version(),
@@ -227,7 +230,7 @@ impl App {
         ListingKey {
             parts: self.group_projects(folder).into_iter().filter_map(part).collect(),
             flat: self.settings.flat_list,
-            filter: self.group_filter.text.clone(),
+            filter: filter.clone(),
             folded: self.group_folded.clone(),
             chinese: crate::core::lang::is_chinese(),
         }
@@ -346,7 +349,7 @@ impl App {
     }
 
     pub fn group_files_for(&self, ids: &HashSet<String>, folder: &Path) -> Vec<(ProjectId, Vec<FileChange>)> {
-        files_for(ids, &self.group_members(folder), &self.group_filter.text)
+        files_for(ids, &self.group_members(folder), &self.group_file_filter())
     }
 
     /// The files the list's selection stands for, by repository.
@@ -400,7 +403,7 @@ impl App {
                 }
             }
             Some((project, Some(own))) => {
-                let filter = self.group_filter.text.clone();
+                let filter = self.group_file_filter();
                 if let Some(p) = self.project_mut(project) {
                     p.fold_under(own, row.expanded, FileList::Changes, &filter);
                 }
@@ -426,7 +429,7 @@ impl App {
 
     /// Where Next or Previous File goes through every repository's files; None at either end.
     pub fn group_step_target(&self, folder: &Path, delta: i32) -> Option<(ProjectId, FileChange)> {
-        let files = ordered_files(&self.group_members(folder), self.settings.flat_list, &self.group_filter.text, self.group_selection.as_deref());
+        let files = ordered_files(&self.group_members(folder), self.settings.flat_list, &self.group_file_filter(), self.group_selection.as_deref());
         if files.is_empty() {
             return None;
         }
@@ -778,7 +781,7 @@ mod tests {
             Member { id: 2, title: "docs".into(), branch: Some("main".into()), changes: &none, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
             Member { id: 3, title: "web".into(), branch: Some("feature/cart".into()), changes: &web, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
         ];
-        let rows = rows(&members, false, &HashSet::new(), "");
+        let rows = rows(&members, false, &HashSet::new(), &"".into());
         assert_eq!(
             describe(&rows),
             [
@@ -807,21 +810,31 @@ mod tests {
         assert_eq!(describe(&folded), ["services/api @main 3", "  src/ 2", "  Unversioned Files 1", "    notes.txt", "web @feature/cart 1"]);
         assert!(!folded[4].expanded);
         // A filter leaves out the repositories it keeps nothing of.
-        assert_eq!(describe(&super::rows(&members, true, &HashSet::new(), "server")), ["services/api @main 1", "  src/Server.kt"]);
+        assert_eq!(describe(&super::rows(&members, true, &HashSet::new(), &"server".into())), ["services/api @main 1", "  src/Server.kt"]);
 
         // Rows stand for the files of their repository.
-        let parts = files_for(&HashSet::from([header_id(3), row_id(1, "d:changes:src")]), &members, "");
+        let parts = files_for(&HashSet::from([header_id(3), row_id(1, "d:changes:src")]), &members, &"".into());
         assert_eq!(parts.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(parts[0].1.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["src/Server.kt", "src/Routes.kt"]);
-        let unversioned = files_for(&HashSet::from([row_id(1, "g:unversioned")]), &members, "");
+        let unversioned = files_for(&HashSet::from([row_id(1, "g:unversioned")]), &members, &"".into());
         assert_eq!(unversioned.len(), 1);
         assert_eq!(unversioned[0].1[0].path, "notes.txt");
         // Next File goes through the repositories in turn.
-        let ordered: Vec<String> = ordered_files(&members, false, "", None).into_iter().map(|(id, c)| format!("{id}:{}", c.path)).collect();
+        let ordered: Vec<String> = ordered_files(&members, false, &"".into(), None).into_iter().map(|(id, c)| format!("{id}:{}", c.path)).collect();
         assert_eq!(ordered, ["1:src/Routes.kt", "1:src/Server.kt", "1:notes.txt", "3:app.ts"]);
     }
 
+    /// A header of files set apart is as deep as the repository's others, whichever of them there are.
+    #[test]
+    fn images_alone_set_apart_are_as_deep_as_the_other_files() {
+        let changes = [fc("src/Order.swift", ChangeKind::Modified), fc("icon.png", ChangeKind::Modified)];
+        let member = Member { id: 1, title: "shop".into(), branch: None, changes: &changes, collapsed: Cow::Owned(HashSet::new()), from: "", files_apart: true };
+        let rows = rows(&[member], true, &HashSet::new(), &"".into());
+        assert_eq!(rows.iter().map(|r| r.depth).collect::<Vec<_>>(), [0, 1, 1, 2]);
+        assert_eq!(rows[2].id, row_id(1, "g:images"));
+    }
+
     fn rows_with(members: &[Member], folded: &HashSet<String>) -> Vec<ChangeRow> {
-        rows(members, false, folded, "")
+        rows(members, false, folded, &"".into())
     }
 }

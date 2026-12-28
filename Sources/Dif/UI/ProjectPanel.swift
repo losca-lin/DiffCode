@@ -170,7 +170,7 @@ struct ChangesList: View {
 
     var body: some View {
         let part = project.changesPart
-        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.filter)
+        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.fileFilter)
         let from = project.listedFrom
         let listing = kept.value(for: key) {
             ChangeListing(rows: ChangeTree.rows(from: from, changes: project.shown, flat: key.flat, collapsed: part.collapsed, filter: key.filter,
@@ -195,7 +195,7 @@ struct ChangesList: View {
             stack {
             VStack(spacing: 0) {
             if project.listed.count > 8 || !project.filter.isEmpty {
-                FilterField(text: $project.filter, placeholder: L("Filter files", "筛选文件"))
+                FilterField(files: $project.filter)
             }
             if let message = project.errorMessage, project.listed.isEmpty {
                 EmptyListState(symbol: "exclamationmark.triangle", title: L("Could not read repository", "无法读取仓库"), detail: message)
@@ -208,7 +208,7 @@ struct ChangesList: View {
                     Spacer()
                 }
             } else if rows.isEmpty {
-                EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
+                EmptyListState(noFileMatches: project.fileFilter)
             } else {
                 KeyboardList(rows: rows,
                              selection: Binding(get: { project.selectedChangeID }, set: { id in
@@ -247,7 +247,7 @@ struct ChangesList: View {
 
     private func toggle(_ row: ChangeRow) {
         guard row.file == nil else { return }
-        project.fold(row.id, row.isExpanded, in: \.collapsed, filter: project.filter)
+        project.fold(row.id, row.isExpanded, in: \.collapsed, filter: project.fileFilter)
     }
 
     /// A row's tick: a file's own, or for a folder or group whether all, some or none of the files under it go in.
@@ -687,10 +687,10 @@ struct ComparisonList: View {
 
     var body: some View {
         let part = project.comparePart
-        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.filter)
+        let key = ListingKey(parts: [part], flat: store.settings.flatList, filter: project.fileFilter)
         let from = project.comparedFrom, leftOut = project.compareLeftOut.count
         let rows = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.compareChanges, flat: key.flat, collapsed: part.collapsed,
+            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.comparedShown, flat: key.flat, collapsed: part.collapsed,
                                                 filter: key.filter, splitUnversioned: true, filesApart: part.filesApart))
         }.rows
         VStack(spacing: 0) {
@@ -701,8 +701,30 @@ struct ComparisonList: View {
                     ComparisonBanner(comparison: comparison, project: project) { store.endComparison() }
                 }
             }
-            if project.compareChanges.count > 8 || !project.filter.isEmpty {
-                FilterField(text: $project.filter, placeholder: L("Filter files", "筛选文件"))
+            // With the button for the authors there, the field costs no room.
+            let hasAuthors = project.offersComparedAuthors && !project.compareChanges.isEmpty
+            if project.compareChanges.count > 8 || !project.filter.isEmpty || hasAuthors {
+                HStack(spacing: 4) {
+                    FilterField(files: $project.filter, trailingPadding: hasAuthors ? 0 : 8)
+                    if hasAuthors {
+                        IconButton(symbol: project.compareAuthor == nil ? "person" : "person.fill",
+                                   help: L("Show only the files one person changed", "只看某个人改过的文件"), isActive: project.compareAuthor != nil, size: 11.5) {
+                            store.askWhoChanged(in: project)
+                            popUpAtPointer(LogAuthorMenu.menu(comparedIn: project) { store.showCompared(by: $0, in: project) })
+                        }
+                        .padding(.top, 6)
+                        .padding(.trailing, 6)
+                    }
+                }
+            }
+            if let author = project.compareAuthor {
+                // ✕ lists everyone's files again.
+                let isMe = project.meInComparison.map { project.compareWho?.isSame(author, $0) == true } ?? false
+                FilterChip(symbol: "person", text: isMe ? L("Changed by me", "我改过的文件") : L("Changed by \(author.label)", "\(author.label) 改过的文件"),
+                           help: (author.email.isEmpty ? author.name : "\(author.name) <\(author.email)>") + "\n"
+                               + L("The files of their commits, and of commits that name them as a co-author. Others may have changed the same files.",
+                                   "此人的提交改过的文件，提交说明里写为共同作者的也算。文件里可能也有别人的改动。"),
+                           clearHelp: L("Everyone's files", "所有人的文件")) { store.showCompared(by: nil, in: project) }
             }
             if project.compareChanges.isEmpty {
                 if project.isLoadingCompare {
@@ -716,7 +738,7 @@ struct ComparisonList: View {
                                    detail: leftOut > 0 ? L("No file differs in this folder.", "这个文件夹里的文件都相同。") : project.comparison?.sameText ?? "")
                 }
             } else if rows.isEmpty {
-                EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
+                EmptyListState(noFileMatches: project.fileFilter)
             } else {
                 KeyboardList(rows: rows,
                              selection: Binding(get: { project.compareSelectedID }, set: { id in
@@ -749,7 +771,7 @@ struct ComparisonList: View {
 
     private func toggle(_ row: ChangeRow) {
         guard row.file == nil else { return }
-        project.fold(row.id, row.isExpanded, in: \.compareCollapsed, filter: project.filter)
+        project.fold(row.id, row.isExpanded, in: \.compareCollapsed, filter: project.fileFilter)
     }
 
     private func handleKey(_ event: NSEvent, _ row: ChangeRow?, _ rows: [ChangeRow]) -> Bool {
@@ -771,6 +793,7 @@ struct ComparisonList: View {
             return true
         case 53:
             if !project.filter.isEmpty { project.filter = ""; return true }
+            if project.compareAuthor != nil { store.showCompared(by: nil, in: project); return true }
             return false
         default:
             return false
@@ -1054,29 +1077,56 @@ struct FilterField: View {
     var placeholder: String
     /// Smaller when buttons follow the field on the same line.
     var trailingPadding: CGFloat = 8
+    /// Over a list of files, a regular expression can be typed too (#213).
+    var isForFiles = false
+    @Environment(AppStore.self) private var store
 
     var body: some View {
+        let isPattern = isForFiles && store.settings.filtersByPattern
+        let isBroken = isPattern && FileFilter(text, isPattern: true).isBroken
         HStack(spacing: 6) {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.ui(size: 11, weight: .medium))
                 .foregroundStyle(Color.difText3)
-            TextField(placeholder, text: $text)
+            // The prompt says its own grey: with a colour set for the text it would take that.
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(Color.difText3))
                 .textFieldStyle(.plain)
                 .font(.ui(size: 12))
+                .foregroundStyle(isBroken ? Color.difRemoved : Color.difText)
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(.ui(size: 11)).foregroundStyle(Color.difText3)
                 }
                 .buttonStyle(.plain)
             }
+            if isForFiles {
+                Button { store.togglePatternFilter() } label: {
+                    Text(".*")
+                        .font(.ui(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isPattern ? Color.difAccent : Color.difText3)
+                        .frame(width: UI.s(20), height: UI.s(18))
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(isPattern ? Color.difSelection : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isBroken ? L("Not a valid regular expression", "正则表达式有误") : L("Regular expression", "正则表达式"))
+            }
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 9)
+        .padding(.trailing, isForFiles ? 4 : 9)
         .frame(height: UI.s(26))
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.difChip))
         .padding(.leading, 8)
         .padding(.trailing, trailingPadding)
         .padding(.top, 8)
         .padding(.bottom, 2)
+    }
+}
+
+extension FilterField {
+    /// Over a list of files.
+    init(files text: Binding<String>, trailingPadding: CGFloat = 8) {
+        self.init(text: text, placeholder: L("Filter files", "筛选文件"), trailingPadding: trailingPadding, isForFiles: true)
     }
 }
 
@@ -1231,9 +1281,16 @@ enum LogAuthorMenu {
         menu(authors: project.logAuthors, me: project.me, picked: project.logAuthor) { project.filterLog(by: $0) }
     }
 
+    /// Who changed the files of a comparison, with how many of them (#213).
+    @MainActor static func menu(comparedIn project: Project, pick: @escaping (LogAuthor?) -> Void) -> NSMenu {
+        let picked = project.compareAuthor.flatMap { author in project.comparedAuthors.first { project.compareWho?.isSame($0, author) == true } ?? author }
+        return menu(authors: project.comparedAuthors, me: project.meInComparison, picked: picked, shown: .max, pick: pick)
+    }
+
     /// The menu for `authors` (Me first when known), with `picked` ticked; `pick` gets the one chosen, nil for All
     /// Authors. The Git graph's too (#78).
-    @MainActor static func menu(authors: [LogAuthor], me: LogAuthor?, picked current: LogAuthor?, pick: @escaping (LogAuthor?) -> Void) -> NSMenu {
+    @MainActor static func menu(authors: [LogAuthor], me: LogAuthor?, picked current: LogAuthor?, shown: Int = LogAuthorMenu.shown,
+                                pick: @escaping (LogAuthor?) -> Void) -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, _ author: LogAuthor?) {
             let item = ClosureMenuItem(title) { pick(author) }
@@ -1308,6 +1365,16 @@ struct EmptyListState: View {
     var symbol: String
     var title: String
     var detail: String
+
+    init(symbol: String, title: String, detail: String) {
+        (self.symbol, self.title, self.detail) = (symbol, title, detail)
+    }
+
+    /// Nothing in a list of files passes what is typed over it.
+    init(noFileMatches filter: FileFilter) {
+        self.init(symbol: "line.3.horizontal.decrease.circle", title: filter.isBroken ? L("Not a valid regular expression", "正则表达式有误")
+                                                                                       : L("No files match", "没有匹配的文件"), detail: "")
+    }
 
     var body: some View {
         VStack(spacing: 8) {

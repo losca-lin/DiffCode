@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use super::file_filter::{FileFilter, Finder};
 use super::one_folder::is_under;
 use crate::core::apart_kind::ApartKind;
 use crate::core::git::{ChangeKind, FileChange};
@@ -152,14 +153,13 @@ pub fn path_from<'a>(path: &'a str, from: &str) -> &'a str {
     }
 }
 
-/// Whether a filter typed over a list keeps a file (`needle`: trimmed and in lower case). It is looked for in the path as
-/// the list has it, from the folder `from` on.
-pub fn passes(change: &FileChange, needle: &str, from: &str) -> bool {
-    needle.is_empty() || path_from(&change.path, from).to_lowercase().contains(needle)
+/// Whether a filter typed over a list keeps a file. It goes by the path as the list has it, from the folder `from` on.
+pub fn passes(change: &FileChange, filter: &Finder, from: &str) -> bool {
+    filter.keeps(path_from(&change.path, from))
 }
 
 /// `rows_from` the repository's top.
-pub fn rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, filter: &str, split_unversioned: bool) -> Vec<ChangeRow> {
+pub fn rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, filter: &FileFilter, split_unversioned: bool) -> Vec<ChangeRow> {
     rows_from("", changes, flat, collapsed, filter, split_unversioned, false)
 }
 
@@ -173,12 +173,11 @@ pub fn rows_from(
     changes: &[FileChange],
     flat: bool,
     collapsed: &HashSet<String>,
-    filter: &str,
+    filter: &FileFilter,
     split_unversioned: bool,
     files_apart: bool,
 ) -> Vec<ChangeRow> {
-    let needle = filter.trim().to_lowercase();
-    let visible: Vec<&FileChange> = changes.iter().filter(|c| passes(c, &needle, from)).collect();
+    let visible = passing(changes, filter, from);
     // The files of a list that stay in it, then those set apart.
     let divided = |files: &[&FileChange], key: &str, list: &str, depth: usize| {
         let (others, apart): (Vec<_>, Vec<_>) =
@@ -216,15 +215,16 @@ pub fn rows_from(
 }
 
 /// The rows of two folders compared (#146): what differs, then what only one of them has.
-pub fn side_rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, filter: &str) -> Vec<ChangeRow> {
-    let visible = passing(changes, filter);
+pub fn side_rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, filter: &FileFilter) -> Vec<ChangeRow> {
+    let visible = passing(changes, filter, "");
     let groups = vec![("differ", l("Different", "内容不同")), ("left", l("Only on the Left", "只在左侧")), ("right", l("Only on the Right", "只在右侧"))];
     grouped(&visible, groups, flat, collapsed, "", side_of)
 }
 
-fn passing<'a>(changes: &'a [FileChange], filter: &str) -> Vec<&'a FileChange> {
-    let needle = filter.trim().to_lowercase();
-    changes.iter().filter(|c| needle.is_empty() || c.path.to_lowercase().contains(&needle)).collect()
+/// The files a filter typed over their list keeps.
+pub fn passing<'a>(changes: &'a [FileChange], filter: &FileFilter, from: &str) -> Vec<&'a FileChange> {
+    let finder = filter.finder();
+    changes.iter().filter(|c| passes(c, &finder, from)).collect()
 }
 
 fn side_of(change: &FileChange) -> &'static str {
@@ -236,9 +236,9 @@ fn side_of(change: &FileChange) -> &'static str {
 }
 
 /// `files_for`, of the rows of `side_rows`: what the filter leaves out is not under them.
-pub fn side_files_for(ids: &HashSet<String>, changes: &[FileChange], filter: &str) -> Vec<FileChange> {
+pub fn side_files_for(ids: &HashSet<String>, changes: &[FileChange], filter: &FileFilter) -> Vec<FileChange> {
     let rows = RowSet::new(ids, false);
-    passing(changes, filter).into_iter().filter(|c| rows.holds_in(c, side_of(c))).cloned().collect()
+    passing(changes, filter, "").into_iter().filter(|c| rows.holds_in(c, side_of(c))).cloned().collect()
 }
 
 fn grouped(
@@ -339,12 +339,12 @@ fn emit(node: &Node, path: &str, group: &str, depth: usize, collapsed: &HashSet<
 }
 
 /// Files in display order, ignoring what is collapsed.
-pub fn ordered_files(changes: &[FileChange], flat: bool, filter: &str, split_unversioned: bool) -> Vec<FileChange> {
+pub fn ordered_files(changes: &[FileChange], flat: bool, filter: &FileFilter, split_unversioned: bool) -> Vec<FileChange> {
     ordered_files_from("", changes, flat, filter, split_unversioned, false)
 }
 
 /// The same, of a list that starts at the folder `from`.
-pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &str, split_unversioned: bool, files_apart: bool) -> Vec<FileChange> {
+pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &FileFilter, split_unversioned: bool, files_apart: bool) -> Vec<FileChange> {
     rows_from(from, changes, flat, &HashSet::new(), filter, split_unversioned, files_apart).into_iter().filter_map(|r| r.file().cloned()).collect()
 }
 
@@ -441,7 +441,7 @@ mod tests {
             fc("README.md", ChangeKind::Modified),
             fc("new.txt", ChangeKind::Untracked),
         ];
-        let rows = rows(&changes, false, &HashSet::new(), "", true);
+        let rows = rows(&changes, false, &HashSet::new(), &"".into(), true);
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["g:changes", "d:changes:app/src/main", "f:app/src/main/A.kt", "f:app/src/main/B.kt", "f:README.md", "g:unversioned", "f:new.txt"]);
         match &rows[1].kind {
@@ -470,7 +470,7 @@ mod tests {
             half("a.txt", ChangeKind::Modified, Stage::Unstaged),
             half("new.txt", ChangeKind::Untracked, Stage::Unstaged),
         ];
-        let ids: Vec<String> = rows(&changes, true, &HashSet::new(), "", true).into_iter().map(|r| r.id).collect();
+        let ids: Vec<String> = rows(&changes, true, &HashSet::new(), &"".into(), true).into_iter().map(|r| r.id).collect();
         let staged_id = ChangeRow::change_id(&changes[0]);
         assert_eq!(ids, ["g:staged", staged_id.as_str(), "g:changes", "f:a.txt", "g:unversioned", "f:new.txt"]);
         assert_ne!(staged_id, "f:a.txt");

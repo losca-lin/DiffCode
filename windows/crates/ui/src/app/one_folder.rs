@@ -4,11 +4,12 @@
 //! whole repository's, and so is everything while a merge or a rebase is in progress.
 
 use super::change_tree::ChangeRow;
+use super::file_filter::FileFilter;
 use super::file_tree::{self, TreeRow};
 use super::listing::Versioned;
 use super::project::{HistoryFilter, Project, ProjectId, ProjectTab};
 use super::{project_tree, App, MenuItem};
-use crate::core::fuzzy::{self, Ranked};
+use crate::core::fuzzy::Ranked;
 use crate::core::git::{ChangeKind, Commit, FileChange};
 use crate::core::lang::l;
 use crate::core::lf;
@@ -40,11 +41,11 @@ fn belongs(folder: &str, change: &FileChange) -> bool {
     touches(folder, change) || change.kind == ChangeKind::Conflicted
 }
 
-/// The files under `folder` that `query` finds, by their paths from there: the way to the folder, which they all share,
+/// The files under `folder` that `filter` finds, by their paths from there: the way to the folder, which they all share,
 /// tells none of them apart.
-pub(super) fn rank_under(folder: &str, query: &str, paths: &[String]) -> Vec<Ranked> {
+pub(super) fn rank_under(folder: &str, filter: &FileFilter, paths: &[String]) -> Vec<Ranked> {
     let inside: Vec<String> = paths.iter().filter(|p| is_under(folder, p)).map(|p| p[folder.len() + 1..].to_string()).collect();
-    let mut found = fuzzy::rank(query, &inside, 200, || false);
+    let mut found = filter.rank(&inside, 200);
     for r in &mut found {
         r.path = format!("{folder}/{}", r.path);
         r.positions.iter_mut().for_each(|at| *at += folder.len() + 1);
@@ -183,6 +184,7 @@ impl Project {
         self.compare_left_out = outside;
         if *self.compare_changes != inside {
             self.compare_changes = Versioned::from(inside);
+            self.sort_out_compared();
         }
     }
 
@@ -195,6 +197,7 @@ impl Project {
     pub(super) fn clear_compared(&mut self) {
         self.compare_changes.clear();
         self.compare_left_out.clear();
+        self.forget_who_changed();
     }
 }
 
@@ -487,7 +490,7 @@ mod tests {
     /// The rows of the changes, folders and files, each with the name it shows.
     fn rows(app: &App, id: ProjectId) -> Vec<String> {
         let p = app.project(id).unwrap();
-        super::super::change_tree::rows_from(p.listed_from(), p.listed(), false, &Default::default(), &p.filter.text, true, false)
+        super::super::change_tree::rows_from(p.listed_from(), p.listed(), false, &Default::default(), &p.file_filter(), true, false)
             .iter()
             .map(|r| match &r.kind {
                 RowKind::Directory { name, count } => format!("{}{name}/ {count}", "  ".repeat(r.depth)),

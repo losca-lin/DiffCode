@@ -42,8 +42,7 @@ extension AppStore {
 
     /// The changes the list shows, i.e. with its filter applied, and of the conflicts alone when it has only those.
     func visibleChanges(in project: Project) -> [FileChange] {
-        let needle = ChangeTree.needle(project.filter), from = project.listedFrom
-        return needle.isEmpty ? project.shown : project.shown.filter { ChangeTree.passes($0, needle, from: from) }
+        ChangeTree.passing(project.shown, project.fileFilter, from: project.listedFrom)
     }
 
     /// Every file selected in the Changes list; a selected folder or group stands for the files under it.

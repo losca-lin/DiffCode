@@ -29,7 +29,7 @@ struct FileTreePanel: View {
         let only = project.onlyFolder
         VStack(spacing: 0) {
             HStack(spacing: 1) {
-                FilterField(text: $project.treeFilter, placeholder: L("Filter files", "筛选文件"), trailingPadding: 4)
+                FilterField(files: $project.treeFilter, trailingPadding: 4)
                     .help(L("Filter files — or click in the tree and just type", "筛选文件 — 也可以点一下文件树后直接打字"))
                 Group {
                     IconButton(symbol: "list.bullet.rectangle",
@@ -74,8 +74,11 @@ struct FileTreePanel: View {
                         EmptyListState(symbol: "folder", title: L("This folder is not here now", "现在没有这个文件夹"),
                                        detail: L("\(only) may be on another branch, or moved or deleted.", "\(only) 可能在别的分支上，或者已经移走、删除。"))
                     } else {
-                        EmptyListState(symbol: filtering ? "line.3.horizontal.decrease.circle" : "folder",
-                                       title: filtering ? L("No files match", "没有匹配的文件") : L("No files", "没有文件"), detail: "")
+                        if filtering {
+                            EmptyListState(noFileMatches: project.treeFileFilter)
+                        } else {
+                            EmptyListState(symbol: "folder", title: L("No files", "没有文件"), detail: "")
+                        }
                     }
                 } else {
                 // Rows the user picks open in the viewer; rows selected from code (locating a file) only move the highlight.
@@ -208,8 +211,9 @@ struct FileTreePanel: View {
         default:
             // Speed search, as in IntelliJ's trees: typing filters without leaving the list.
             let flags = event.modifierFlags.intersection([.command, .control, .option])
+            let others = store.settings.filtersByPattern ? "._-/^$*+?()[]{}|\\" : "._-/"
             guard flags.isEmpty, let typed = event.characters, !typed.isEmpty,
-                  typed.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "._-/".unicodeScalars.contains($0) }) else { return false }
+                  typed.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || others.unicodeScalars.contains($0) }) else { return false }
             project.treeFilter += typed
             return true
         }

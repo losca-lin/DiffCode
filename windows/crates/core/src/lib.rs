@@ -7,6 +7,7 @@ pub mod typed_path;
 pub mod test_files;
 pub mod image_files;
 pub mod apart_kind;
+pub mod change_authors;
 pub mod util;
 pub mod text_codec;
 pub mod json;

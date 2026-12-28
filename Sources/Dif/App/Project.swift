@@ -243,6 +243,7 @@ final class Project: Identifiable {
     var selectedChangeIDs: Set<String> = []
     var collapsed = ChangeTree.apartHeaders
     var filter = "" { didSet { if filter.isEmpty, !apartFoldedInSearch.isEmpty { apartFoldedInSearch = [] } } }
+    var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern) }
     /// The headers of files set apart that were folded while something is typed over a list, which opens them (`FilesApart`).
     var apartFoldedInSearch: Set<String> = []
     /// The tests and the images are listed under headers of their own (the setting).
@@ -329,6 +330,7 @@ final class Project: Identifiable {
     var treeSelectedIDs: Set<String> = []
     var treeExpanded: Set<String> = [] { didSet { versions.treeExpanded = ListVersion.next() } }
     var treeFilter = ""
+    var treeFileFilter: FileFilter { FileFilter(treeFilter, isPattern: Settings.shared.filtersByPattern) }
     var treeMatches: [Fuzzy.Ranked] = [] { didSet { versions.treeMatches = ListVersion.next() } }
     /// Bumped whenever the file index is rebuilt.
     var treeVersion = 0
@@ -418,6 +420,22 @@ final class Project: Identifiable {
     /// The Changes tab lists what differs from this commit instead of the local changes.
     var comparison: Comparison?
     var compareChanges: [FileChange] = [] { didSet { versions.compareChanges = ListVersion.next() } }
+    /// Of a branch or commit comparison, who changed which files (#213); nil until that is read.
+    var compareWho: ChangeAuthors? {
+        didSet {
+            comparedCache = nil
+            // The rows go by it only with one person's files listed.
+            if compareAuthor != nil { versions.compareChanges = ListVersion.next() }
+        }
+    }
+    /// The one whose files alone are listed; nil for everyone's.
+    var compareAuthor: LogAuthor? { didSet { versions.compareChanges = ListVersion.next() } }
+    /// The commits read last, and what was found in them.
+    @ObservationIgnored var compareWhoKey: [String] = []
+    @ObservationIgnored var compareWhoRead: ChangeAuthors?
+    /// Too many commits to read their files unasked.
+    var compareWhoWaits = false
+    @ObservationIgnored var comparedCache: (version: Int, shown: [FileChange], authors: [LogAuthor])?
     /// What else differs, outside the folder the project is narrowed to: only counted.
     var compareLeftOut: [FileChange] = []
     var compareSelectedID: String? {
@@ -544,7 +562,7 @@ final class Project: Identifiable {
     }
 
     var comparedVersion: Int {
-        _ = compareChanges
+        _ = (compareChanges, compareWho, compareAuthor)
         return versions.compareChanges
     }
 
@@ -553,10 +571,10 @@ final class Project: Identifiable {
         return versions.commitFiles
     }
 
-    var changesPart: ListingKey.Part { changesPart(filter: filter) }
+    var changesPart: ListingKey.Part { changesPart(filter: fileFilter) }
 
     /// - Parameter filter: what is typed over the list, which may be a group's.
-    func changesPart(filter: String) -> ListingKey.Part {
+    func changesPart(filter: FileFilter) -> ListingKey.Part {
         let apart = changesApart(filter: filter)
         return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: apart.collapsed, from: listedFrom,
                                onlyConflicts: showsOnlyConflicts, filesApart: apart.isOn)
@@ -1121,7 +1139,10 @@ final class Project: Identifiable {
             let counts = comparison.stash != nil ? nil
                 : await Git.leftRightCounts(comparison.target, current.other?.hash ?? "HEAD", in: self.url)
                     .map { CompareCounts(newer: $0.right, older: $0.left) }
+            // With one person's files listed, who changed what is known before the list is.
+            let who = self.compareAuthor != nil ? await self.whoChanged(current, counts) : nil
             guard !Task.isCancelled, let active = self.comparison, active.hasSameEnds(as: comparison) else { return }
+            if let who { self.setWhoChanged(who) }
             if current != active { self.comparison = current }
             if counts != self.compareCounts { self.compareCounts = counts }
             if let files {
@@ -1133,6 +1154,11 @@ final class Project: Identifiable {
             }
             self.isLoadingCompare = false
             self.onRefreshed?(self)
+            if who == nil {
+                let who = await self.whoChanged(current, counts)
+                guard !Task.isCancelled, self.comparison == current else { return }
+                self.setWhoChanged(who)
+            }
         }
     }
 
@@ -1285,16 +1311,16 @@ final class Project: Identifiable {
 
     func updateTreeFilter() {
         treeFilterTask?.cancel()
-        let query = treeFilter.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty, let index = treeIndex else {
+        let filter = treeFileFilter
+        guard !filter.isEmpty, let index = treeIndex else {
             treeMatches = []
             return
         }
         let paths = index.paths, folder = onlyFolder
         treeFilterTask = Task { @MainActor [weak self] in
             let ranked = await Task.detached(priority: .userInitiated) {
-                guard let folder else { return Fuzzy.rank(query: query, in: paths, limit: 200, isCancelled: { Task.isCancelled }) }
-                return OneFolder.rank(query: query, under: folder, in: paths, limit: 200, isCancelled: { Task.isCancelled })
+                guard let folder else { return filter.rank(paths, limit: 200, isCancelled: { Task.isCancelled }) }
+                return OneFolder.rank(filter, under: folder, in: paths, limit: 200, isCancelled: { Task.isCancelled })
             }.value
             guard let self, !Task.isCancelled else { return }
             self.treeMatches = ranked

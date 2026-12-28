@@ -135,6 +135,7 @@ final class AppStore {
     var groupSelection: String?
     var groupSelectedIDs: Set<String> = []
     var groupFolded: Set<String> = []
+    var groupFileFilter: FileFilter { FileFilter(groupFilter, isPattern: settings.filtersByPattern) }
     var groupFilter = "" {
         didSet { if groupFilter.isEmpty { for project in projects where !project.apartFoldedInSearch.isEmpty { project.apartFoldedInSearch = [] } } }
     }

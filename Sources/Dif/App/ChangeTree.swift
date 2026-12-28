@@ -63,13 +63,11 @@ enum ChangeTree {
         (path(change.path, from: from) as NSString).deletingLastPathComponent
     }
 
-    /// What a filter typed over a list looks for.
-    static func needle(_ filter: String) -> String { filter.trimmingCharacters(in: .whitespaces).lowercased() }
-
-    /// Whether a filter typed over a list keeps a file. `needle` is looked for in the path as the list has it, from the
-    /// folder `from` on.
-    static func passes(_ change: FileChange, _ needle: String, from: String) -> Bool {
-        needle.isEmpty || path(change.path, from: from).lowercased().contains(needle)
+    /// The files a filter typed over a list keeps. It is looked for in the path as the list has it, from the folder `from` on.
+    static func passing(_ changes: [FileChange], _ filter: FileFilter, from: String = "") -> [FileChange] {
+        guard !filter.isEmpty else { return changes }
+        let finder = filter.finder
+        return changes.filter { finder.keeps(path($0.path, from: from)) }
     }
 
     /// - Parameters:
@@ -78,10 +76,9 @@ enum ChangeTree {
     ///   - splitUnversioned: show untracked files under their own "Unversioned Files" header, as IntelliJ does.
     ///   - filesApart: the tests and the images come last, each under a header of their own (`FilesApart`). In the
     ///     staging-area mode each of its lists has them at its own end, as what a commit takes is what is under "Staged".
-    static func rows(from: String = "", changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String,
+    static func rows(from: String = "", changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: FileFilter,
                      splitUnversioned: Bool, filesApart: Bool = false) -> [ChangeRow] {
-        let needle = needle(filter)
-        let visible = needle.isEmpty ? changes : changes.filter { passes($0, needle, from: from) }
+        let visible = passing(changes, filter, from: from)
 
         // The staging-area mode (#35) lists what is staged first, then what is not.
         let staging = splitUnversioned && changes.contains { $0.stage != nil }
@@ -129,15 +126,10 @@ enum ChangeTree {
     static func apartKind(ofGroup group: String) -> ApartKind? { ApartKind(rawValue: group.split(separator: ".").last.map(String.init) ?? "") }
 
     /// The rows of two folders compared (#146): what differs, then what only one of them has.
-    static func sideRows(changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: String) -> [ChangeRow] {
+    static func sideRows(changes: [FileChange], flat: Bool, collapsed: Set<String>, filter: FileFilter) -> [ChangeRow] {
         let visible = passing(changes, filter)
         let groups = [("differ", L("Different", "内容不同")), ("left", L("Only on the Left", "只在左侧")), ("right", L("Only on the Right", "只在右侧"))]
         return grouped(visible, groups, flat: flat, collapsed: collapsed, from: "", by: side(of:))
-    }
-
-    private static func passing(_ changes: [FileChange], _ filter: String) -> [FileChange] {
-        let needle = needle(filter)
-        return needle.isEmpty ? changes : changes.filter { passes($0, needle, from: "") }
     }
 
     private static func side(of change: FileChange) -> String {
@@ -145,7 +137,7 @@ enum ChangeTree {
     }
 
     /// `files(for:in:)`, of the rows of `sideRows`: what the filter leaves out is not under them.
-    static func sideFiles(for ids: Set<String>, in changes: [FileChange], filter: String) -> [FileChange] {
+    static func sideFiles(for ids: Set<String>, in changes: [FileChange], filter: FileFilter) -> [FileChange] {
         let rows = RowSet(ids)
         return passing(changes, filter).filter { rows.holds($0, in: side(of: $0)) }
     }
@@ -224,7 +216,7 @@ enum ChangeTree {
     }
 
     /// Files in display order, ignoring collapsed state. `from` as `rows` takes it.
-    static func orderedFiles(from: String = "", changes: [FileChange], flat: Bool, filter: String, splitUnversioned: Bool,
+    static func orderedFiles(from: String = "", changes: [FileChange], flat: Bool, filter: FileFilter, splitUnversioned: Bool,
                              filesApart: Bool = false) -> [FileChange] {
         rows(from: from, changes: changes, flat: flat, collapsed: [], filter: filter, splitUnversioned: splitUnversioned, filesApart: filesApart)
             .compactMap(\.file)

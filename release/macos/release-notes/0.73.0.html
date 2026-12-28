@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>DiffCode 0.73.0</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 12px 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd, code { font: 12px ui-monospace, Menlo, monospace; }
+  hr { border: none; border-top: 1px solid rgba(128, 128, 128, 0.35); margin: 14px 0; }
+</style>
+</head>
+<body>
+<h2>DiffCode 0.73.0</h2>
+
+<h3>新增</h3>
+<ul>
+  <li><b>比较两个分支时，可以只看某个人改过的文件。</b>点文件列表上方的人像按钮，选一个人，就只留下此人改过的文件。squash 合并的提交里，<code>Co-authored-by</code> 写到的人也算；和工作区比较时，还没提交的改动算你自己的。留下的是完整的文件，里面可能也有别人的改动。</li>
+  <li><b>「筛选文件」支持正则表达式。</b>点框里的 <code>.*</code>，输入的就当作正则：<code>\.(kt|java)$</code> 只留下 Kotlin 和 Java 文件，<code>^app/</code> 只留下 <code>app</code> 里的。对所有文件列表和文件树都有效，开关会记住。</li>
+</ul>
+
+<h3>修复</h3>
+<ul>
+  <li><b>列表一出现，方向键就能用。</b>以前打开分支比较时，文件列表偶尔没有拿到键盘。</li>
+  <li><b>分组的改动列表里，图片和其他文件对齐了。</b>仓库里只有图片、没有测试代码被单独分组时，「图片资源」以前会偏左一级。</li>
+</ul>
+
+<hr>
+
+<h3>New</h3>
+<ul>
+  <li><b>See what one person changed between two branches.</b> Compare two branches, click the person button above the list of files and pick a name: only the files that person changed stay. People named in the <code>Co-authored-by</code> lines of a squashed commit count too, and in a comparison with the working tree what is not committed yet counts as yours. Files are listed whole, so there may be other people's lines in them.</li>
+  <li><b>Filter files with a regular expression.</b> Click <code>.*</code> in the field and what you type is a pattern: <code>\.(kt|java)$</code> leaves Kotlin and Java files, <code>^app/</code> what is in <code>app</code>. It goes for every list of files and the file tree, and is remembered.</li>
+</ul>
+
+<h3>Fixed</h3>
+<ul>
+  <li><b>The arrow keys work as soon as a list appears.</b> Now and then, when a comparison opened, its list of files did not get the keyboard.</li>
+  <li><b>Images of a repository in a group are indented like its other files.</b> Without any tests set apart, they stood one step too far to the left.</li>
+</ul>
+</body>
+</html>

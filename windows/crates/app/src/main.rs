@@ -941,6 +941,12 @@ fn render_app(args: &[String], out: &str, dark: bool) {
         Some("tip") => app.point_out(diffcode_ui::app::feature_tips::FeatureTip::FilesApart),
         Some("goto") => app.show_go_to_line(),
         Some("log") => app.toggle_tab(diffcode_ui::app::project::ProjectTab::Log),
+        // What the branch checked out changed since it left main.
+        Some("compared") => {
+            if let Some(id) = app.selected {
+                app.compare_in("refs/heads/main".into(), "main".into(), true, id);
+            }
+        }
         Some("search") => {
             app.project_search = Some(Default::default());
             app.focus_request = Some(diffcode_ui::app::ids::project_search());

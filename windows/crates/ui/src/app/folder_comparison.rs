@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::change_tree::{self, ChangeRow};
+use super::file_filter::FileFilter;
 use super::listing::Versioned;
 use super::{ids, App, ClipboardCommand, MenuItem, PlatformRequest};
 use crate::core::diff::{join_repo_path, DiffRequest, Side, Source};
@@ -38,6 +39,8 @@ pub struct Folders {
     pub includes_ignored: bool,
     pub collapsed: HashSet<String>,
     pub filter: TextField,
+    /// It is a regular expression: the setting, as it is.
+    pub filters_by_pattern: bool,
     pub selected: Option<String>,
     /// Every row picked, for what is done with several files at once.
     pub picked: HashSet<String>,
@@ -56,6 +59,10 @@ impl Folders {
         self.outcome.as_ref().map_or(&[], |o| &o.changes)
     }
 
+    pub fn file_filter(&self) -> FileFilter {
+        FileFilter::new(&self.filter.text, self.filters_by_pattern)
+    }
+
     pub fn selected_change(&self) -> Option<&FileChange> {
         let path = ChangeRow::path_of(self.selected.as_deref().filter(|id| id.starts_with("f:"))?);
         self.changes().iter().find(|c| c.path == path)
@@ -70,7 +77,7 @@ impl Folders {
     /// The files that what is done with a row is for: those under it, or under every row picked when it is one of them.
     pub fn files_under(&self, row: &str) -> Vec<FileChange> {
         let one = HashSet::from([row.to_string()]);
-        change_tree::side_files_for(if self.picked.contains(row) { &self.picked } else { &one }, self.changes(), &self.filter.text)
+        change_tree::side_files_for(if self.picked.contains(row) { &self.picked } else { &one }, self.changes(), &self.file_filter())
     }
 
     /// Takes files out that are the same on both sides now. The one picked makes way for the next.
@@ -91,7 +98,7 @@ impl Folders {
 
     /// The files of the list in its order, those folded away too.
     fn files(&self, flat: bool) -> Vec<FileChange> {
-        change_tree::side_rows(self.changes(), flat, &HashSet::new(), &self.filter.text).into_iter().filter_map(|r| r.file().cloned()).collect()
+        change_tree::side_rows(self.changes(), flat, &HashSet::new(), &self.file_filter()).into_iter().filter_map(|r| r.file().cloned()).collect()
     }
 }
 
@@ -157,6 +164,7 @@ impl App {
     pub fn open_folder_comparison(&mut self, named: Vec<PathBuf>) {
         self.settings.single_repository = true;
         let (mut named, mut folders) = (named.into_iter(), Folders::default());
+        folders.filters_by_pattern = self.settings.filters_by_pattern;
         folders.left = named.next();
         folders.right = named.next();
         self.folders = Some(folders);
@@ -412,7 +420,7 @@ mod tests {
         let selected = |app: &App| app.folders.as_ref().unwrap().selected.clone().unwrap();
         assert_eq!(selected(&app), "f:src/a.txt", "the first file is on screen");
         assert_eq!(app.viewer.request.as_ref().unwrap().path, "src/a.txt");
-        let rows = change_tree::side_rows(app.folders.as_ref().unwrap().changes(), true, &HashSet::new(), "");
+        let rows = change_tree::side_rows(app.folders.as_ref().unwrap().changes(), true, &HashSet::new(), &"".into());
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["g:differ", "f:src/a.txt", "f:src/b.txt", "g:left", "f:gone.txt", "g:right", "f:new.txt"]);
 

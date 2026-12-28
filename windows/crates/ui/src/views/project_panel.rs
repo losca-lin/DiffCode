@@ -388,34 +388,49 @@ const AUTHORS_SHOWN: usize = 30;
 /// The Log's author menu (#58): everyone, me, then those who wrote the most of what it lists.
 fn log_author_menu(app: &App, id: ProjectId) -> Vec<MenuItem> {
     let Some(p) = app.project(id) else { return Vec::new() };
-    let picked = |author: Option<&LogAuthor>| match (author, &p.log_author) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.is_same(b),
-        _ => false,
-    };
-    let pick = |author: Option<LogAuthor>| {
-        move |app: &mut App| {
-            if let Some(p) = app.project_mut(id) {
-                p.filter_log(author);
-            }
+    let is_picked = |author: &LogAuthor| p.log_author.as_ref().is_some_and(|a| a.is_same(author));
+    author_menu(&p.log_authors, p.me.as_ref(), p.log_author.is_none(), is_picked, AUTHORS_SHOWN, move |app, author| {
+        if let Some(p) = app.project_mut(id) {
+            p.filter_log(author);
         }
+    })
+}
+
+/// Who changed the files of a comparison, with how many of them (#213).
+pub(crate) fn compared_author_menu(app: &App, id: ProjectId) -> Vec<MenuItem> {
+    let Some(p) = app.project(id) else { return Vec::new() };
+    let is_picked = |author: &LogAuthor| p.compared_author().is_some_and(|a| p.is_same_in_comparison(a, author));
+    author_menu(p.compared_authors(), p.me_in_comparison(), p.compared_author().is_none(), is_picked, usize::MAX, move |app, author| app.show_compared_by(author, id))
+}
+
+fn author_menu(
+    authors: &[LogAuthor],
+    me: Option<&LogAuthor>,
+    everyone: bool,
+    is_picked: impl Fn(&LogAuthor) -> bool,
+    shown: usize,
+    pick_author: impl Fn(&mut App, Option<LogAuthor>) + Clone + 'static,
+) -> Vec<MenuItem> {
+    let pick = |author: Option<LogAuthor>| {
+        let pick_author = pick_author.clone();
+        move |app: &mut App| pick_author(app, author)
     };
-    let mut items = vec![MenuItem::new(l("All Authors", "所有作者"), pick(None)).checked(picked(None))];
-    if let Some(me) = &p.me {
+    let mut items = vec![MenuItem::new(l("All Authors", "所有作者"), pick(None)).checked(everyone)];
+    if let Some(me) = me {
         let label = me.label();
         items.push(MenuItem::separator());
-        items.push(MenuItem::new(lf!("Me ({label})", "我（{label}）"), pick(Some(me.clone()))).checked(picked(Some(me))));
+        items.push(MenuItem::new(lf!("Me ({label})", "我（{label}）"), pick(Some(me.clone()))).checked(is_picked(me)));
     }
     items.push(MenuItem::separator());
-    if p.log_authors.is_empty() {
+    if authors.is_empty() {
         items.push(MenuItem::new(l("Reading the authors…", "正在读取作者…"), |_| {}).disabled(true));
     }
-    for author in p.log_authors.iter().take(AUTHORS_SHOWN) {
+    for author in authors.iter().take(shown) {
         let (label, count) = (author.label(), author.commits);
-        items.push(MenuItem::new(format!("{label}  ·  {count}"), pick(Some(author.clone()))).checked(picked(Some(author))));
+        items.push(MenuItem::new(format!("{label}  ·  {count}"), pick(Some(author.clone()))).checked(is_picked(author)));
     }
-    if p.log_authors.len() > AUTHORS_SHOWN {
-        let rest = p.log_authors.len() - AUTHORS_SHOWN;
+    if authors.len() > shown {
+        let rest = authors.len() - shown;
         items.push(MenuItem::new(lf!("{rest} more: type a name in the search field", "还有 {rest} 位：在搜索框里输入名字"), |_| {}).disabled(true));
     }
     items
@@ -618,12 +633,15 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
         let row = area.take_top(t.s(36.0));
         let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
         if let Some(p) = app.project_mut(id) {
-            let outcome = components::filter_field(ui, platform, Id::new("changes-filter").with(id), field, &mut p.filter, &l("Filter files", "筛选文件"));
+            let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("changes-filter").with(id), field, &mut p.filter, p.filters_by_pattern);
             if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
                 if outcome == FieldOutcome::Cancel {
                     p.filter.set_text("");
                 }
                 app.focus_request = Some(ids::list());
+            }
+            if toggled {
+                app.toggle_pattern_filter();
             }
         }
     }
@@ -657,7 +675,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     let listing = vs.listing(list_id.with(("changes", id)), key, |key| file_listing(&shown, key, true));
     let rows = &listing.rows;
     if rows.is_empty() {
-        components::empty_state(ui, area, Icon::Filter, &l("No files match", "没有匹配的文件"), "");
+        components::no_file_matches(ui, area, &p.file_filter());
         return;
     }
     // A row's tick: a file's own, or for a folder or group whether all, some or none of the files under it go in.
@@ -792,7 +810,7 @@ fn listing_key(app: &App, id: ProjectId, version: u64, list: FileList, from: &st
     ListingKey {
         parts: vec![part],
         flat: app.settings.flat_list,
-        filter: p.filter(|_| list != FileList::Commit).map(|p| p.filter.text.clone()).unwrap_or_default(),
+        filter: p.filter(|_| list != FileList::Commit).map(|p| p.file_filter()).unwrap_or_default(),
         folded: HashSet::new(),
         chinese: crate::core::lang::is_chinese(),
     }
@@ -1429,17 +1447,49 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         left_out_row(app, ui, id, row, &text, false);
     }
     let Some(p) = app.project(id) else { return };
-    if p.compare_changes.len() > 8 || !p.filter.text.is_empty() {
+    // With the button for the authors there, the field costs no room.
+    let has_authors = p.offers_compared_authors() && !p.compare_changes.is_empty();
+    if p.compare_changes.len() > 8 || !p.filter.text.is_empty() || has_authors {
         let row = area.take_top(t.s(36.0));
-        let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
+        let who = Rect::new(row.right() - t.s(6.0) - t.s(26.0), row.y + t.s(9.0), t.s(26.0), t.s(24.0));
+        if has_authors {
+            // Whose files are listed (#213).
+            let tip = l("Show only the files one person changed", "只看某个人改过的文件");
+            if icon_button(ui, Id::new("compare-author"), who, Icon::Person, &tip, true, p.compared_author().is_some()).clicked {
+                app.ask_who_changed(id);
+                let items = compared_author_menu(app, id);
+                app.open_menu(Point::new(who.x, who.bottom() + t.s(2.0)), items);
+            }
+        }
+        let end = if has_authors { who.x - t.s(4.0) } else { row.right() - t.s(8.0) };
+        let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), end - row.x - t.s(8.0), t.s(26.0));
         if let Some(p) = app.project_mut(id) {
-            let outcome = components::filter_field(ui, platform, Id::new("compare-filter").with(id), field, &mut p.filter, &l("Filter files", "筛选文件"));
+            let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("compare-filter").with(id), field, &mut p.filter, p.filters_by_pattern);
             if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
                 if outcome == FieldOutcome::Cancel {
                     p.filter.set_text("");
                 }
                 app.focus_request = Some(ids::list());
             }
+            if toggled {
+                app.toggle_pattern_filter();
+            }
+        }
+    }
+    let Some(p) = app.project(id) else { return };
+    if let Some(author) = p.compared_author().cloned() {
+        // ✕ lists everyone's files again.
+        let chip = area.take_top(t.s(28.0));
+        let label = author.label().to_string();
+        let is_me = p.me_in_comparison().is_some_and(|me| p.is_same_in_comparison(&author, me));
+        let text = if is_me { l("Changed by me", "我改过的文件") } else { lf!("Changed by {label}", "{label} 改过的文件") };
+        let who = if author.email.is_empty() { author.name.clone() } else { format!("{} <{}>", author.name, author.email) };
+        let what = l(
+            "The files of their commits, and of commits that name them as a co-author. Others may have changed the same files.",
+            "此人的提交改过的文件，提交说明里写为共同作者的也算。文件里可能也有别人的改动。",
+        );
+        if filter_chip(ui, Id::new("compared-author-chip"), chip, Icon::Person, &text, &format!("{who}\n{what}"), &l("Everyone's files", "所有人的文件")) {
+            return app.show_compared_by(None, id);
         }
     }
     forget_search_folding(app, id);
@@ -1465,11 +1515,11 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     let list_id = ids::list();
     let memory = list_id.with(("compare", id));
     let from = p.compared_from().to_string();
-    let key = listing_key(app, id, p.compare_changes.version(), FileList::Compared, &from);
-    let listing = vs.listing(memory, key, |key| file_listing(&p.compare_changes, key, true));
+    let key = listing_key(app, id, p.compared_shown().version(), FileList::Compared, &from);
+    let listing = vs.listing(memory, key, |key| file_listing(p.compared_shown(), key, true));
     let rows = &listing.rows;
     if rows.is_empty() {
-        components::empty_state(ui, area, Icon::Filter, &l("No files match", "没有匹配的文件"), "");
+        components::no_file_matches(ui, area, &p.file_filter());
         return;
     }
     let selected = p.compare_selected_id.clone();
@@ -1525,10 +1575,13 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         }
         let handled = if key == Key::Escape {
             let had = app.project(id).is_some_and(|p| !p.filter.text.is_empty());
+            let by_author = app.project(id).is_some_and(|p| p.compared_author().is_some());
             if let Some(p) = app.project_mut(id).filter(|_| had) {
                 p.filter.set_text("");
+            } else if by_author {
+                app.show_compared_by(None, id);
             }
-            had
+            had || by_author
         } else {
             let Some(p) = app.project_mut(id) else { return };
             match tree_key(key, index.map(|i| &rows[i]), rows, |row| p.toggle_fold(row, FileList::Compared)) {
