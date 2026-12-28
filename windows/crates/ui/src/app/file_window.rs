@@ -555,14 +555,15 @@ mod tests {
         assert!(main.requests.is_empty(), "its own list");
     }
 
-    /// The next window opens as large as the last was made, and the main window keeps its place.
+    /// The next window opens as large as the last was made, and the main window keeps its place. The main window's own
+    /// least size is what this fork raised so its top bar fits (see `least_size`).
     #[test]
     fn the_window_keeps_its_size_alone() {
         let (_dir, base) = folder();
         let place = |width: i32, height: i32, dpi: u32| WindowPlace { x: 10, y: 20, width, height, maximized: false, dpi };
         let mut main = App::new(Settings::load(&base.join("settings.ini")));
         main.save_window_placement(place(1500, 900, 96));
-        assert_eq!((main.window_size(), main.least_size()), (OpeningSize::Content(1280, 820), (720, 480)));
+        assert_eq!((main.window_size(), main.least_size()), (OpeningSize::Content(1280, 820), (1280, 700)));
         let mut file = window(&base, &base.join("notes.md"));
         assert_eq!((file.window_placement(), file.window_size()), (None, OpeningSize::Whole(USUAL_SIZE.0, USUAL_SIZE.1)));
         assert_eq!(file.least_size(), LEAST_SIZE);
