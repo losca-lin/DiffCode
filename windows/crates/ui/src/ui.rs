@@ -124,6 +124,8 @@ pub struct UiState {
     pub repaint_now: bool,
     pub mouse: Point,
     pub mouse_inside: bool,
+    /// The mouse has moved since the last frame.
+    moved: bool,
     pub buttons: [bool; 3],
     /// The modifier keys held, as the shell last saw them: what goes with a mouse move, which carries none.
     pub held: Modifiers,
@@ -161,6 +163,7 @@ impl Default for UiState {
             repaint_now: false,
             mouse: Point::new(-1.0, -1.0),
             mouse_inside: false,
+            moved: false,
             buttons: [false; 3],
             held: Modifiers::NONE,
             drag_value: None,
@@ -177,6 +180,7 @@ impl UiState {
             Event::MouseMove(p) => {
                 self.mouse = *p;
                 self.mouse_inside = true;
+                self.moved = true;
             }
             Event::MouseDown { pos, button, .. } => {
                 self.mouse = *pos;
@@ -192,6 +196,7 @@ impl UiState {
             }
             Event::MouseLeave => {
                 self.mouse_inside = false;
+                self.moved = false;
                 self.mouse = Point::new(-1.0, -1.0);
             }
             Event::Wheel { pos, .. } => self.mouse = *pos,
@@ -245,6 +250,9 @@ impl<'a> Ui<'a> {
         size: Size,
     ) -> Ui<'a> {
         st.frame += 1;
+        // Windows draws the window after a move and passes it on no other way: the frame that draws has it as its event.
+        // Menus beside menus did not open under a resting pointer there, and programs in the terminal did not hear of it.
+        let event = if std::mem::take(&mut st.moved) { event.or(Some(Event::MouseMove(st.mouse))) } else { event };
         // A face picked in Settings since the last frame: what was laid out in the old one goes.
         if backend.set_families(theme.code_family.as_deref(), theme.terminal_family.as_deref()) {
             st.cache.clear();
@@ -674,5 +682,38 @@ mod tests {
         // Something on a higher layer is still over the bar.
         hits.push(Hit { id: popup, rect: Rect::new(80.0, 0.0, 20.0, 20.0), layer: 1, bar: false });
         assert_eq!(topmost(&hits, on_bar), Some(popup));
+    }
+
+    #[test]
+    fn a_frame_without_an_event_carries_the_move_before_it() {
+        let mut st = UiState::default();
+        let theme = Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+        let heard = |st: &mut UiState, event: Option<Event>| {
+            if let Some(event) = &event {
+                st.observe(event);
+            }
+            let mut painter = crate::markdown::export::NoPainter;
+            let ui = Ui::begin(st, &mut painter, &crate::markdown::layout::tests::FakeBackend, &theme, event, Size::new(100.0, 100.0));
+            let event = ui.event.clone();
+            ui.finish();
+            event
+        };
+        let (to, key) = (Point::new(30.0, 40.0), Event::Key { key: Key::Down, mods: Modifiers::NONE, repeat: false });
+        assert_eq!(heard(&mut st, None), None);
+        st.observe(&Event::MouseMove(Point::new(1.0, 1.0)));
+        st.observe(&Event::MouseMove(to));
+        assert_eq!(heard(&mut st, None), Some(Event::MouseMove(to)));
+        assert_eq!(heard(&mut st, None), None, "once");
+        // Passed on as an event of its own, as on Linux: not a second time.
+        assert_eq!(heard(&mut st, Some(Event::MouseMove(to))), Some(Event::MouseMove(to)));
+        assert_eq!(heard(&mut st, None), None);
+        // Another event goes first, and the mouse is where that one left it.
+        st.observe(&Event::MouseMove(to));
+        assert_eq!(heard(&mut st, Some(key.clone())), Some(key));
+        assert_eq!(heard(&mut st, None), None);
+        // Gone again before anything was drawn.
+        st.observe(&Event::MouseMove(to));
+        st.observe(&Event::MouseLeave);
+        assert_eq!(heard(&mut st, None), None);
     }
 }

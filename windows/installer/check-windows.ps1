@@ -1,7 +1,8 @@
 # Opens files as Explorer and a terminal do, and looks at the windows DiffCode has for them: one for each file, the same
 # one for a file opened again, one with what Codex did to a file, and the main window only once it is asked for, in front of
-# the others; and all of them whole on the screen, which is a small one there. The Windows workflow runs it. It moves the
-# mouse, and is not for a computer where DiffCode is in use.
+# the others; and all of them whole on the screen, which is a small one there; and at a menu that opens beside another
+# under the resting mouse. The Windows workflow runs it. It moves the mouse, and is not for a computer where DiffCode is in
+# use.
 #
 #   pwsh windows\installer\check-windows.ps1 <DiffCode.exe> [folder for pictures]
 param([Parameter(Mandatory)][string]$Program, [string]$Pictures)
@@ -74,6 +75,28 @@ public static class Desktop {
         mouse_event(4, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_LEFTUP
         return true;
     }
+    // Part of a window on the screen: its place in the window and its size, in points.
+    public static Rect Area(string title, int left, int top, int width, int height) {
+        var window = Find(title);
+        var scale = GetDpiForWindow(window) / 96.0;
+        var at = new Point { X = (int)(left * scale), Y = (int)(top * scale) };
+        ClientToScreen(window, ref at);
+        return new Rect { Left = at.X, Top = at.Y, Right = at.X + (int)(width * scale), Bottom = at.Y + (int)(height * scale) };
+    }
+    // The mouse goes to a place in a window, and presses its right button there if told to.
+    public static void PointAt(string title, int left, int top, bool press) {
+        var at = Area(title, left, top, 0, 0);
+        SetForegroundWindow(Find(title));
+        System.Threading.Thread.Sleep(300);
+        SetCursorPos(at.Left - 3, at.Top);
+        System.Threading.Thread.Sleep(50);
+        SetCursorPos(at.Left, at.Top);
+        if (!press) return;
+        System.Threading.Thread.Sleep(300);
+        mouse_event(8, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_RIGHTDOWN
+        mouse_event(16, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_RIGHTUP
+    }
+    public static void Escape(string title) { PostMessageW(Find(title), 0x100, (IntPtr)0x1B, (IntPtr)1); System.Threading.Thread.Sleep(300); }  // WM_KEYDOWN
     public static void Close(string title) { PostMessageW(Find(title), 0x10, IntPtr.Zero, IntPtr.Zero); }  // WM_CLOSE
 }
 '@
@@ -113,6 +136,13 @@ function Picture([string]$name) {
   New-Item -ItemType Directory -Force $Pictures | Out-Null
   $picture.Save((Join-Path (Resolve-Path $Pictures).Path "$name.png"))
 }
+# What is on the screen in a rectangle.
+function Look($rect) {
+  Add-Type -AssemblyName System.Drawing
+  $picture = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+  [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($rect.Left, $rect.Top, 0, 0, $picture.Size)
+  $picture
+}
 function Repository([string]$folder) {
   git init -q -b main $folder
   git -C $folder add -A
@@ -126,6 +156,9 @@ Set-Content "$work\shop\docs\plan.md" "# Plan`n`nSee the [notes](../../notes/des
 Set-Content "$work\site\pages\index.html" '<h1>Site</h1>'
 Repository "$work\shop"; Repository "$work\site"
 1..3 | ForEach-Object { Set-Content "$work\many\n$_.conf" "number = $_" }
+# Two scripts, for a menu to have a menu beside it.
+New-Item -ItemType Directory -Force "$work\Roaming\DiffCode" | Out-Null
+Set-Content "$work\Roaming\DiffCode\settings.ini" "language=en`nglobalScript=One`techo one`nglobalScript=Two`techo two"
 $notes = 'design.md — notes — DiffCode'; $plan = 'plan.md — docs — DiffCode'; $page = 'index.html — pages — DiffCode'
 
 # Nothing but DiffCode in the pictures.
@@ -153,6 +186,22 @@ Windows $notes, $plan, $page, $main
 ShowInProject $page
 $main = 'index.html — site — DiffCode'
 Windows $notes, $plan, $page, $main; InFront $main; Picture '4-another'
+
+Write-Host 'A menu beside a menu, under the resting mouse'
+# "Run Script" in a project's menu: below that item, there and to its right, something changes once the scripts are listed.
+# First the mouse is on the item before it, which has no menu.
+[Desktop]::PointAt($main, 120, 53, $true)
+Start-Sleep -Milliseconds 500
+[Desktop]::PointAt($main, 160, 322, $false)
+Start-Sleep -Milliseconds 1000
+$below = [Desktop]::Area($main, 160, 364, 500, 40); $before = Look $below
+[Desktop]::PointAt($main, 160, 348, $false)
+Start-Sleep -Milliseconds 1200
+$after = Look $below; Picture '4-menus'
+$changed = 0
+for ($x = 0; $x -lt $before.Width; $x += 2) { for ($y = 0; $y -lt $before.Height; $y += 2) { if ($before.GetPixel($x, $y) -ne $after.GetPixel($x, $y)) { $changed++ } } }
+if ($changed -lt 300) { Fail "the scripts were not listed beside the menu ($changed points changed)" }
+[Desktop]::Escape($main); [Desktop]::Escape($main)
 
 Write-Host 'Three files at once, and two'
 $three = 'n1.conf — many — DiffCode', 'n2.conf — many — DiffCode', 'n3.conf — many — DiffCode'

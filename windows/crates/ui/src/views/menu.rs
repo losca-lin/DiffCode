@@ -397,12 +397,8 @@ mod tests {
         }
 
         fn frame(&mut self, event: Option<Event>) {
-            // What the shell keeps for the next frame.
-            match event {
-                Some(Event::MouseMove(p)) => (self.state.mouse, self.state.mouse_inside) = (p, true),
-                Some(Event::MouseDown { .. }) => self.state.buttons[0] = true,
-                Some(Event::MouseUp { .. }) => self.state.buttons[0] = false,
-                _ => {}
+            if let Some(event) = &event {
+                self.state.observe(event);
             }
             let mut painter = NoPainter;
             let mut ui = Ui::begin(&mut self.state, &mut painter, &FakeBackend, &self.theme, event, ROOM);
@@ -458,6 +454,21 @@ mod tests {
         fn done(&self) -> Option<&str> {
             assert!(self.app.menu.is_none(), "still open");
             self.app.toast.as_ref().map(|t| t.text.as_str())
+        }
+    }
+
+    /// Windows passes a move on with the next drawing of the window, not as an event of its own: resting on an item did
+    /// nothing there.
+    #[test]
+    fn a_move_that_comes_with_the_drawing_counts_too() {
+        let mut w = Window::new(Point::new(20.0, 20.0));
+        w.frame(None);
+        for (row, beside) in [(1, vec!["Dev", "Build"]), (2, vec!["Work"]), (0, vec![])] {
+            let p = w.point(0, row);
+            w.state.observe(&Event::MouseMove(p));
+            w.frame(None);
+            w.rest();
+            assert_eq!(w.beside(), beside, "resting on {row}");
         }
     }
 
