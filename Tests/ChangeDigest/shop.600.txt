@@ -1,0 +1,16 @@
+M README.md +1 -1
++ …rt; everything it buys is free, and the voucher T…
+M Sources/Shop/Cart.swift +10 -7
++ func apply(_ voucher: Voucher) throws {
+A Sources/Shop/ShippingLabel.swift +11 -0 (mostly moved or indented)
++ struct ShippingLabel {
+… 6 more lines
+A Sources/Shop/Voucher.swift +17 -0
++ struct Voucher: Codable {
+… 10 more lines
+M server/orders.py +7 -0
++ def voucher(code):
+… 4 more lines
+M src/label.c +6 -0
++ static char *fit(char *line, int …
+Another 9 files: 7 M, 1 D, 1 R. By folder: web 3, scripts 2 and 4 more folders

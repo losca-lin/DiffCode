@@ -1,0 +1,224 @@
+ .env                                       |   2 +-
+ README.md                                  |   2 +-
+ Sources/Shop/Cart.swift                    |  17 ++++++++-------
+ Sources/Shop/ShippingLabel.swift           |  11 ++++++++++
+ Sources/Shop/Voucher.swift                 |  17 +++++++++++++++
+ Tests/ShopTests/CartTests.swift            |  16 +++++++++++++++
+ docs/{prices.md => prices and vouchers.md} |   0
+ scripts/old-import.sh                      |   3 ---
+ scripts/run.sh                             |   0
+ server/orders.py                           |   7 +++++++
+ src/label.c                                |   6 ++++++
+ web/logo.png                               | Bin 256 -> 256 bytes
+ web/package.json                           |   4 ++--
+ web/src/cart.ts                            |   8 +++++++-
+ web/yarn.lock                              |  32 ++++++++++++++---------------
+ 15 files changed, 94 insertions(+), 31 deletions(-)
+
+diff --git a/.env b/.env
+index 5273207..29e6c09 100644
+--- a/.env
++++ b/.env
+[+1 -1 lines left out: the file may hold secrets]
+diff --git a/README.md b/README.md
+index 0cd9e96..68e6268 100644
+--- a/README.md
++++ b/README.md
+@@ -4,4 +4,4 @@ A shop for tea and what goes with it.
+ 
+ ## Running
+ 
+-Start the server with `python server/orders.py`, then open the address it prints in a browser and sign in as the test customer that is made at the first start; everything it buys is free.
++Start the server with `python server/orders.py`, then open the address it prints in a browser and sign in as the test customer that is made at the first start; everything it buys is free, and the voucher TEA-500 takes five off.
+diff --git a/Sources/Shop/Cart.swift b/Sources/Shop/Cart.swift
+index aefce6b..7ec78db 100644
+--- a/Sources/Shop/Cart.swift
++++ b/Sources/Shop/Cart.swift
+@@ -3,6 +3,8 @@ import Foundation
+ /// What a customer is about to buy.
+ final class Cart {
+     private var items: [Item] = []
++    /// What the voucher takes off, in cents.
++    private(set) var discount = 0
+ 
+     /// Puts an item in.
+     func add(_ item: Item) {
+@@ -12,19 +14,20 @@     func add(_ item: Item) {
+     func total() -> Int {
+         var sum = 0
+         for item in items {
+-            sum += item.price
++            sum += item.price * item.count
+         }
+-        return sum
++        return max(0, sum - discount)
+     }
+ 
+-    func shippingLabel(name: String, street: String, city: String) -> String {
+-        let first = name.trimmingCharacters(in: .whitespaces)
+-        let second = street.trimmingCharacters(in: .whitespaces)
+-        let third = city.trimmingCharacters(in: .whitespaces)
+-        return [first, second, third].joined(separator: "\n")
++    /// Takes the voucher's value off the total, once.
++    /// A second voucher replaces the first.
++    func apply(_ voucher: Voucher) throws {
++        guard voucher.isValid else { throw CartError.expired("This voucher has expired") }
++        discount = voucher.value
+     }
+ 
+     func empty() {
+         items = []
++        discount = 0
+     }
+ }
+diff --git a/Sources/Shop/ShippingLabel.swift b/Sources/Shop/ShippingLabel.swift
+new file mode 100644
+index 0000000..6002aa9
+--- /dev/null
++++ b/Sources/Shop/ShippingLabel.swift
+@@ -0,0 +1,11 @@
++import Foundation
++
++/// The address on a parcel.
++struct ShippingLabel {
++    func shippingLabel(name: String, street: String, city: String) -> String {
++        let first = name.trimmingCharacters(in: .whitespaces)
++        let second = street.trimmingCharacters(in: .whitespaces)
++        let third = city.trimmingCharacters(in: .whitespaces)
++        return [first, second, third].joined(separator: "\n")
++    }
++}
+diff --git a/Sources/Shop/Voucher.swift b/Sources/Shop/Voucher.swift
+new file mode 100644
+index 0000000..2746484
+--- /dev/null
++++ b/Sources/Shop/Voucher.swift
+@@ -0,0 +1,17 @@
++import Foundation
++
++/// A voucher a customer types in at the checkout: a code, what it is worth, and until when.
++struct Voucher: Codable {
++    let code: String
++    let value: Int
++    let expires: Date
++
++    var isValid: Bool { expires > Date() }
++
++    /// Reads the code off a scanned card.
++    static func scanned(_ text: String) -> Voucher? {
++        let parts = text.split(separator: "-")
++        guard parts.count == 3, let value = Int(parts[1]) else { return nil }
++        return Voucher(code: String(parts[0]), value: value, expires: .distantFuture)
++    }
++}
+diff --git a/Tests/ShopTests/CartTests.swift b/Tests/ShopTests/CartTests.swift
+index 7f9505c..8affafd 100644
+--- a/Tests/ShopTests/CartTests.swift
++++ b/Tests/ShopTests/CartTests.swift
+@@ -7,4 +7,20 @@     func testAnItemIsAdded() {
+         cart.add(Item(price: 300))
+         XCTAssertEqual(cart.total(), 300)
+     }
++
++    private func full() -> Cart {
++        let cart = Cart()
++        cart.add(Item(price: 300, count: 2))
++        return cart
++    }
++
++    func testAVoucherTakesItsValueOffTheTotal() throws {
++        let cart = full()
++        try cart.apply(Voucher(code: "TEA", value: 500, expires: .distantFuture))
++        XCTAssertEqual(cart.total(), 100)
++    }
++
++    func testAnExpiredVoucherIsRefused() {
++        XCTAssertThrowsError(try full().apply(Voucher(code: "TEA", value: 500, expires: .distantPast)))
++    }
+ }
+diff --git a/docs/prices.md b/docs/prices and vouchers.md
+similarity index 100%
+rename from docs/prices.md
+rename to docs/prices and vouchers.md
+diff --git a/scripts/old-import.sh b/scripts/old-import.sh
+deleted file mode 100644
+index ece8fca..0000000
+--- a/scripts/old-import.sh
++++ /dev/null
+@@ -1,3 +0,0 @@
+-#!/bin/sh
+-echo "import"
+-cat orders.csv
+diff --git a/scripts/run.sh b/scripts/run.sh
+old mode 100644
+new mode 100755
+diff --git a/server/orders.py b/server/orders.py
+index ec11c00..bbe81ea 100644
+--- a/server/orders.py
++++ b/server/orders.py
+@@ -16,3 +16,10 @@ def order(id):
+         if order["id"] == id:
+             return order
+     return "Not found", 404
++
++
++@app.route("/vouchers/<code>")
++def voucher(code):
++    """What a voucher is worth."""
++    with open("vouchers.json") as file:
++        return json.load(file).get(code, {})
+diff --git a/src/label.c b/src/label.c
+index c1c11cd..049dafd 100644
+--- a/src/label.c
++++ b/src/label.c
+@@ -5,3 +5,9 @@ static int width(const char *line) {
+     while (line[n]) n++;
+     return n;
+ }
++
++/* Cuts a line to what fits on the label. */
++static char *fit(char *line, int most) {
++    if (width(line) > most) line[most] = 0;
++    return line;
++}
+diff --git a/web/logo.png b/web/logo.png
+index c866266..5663091 100644
+Binary files a/web/logo.png and b/web/logo.png differ
+diff --git a/web/package.json b/web/package.json
+index 464efdc..0b577a0 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "shop",
+-  "version": "1.4.0",
++  "version": "1.5.0",
+   "dependencies": {
+-    "react": "19.0.0"
++    "react": "19.1.0"
+   }
+ }
+diff --git a/web/src/cart.ts b/web/src/cart.ts
+index f7c6096..e684392 100644
+--- a/web/src/cart.ts
++++ b/web/src/cart.ts
+@@ -5,7 +5,13 @@ export class CartView {
+ 
+   render(items: Item[]) {
+     this.items = items;
+-    document.title = "Cart";
++    document.title = `Cart (${items.length})`;
++    this.showVoucher("");
++  }
++
++  showVoucher(code: string) {
++    const field = document.querySelector("#voucher");
++    if (field) field.textContent = code || "Have a voucher?";
+   }
+ 
+   close() {
+diff --git a/web/yarn.lock b/web/yarn.lock
+index e434a0e..b16b1c7 100644
+--- a/web/yarn.lock
++++ b/web/yarn.lock
+[+16 -16 lines left out: a lock file]

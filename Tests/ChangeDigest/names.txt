@@ -1,0 +1,98 @@
+# The name of what a line declares, in a file with the given ending; "-": it declares neither a function nor a type.
+# Read by `ChangeDigestTests.swift` and by `change_digest.rs`: ending|line|name (the line may have a | in it).
+# Words that say it
+swift|func total() -> Int {|total
+swift|    @MainActor static func rows(members: [Member], flat: Bool) -> [Row] {|rows
+swift|    @available(macOS 14, *) public override func draw(_ rect: NSRect) {|draw
+swift|    static func == (a: Order, b: Order) -> Bool {|==
+swift|    class func make() -> Order {|make
+swift|    init?(_ text: String) {|init
+swift|    deinit {|deinit
+swift|extension Shop.Order: Codable {|Shop.Order
+swift|private final class Cart {|Cart
+swift|indirect enum Tree<Leaf> {|Tree
+swift|    let total = items.reduce(0) { $0 + $1.price }|-
+swift|    self.init(text: "")|-
+swift|        withAnimation(.easeIn) {|-
+swift|    var total: Int {|-
+swift|    func 结算(_ 购物车: Cart) {|结算
+rs|pub(crate) fn rows<'a>(files: &'a [File]) -> Vec<Row<'a>> {|rows
+rs|    pub const fn new() -> Self {|new
+rs|impl<T: Clone> Display for Cart<T> where T: Debug {|Cart
+rs|impl Cart {|Cart
+rs|pub mod orders;|orders
+rs|    match method {|-
+rs|    let run = |a: &str| {|-
+kt|    override suspend fun load(id: String): Order {|load
+kt|fun <T> List<T>.second(): T = this[1]|second
+kt|fun String.toOrder(): Order {|toOrder
+kt|data class Order(val id: String)|Order
+kt|enum class State { OPEN, PAID }|State
+kt|fun interface Listener {|Listener
+kt|    companion object {|-
+kt|    private val total by lazy {|-
+go|func (c *Cart) Total() int {|Total
+go|func main() {|main
+go|type Cart struct {|Cart
+go|	go func() {|-
+py|    async def load(self, id):|load
+py|class Order(Base):|Order
+py|    @property|-
+py|    if total(a):|-
+rb|  def self.create(name)|create
+ex|  defp total(items) do|total
+# JavaScript and its kin: also without a word
+ts|export default async function load(id: string): Promise<Order> {|load
+ts|export const total = (items: Item[]): number => {|total
+ts|const save = async order => {|save
+ts|const run = async function () {|run
+ts|export const orders = (|orders
+ts|const total = items.reduce((a, b) => a + b, 0)|-
+ts|const total = 5|-
+ts|  render(items: Item[]) {|render
+ts|  private async load(id: string) {|load
+ts|  get total() {|total
+ts|    if (total(items)) {|-
+ts|    items.forEach((item) => {|-
+ts|    while (more()) {|-
+ts|export type Order = {|Order
+ts|export interface Cart extends Base {|Cart
+ts|  it("adds an order to the cart", () => {|adds an order to the cart
+js|test('is empty at first', async () => {|is empty at first
+dart|  Widget build(BuildContext context) {|-
+vue|  submit(order) {|submit
+# C, Java and theirs: also by the type before it
+java|    public static List<Order> load(String id) throws IOException {|load
+java|    public Cart(Store store) {|Cart
+java|    void close();|close
+java|    @Override public String toString() {|toString
+java|public final class Cart extends Base implements Closeable {|Cart
+java|public @interface Shown {|-
+java|    return new Cart(store);|-
+java|    } else if (total(a) > 5) {|-
+java|    throw new IllegalStateException("closed");|-
+java|    Order order = store.load(id);|-
+java|    store.load(id);|-
+java|    log.info("paid " + order);|-
+cs|    protected override async Task<int> SaveAsync(Order order)|SaveAsync
+cs|public record Order(string Id);|Order
+cs|namespace Shop.Orders|Shop.Orders
+c|static int read_line(char *line, size_t size) {|read_line
+c|struct order *order_new(void) {|order_new
+c|struct order {|order
+c|struct stat info;|-
+c|    if (read_line(line, sizeof line) < 0) {|-
+c|    while (*at && isspace(*at)) at++;|-
+cpp|void Cart::add(const Order &order) {|add
+cpp|Cart::Cart(Store *store) : store(store) {|Cart
+cpp|    std::cout << total(a) << std::endl;|-
+cpp|    Cart::open(store);|-
+php|Route::get('/cart', [CartController::class, 'show']);|-
+php|Till::register("main");|-
+m|- (void)close:(id)sender {|close
+m|@implementation Cart|Cart
+php|    public function userFromToken($token)|userFromToken
+# Nothing is declared in these
+md|class Order is new|-
+json|"function": "total(a) {"|-
+yml|type: order|-

@@ -12,6 +12,7 @@ use super::settings::{AiTool, MessageStyle};
 use super::{App, AppCallback, MenuItem, Popup};
 use crate::ai_api::{self, ApiKey, Endpoint, HttpPost, KeyPlace, KeyStore};
 use crate::core::ai::{self, RunError};
+use crate::core::change_digest::{self, Changes};
 use crate::core::commit::{self, PartialFile};
 use crate::core::git::{self, CancelToken, FileChange};
 use crate::core::lang::{is_chinese, l};
@@ -43,7 +44,7 @@ pub struct MessageGeneration {
     serial: u64,
     /// What writes: "claude", or a service's model.
     name: String,
-    /// When it was given the changes; None while they are read, and while the user is asked how much of them it gets.
+    /// When it was given the changes; None while they are read.
     writing_since: Option<Instant>,
     /// What a command prints meanwhile (#169).
     progress: ai::Progress,
@@ -268,7 +269,7 @@ impl App {
         let name = tool.name();
         let (job_root, done_target) = (root.clone(), target.clone());
         self.jobs.spawn(
-            move || -> Result<(String, Vec<String>), RunError> {
+            move || -> Result<(Changes, Vec<String>), RunError> {
                 let mut diffs = Vec::new();
                 for (number, part) in work.iter().enumerate() {
                     let diff = match &part.staged {
@@ -281,10 +282,7 @@ impl App {
                     }
                     // Keys and passwords stay here (#149).
                     let diff = withheld::from_diff(&diff);
-                    diffs.push(match names.get(number) {
-                        Some(name) => format!("Repository {name}:\n\n{diff}"),
-                        None => diff,
-                    });
+                    diffs.push((names.get(number).cloned(), diff));
                 }
                 if diffs.is_empty() {
                     return Err(RunError::Failed {
@@ -297,17 +295,14 @@ impl App {
                     });
                 }
                 let recent = git::run_string(&job_root, ["log", "--no-merges", "-n", "10", "--format=%s"]).unwrap_or_default();
-                Ok((diffs.join("\n"), recent.lines().map(str::to_string).collect()))
+                Ok((change_digest::changes(&diffs, change_digest::LIMIT), recent.lines().map(str::to_string).collect()))
             },
             move |app: &mut App, result| {
                 if !app.is_running(serial) {
                     return;
                 }
                 match result {
-                    Ok((diff, recent)) if diff.len() > ai::ASK_ABOVE => {
-                        app.ask_in_turn(serial, move |app| app.ask_to_send_diff(serial, tool, root, diff, recent));
-                    }
-                    Ok((diff, recent)) => app.write_message(serial, tool, root, diff, recent, ai::DIFF_LIMIT),
+                    Ok((changes, recent)) => app.write_message(serial, tool, root, changes, recent),
                     Err(error) => app.message_not_generated(serial, tool, done_target, error),
                 }
             },
@@ -322,46 +317,8 @@ impl App {
         });
     }
 
-    /// A large diff (#54): asks whether to send all of it (up to `DIFF_LIMIT`) or only its start, which is quicker.
-    /// The commit box keeps waiting meanwhile; Cancel ends the run.
-    fn ask_to_send_diff(&mut self, serial: u64, tool: AiTool, root: PathBuf, diff: String, recent: Vec<String>) {
-        let name = tool.name();
-        let owner = self.message_generations.iter().find(|g| g.serial == serial).and_then(|g| self.owner_of(&g.target));
-        let size = ai::kilobytes(diff.len());
-        let short = ai::kilobytes(ai::ASK_ABOVE);
-        let most = ai::kilobytes(ai::DIFF_LIMIT);
-        let whole = diff.len() <= ai::DIFF_LIMIT;
-        let mut request = DialogRequest::new(
-            DialogStyle::Info,
-            Icon::TextGrammarWand,
-            match owner {
-                Some(owner) => lf!("Send {size} of changes in {owner} to {name}?", "要把 {owner} 里 {size} 的改动交给 {name} 吗？"),
-                None => lf!("Send {size} of changes to {name}?", "要把 {size} 的改动交给 {name} 吗？"),
-            },
-            if whole { l("Send All", "全部发送") } else { lf!("Send the First {most}", "发送前 {most}") },
-        );
-        let mut message = lf!(
-            "The more it reads, the longer it takes. The first {short} is quicker, but the message may leave out what comes after it.",
-            "改动越多，生成越慢。只发前 {short} 会快一些，但提交说明可能漏掉后面的改动。"
-        );
-        if !whole {
-            message = lf!("At most the first {most} is ever sent. ", "最多只会发送前 {most}。") + &message;
-        }
-        request.message = message;
-        let (alt_tool, alt_root, alt_diff, alt_recent) = (tool.clone(), root.clone(), diff.clone(), recent.clone());
-        request.on_confirm = Some(Box::new(move |app: &mut App| app.write_message(serial, tool, root, diff, recent, ai::DIFF_LIMIT)));
-        request.alternate_title = Some(lf!("First {short} Only", "只发前 {short}"));
-        request.on_alternate =
-            Some(Box::new(move |app: &mut App| app.write_message(serial, alt_tool, alt_root, alt_diff, alt_recent, ai::ASK_ABOVE)));
-        request.on_cancel = Some(Box::new(move |app: &mut App| {
-            app.end_generation(serial);
-        }));
-        self.ask(request);
-    }
-
-    /// Hands the AI the prompt for `diff`, cut past `limit`, and puts what it writes in the box. A command and a service
-    /// get the same prompt.
-    fn write_message(&mut self, serial: u64, tool: AiTool, root: PathBuf, diff: String, recent: Vec<String>, limit: usize) {
+    /// Hands the AI the prompt for `changes`, and puts what it writes in the box. A command and a service get the same prompt.
+    fn write_message(&mut self, serial: u64, tool: AiTool, root: PathBuf, changes: Changes, recent: Vec<String>) {
         let Some(generation) = self.message_generations.iter_mut().find(|g| g.serial == serial) else { return };
         generation.writing_since = Some(Instant::now());
         let (token, progress) = (generation.cancel.clone(), generation.progress.clone());
@@ -374,7 +331,7 @@ impl App {
         let web = self.ai_web.as_ref().map(|w| (w.post.clone(), w.keys.clone()));
         self.jobs.spawn(
             move || -> Result<String, RunError> {
-                let prompt = ai::message_prompt(&diff, &recent, chinese, limit, &format);
+                let prompt = ai::message_prompt(&changes, &recent, chinese, &format);
                 let output = match &job_tool {
                     AiTool::Command(command) => ai::run(command, prompt.as_bytes(), &root, &token, &progress)?,
                     AiTool::Api(api) => ask_service(api, has_key, web, &prompt, &token)?,
@@ -764,6 +721,7 @@ mod tests {
     #[derive(Default)]
     struct Slow {
         asked: Mutex<Vec<&'static str>>,
+        bodies: Mutex<Vec<String>>,
         may_answer: Mutex<Vec<&'static str>>,
         fails: Mutex<Vec<&'static str>>,
         stopped: Mutex<Vec<&'static str>>,
@@ -796,7 +754,8 @@ mod tests {
         let service = slow.clone();
         let post: HttpPost = Arc::new(move |request, cancel| {
             let body = String::from_utf8(request.body.clone()).unwrap();
-            let name = ["shop", "blog"].into_iter().find(|n| body.contains(&format!("+this is {n}"))).unwrap();
+            let name = ["shop", "blog"].into_iter().find(|n| body.contains(&format!("+this is {n}")) || body.contains(&format!("+ this is {n}"))).unwrap();
+            service.bodies.lock().unwrap().push(body);
             service.asked.lock().unwrap().push(name);
             for _ in crate::patience() {
                 if cancel.is_cancelled() {
@@ -906,53 +865,67 @@ mod tests {
         assert!(app.dialog.is_none() && app.message_generations.is_empty());
     }
 
-    /// Both have more to send than goes without asking: each is asked about, one after the other, and an answer is for
-    /// that one alone.
+    /// Two that failed: each is told, one after the other, and neither takes away what is on screen.
     #[test]
-    fn questions_wait_for_one_another() {
+    fn failures_wait_for_one_another() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, service) = two_projects(dir.path());
         let (shop, blog) = (MessageTarget::Project(1), MessageTarget::Project(2));
-        for name in ["shop", "blog"] {
-            let lines: String = (0..4000).map(|n| format!("line {n} of notes\n")).collect();
-            std::fs::write(dir.path().join(name).join("notes.txt"), format!("this is {name}\n{lines}")).unwrap();
-        }
-        // A popup the user has open is not taken away.
+        service.fails.lock().unwrap().extend(["shop", "blog"]);
         app.select(1);
         app.generate_commit_message();
-        // While the changes are read, and while the user is asked how much of them to send, nothing is written yet.
-        let reading = l("Reading the changes…", "正在读取改动…");
-        assert_eq!(app.message_generation(&shop).unwrap().status(), reading);
+        // While the changes are read, nothing is written yet.
+        assert_eq!(app.message_generation(&shop).unwrap().status(), l("Reading the changes…", "正在读取改动…"));
         app.select(2);
         app.generate_commit_message();
+        // A popup the user has open is not taken away.
         app.present(Popup::Keymap);
-        wait(&mut app, "both questions", |a| a.waiting_questions.len() == 2);
+        service.go_on("shop");
+        service.go_on("blog");
+        wait(&mut app, "both failures", |a| a.waiting_questions.len() == 2);
         go_on_for(&mut app, 50);
         assert_eq!(app.popup, Some(Popup::Keymap));
+        assert!(!app.is_generating_message(&shop) && !app.is_generating_message(&blog));
         app.dismiss_popup(true);
         assert!(app.asks_next());
         app.tick();
-        // Nor one question by the other.
+        // Nor one of them by the other. The one of the project that is not on screen says which it is.
         let first = asked(&app).to_string();
         go_on_for(&mut app, 50);
         assert_eq!(asked(&app), first);
-        assert!(!first.is_empty() && !first.contains("blog"), "{first}");
-        assert!(app.is_generating_message(&shop) && app.is_generating_message(&blog));
-        assert_eq!(app.message_generation(&shop).unwrap().status(), reading);
-        // Whichever came first: the one for the project that is not on screen says which it is.
-        let shop_asks = first.contains("shop");
         app.answer_dialog(false);
-        assert_eq!(app.is_generating_message(&shop), !shop_asks, "Cancel is for the one that asked");
-        assert_eq!(app.is_generating_message(&blog), shop_asks);
         app.tick();
-        assert_eq!(asked(&app).contains("shop"), !shop_asks);
-        app.answer_dialog(true);
-        let other = if shop_asks { "blog" } else { "shop" };
-        wait(&mut app, "the other request", |_| service.has_asked(other));
-        service.go_on(other);
-        wait(&mut app, "the other message", |a| a.message_generations.is_empty());
-        assert_eq!(messages(&app), if shop_asks { ["", "Message for blog"] } else { ["Message for shop", ""] });
+        let mut both = [first, asked(&app).to_string()];
+        both.sort_by_key(|title| title.contains("shop"));
+        assert_eq!(
+            both,
+            [
+                l("small-1 could not write a commit message", "small-1 没能写出提交说明"),
+                l("small-1 could not write a commit message for shop", "small-1 没能写出 shop 的提交说明")
+            ]
+        );
+        app.answer_dialog(false);
         assert!(!app.asks_next());
+    }
+
+    /// A large change goes as a digest, without asking how much of it to send.
+    #[test]
+    fn a_large_change_goes_as_a_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, service) = two_projects(dir.path());
+        let lines: String = (0..9000).map(|n| format!("line {n} of notes\n")).collect();
+        std::fs::write(dir.path().join("shop/notes.txt"), format!("this is shop\n{lines}")).unwrap();
+        let shop = MessageTarget::Project(1);
+        app.select(1);
+        app.generate_commit_message();
+        wait(&mut app, "the request", |_| service.has_asked("shop"));
+        assert!(app.dialog.is_none());
+        let body = service.bodies.lock().unwrap()[0].clone();
+        assert!(body.contains("M notes.txt +9001 -1") && body.contains("DiffCode shortened them") && body.contains("more lines"), "{body}");
+        assert!(body.len() < change_digest::LIMIT + 3000, "{}", body.len());
+        service.go_on("shop");
+        wait(&mut app, "the message", |a| !a.is_generating_message(&shop));
+        assert_eq!(messages(&app), ["Message for shop", ""]);
     }
 
     /// A command's newest line is there for the commit box while it runs (#169).

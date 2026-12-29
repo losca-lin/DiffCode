@@ -1,0 +1,50 @@
+M src/till.php +13 -0
++ * Closes the till for the day.
++ * @param  string  $name
++ * @return int
++ public function close($name)
++ $this->isOpen = false;
++ return $this->count($name);
+@@ count
++ Till::register("main");
+M src/receipt.rs +16 -1
+@@ receipt
++ // The shop's name comes first, as large as the paper allows.
++ // Then the day,
++ // the lines,
++ // the sum,
++ // and thanks.
++ let wide = order.shop.len() < 20;
++ fn order() -> Order {
++ Order { shop: "Tea".into(), lines: Vec::new() }
++ #[test]
++ fn a_long_name_is_printed_small() {
++ assert!(!receipt(&order()).contains("TEA"));
+M docs/till.md +1 -1
+@@ The till
+- The till prints a receipt for every order that is paid, with the name of the shop, the day, and what was bought, line by…
++ …hat was bought, line by line, thanks, and the voucher that was used.
+M art/till.svg +2 -1
+- <path d="M0 0h10v10z"/>
++ <path d="M0 0h12v12z"/>
++ <path d="M4 4h2v2z"/>
+M web/open.ts +3 -0
++ shop.log.level = 2;
++ shop.page("open");
++ shop.title = openTitle;
+M web/close.ts +3 -0
++ shop.log.level = 2;
++ shop.page("close");
++ shop.title = closeTitle;
+M web/count.ts +3 -0
++ shop.log.level = 2;
++ shop.page("count");
++ shop.title = countTitle;
+M web/sum.ts +3 -0
++ shop.log.level = 2;
++ shop.page("sum");
++ shop.title = sumTitle;
+M i18n/en.json +2 -0
+@@ till
++ "close": "Close the till",
++ "count": "Count",

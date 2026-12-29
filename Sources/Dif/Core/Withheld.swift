@@ -30,6 +30,8 @@ enum Withheld {
         var key = KeyBlock()
         // The lines of a file left out whole: how many were added and removed, once there are any.
         var whole: (added: Int, removed: Int)?
+        // Lines without anything, not even git's mark, that may be the file's (`diff.suppressBlankEmpty`) or stand after it.
+        var blanks: [UInt8] = []
         func close() {
             guard let counted = whole else { return }
             whole = nil
@@ -43,8 +45,11 @@ enum Withheld {
             at = end
             let first = line.first!
             let isFile = line.starts(with: fileStart)
-            if isFile || (inHunk && !hunkMarks.contains(first)) {
+            let isBlank = first == newline || line.count == 2 && first == UInt8(ascii: "\r") && line.last == newline
+            if isFile || (inHunk && !isBlank && !hunkMarks.contains(first)) {
                 close()
+                out += blanks
+                blanks = []
                 key = KeyBlock()
                 inHunk = false
                 kind = isFile ? kindOfHeader(String(decoding: line, as: UTF8.self)) : .text
@@ -57,6 +62,11 @@ enum Withheld {
                 key = KeyBlock()
             }
             if inHunk, kind == .secret || kind == .lock {
+                if isBlank {
+                    blanks += line
+                    continue
+                }
+                blanks = []
                 var counted = whole ?? (0, 0)
                 if first == UInt8(ascii: "+") { counted.added += 1 }
                 if first == UInt8(ascii: "-") { counted.removed += 1 }
@@ -70,7 +80,7 @@ enum Withheld {
             }
         }
         close()
-        return String(decoding: out, as: UTF8.self)
+        return String(decoding: out + blanks, as: UTF8.self)
     }
 
     /// Whether anything was left out of a text made by `fromDiff`.

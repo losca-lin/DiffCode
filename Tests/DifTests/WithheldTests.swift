@@ -120,6 +120,12 @@ final class WithheldTests: XCTestCase {
         XCTAssertTrue(Withheld.fromDiff(section("my app/.env", "my app/.env", body)).hasSuffix(secret))
     }
 
+    /// With `diff.suppressBlankEmpty`, git writes a blank line without its mark: the file goes on after it.
+    func testABlankLineWithoutItsMarkEndsNoFile() {
+        XCTAssertEqual(Withheld.fromDiff("diff --git a/.env b/.env\n@@ -1,3 +1,3 @@\n-A=1\n\n+plain words\ndiff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n+b\n"),
+                       "diff --git a/.env b/.env\n[+1 -1 lines left out: the file may hold secrets]\ndiff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n+b\n")
+    }
+
     /// `git show` of a commit, and the diffs of several repositories one after the other.
     func testWhatIsAroundTheFilesStays() {
         let start = "commit 1234567\nAuthor: Test Author <test@example.com>\n\n    Rotate ", stat = "\n\n .env | 2 +-\n\ndiff --git a/.env b/.env\n"
@@ -134,10 +140,10 @@ final class WithheldTests: XCTestCase {
     func testAPromptSaysThatSomethingWasLeftOut() {
         let token = "ghp_" + random
         let diff = Withheld.fromDiff("diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-x\n+call(\"\(token)\")\n")
-        for prompt in [AICommand.messagePrompt(diff: diff, recent: [], chinese: false), AICommand.reviewPrompt(commit: diff, chinese: false)] {
+        for prompt in [AICommand.messagePrompt(changes: ChangeDigest(text: diff), recent: [], chinese: false), AICommand.reviewPrompt(commit: diff, chinese: false)] {
             XCTAssertTrue(prompt.contains("DiffCode took keys, passwords"))
             XCTAssertFalse(prompt.contains(token))
         }
-        XCTAssertFalse(AICommand.messagePrompt(diff: "d\n", recent: [], chinese: false).contains("DiffCode took"))
+        XCTAssertFalse(AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: [], chinese: false).contains("DiffCode took"))
     }
 }

@@ -143,8 +143,7 @@ extension WorkingTree {
             let hash = parent.trimmingCharacters(in: .whitespacesAndNewlines)
             base = hash.isEmpty ? Git.emptyTree : hash
         }
-        return try await Git.runString(["diff", "--cached", "--no-ext-diff", "--stat", "--patch", "-M", base],
-                                       in: root, environment: staged.environment)
+        return try await Git.runString(ChangeDigest.gitDiff + [base], in: root, environment: staged.environment)
     }
 
     /// An index of DiffCode's own, in `directory`, holding what a commit of `whole` and `partial` would have.

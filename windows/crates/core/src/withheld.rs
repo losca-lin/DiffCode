@@ -29,11 +29,15 @@ pub fn from_diff(diff: &str) -> String {
     let mut key = KeyBlock::default();
     // The lines of a file left out whole: how many were added and removed, once there are any.
     let mut whole: Option<(usize, usize)> = None;
+    // Lines without anything, not even git's mark, that may be the file's (`diff.suppressBlankEmpty`) or stand after it.
+    let mut blanks = String::new();
     for line in diff.split_inclusive('\n') {
         let first = line.as_bytes().first().copied().unwrap_or(b'\n');
-        let ends = line.starts_with("diff --") || (in_hunk && !matches!(first, b' ' | b'+' | b'-' | b'\\' | b'@'));
+        let is_blank = matches!(line, "\n" | "\r\n");
+        let ends = line.starts_with("diff --") || (in_hunk && !is_blank && !matches!(first, b' ' | b'+' | b'-' | b'\\' | b'@'));
         if ends {
             close(&mut out, &mut whole, kind);
+            out.push_str(&std::mem::take(&mut blanks));
             key = KeyBlock::default();
             in_hunk = false;
             kind = if line.starts_with("diff --") { kind_of_header(line.trim_end()) } else { FileKind::Text };
@@ -46,6 +50,11 @@ pub fn from_diff(diff: &str) -> String {
             key = KeyBlock::default();
         }
         if in_hunk && matches!(kind, FileKind::Secret | FileKind::Lock) {
+            if is_blank {
+                blanks.push_str(line);
+                continue;
+            }
+            blanks.clear();
             let counted = whole.get_or_insert((0, 0));
             match first {
                 b'+' => counted.0 += 1,
@@ -64,7 +73,7 @@ pub fn from_diff(diff: &str) -> String {
         }
     }
     close(&mut out, &mut whole, kind);
-    out
+    out + &blanks
 }
 
 /// Whether anything was left out of a text made by `from_diff`.
@@ -675,6 +684,13 @@ mod tests {
     }
 
     /// `git show` of a commit, and the diffs of several repositories one after the other.
+    /// With `diff.suppressBlankEmpty`, git writes a blank line without its mark: the file goes on after it.
+    #[test]
+    fn a_blank_line_without_its_mark_ends_no_file() {
+        let shown = from_diff("diff --git a/.env b/.env\n@@ -1,3 +1,3 @@\n-A=1\n\n+plain words\ndiff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n+b\n");
+        assert_eq!(shown, "diff --git a/.env b/.env\n[+1 -1 lines left out: the file may hold secrets]\ndiff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n+b\n");
+    }
+
     #[test]
     fn what_is_around_the_files_stays() {
         let token = key("ghp_", RANDOM);

@@ -312,15 +312,15 @@ extension WorkingTree {
         return CommitResult(hash: hash, isRoot: isRoot, fileCount: count, message: text, amended: amended)
     }
 
-    /// What committing the index would bring, as `git diff --stat --patch` prints it (#35); with `amend`, the whole
-    /// amended commit. `only` as `commitIndex` takes it.
+    /// What committing the index would bring, for an AI, as `git diff --stat --patch` prints it (#35); with `amend`, the
+    /// whole amended commit. `only` as `commitIndex` takes it.
     static func stagedDiff(only: [FileChange]? = nil, amend: Bool, in root: URL) async throws -> String {
         if let only {
             let scratch = try await Scratch.make(for: root)
             defer { scratch.discard() }
             return try await diff(try await stagedAlone(only, in: root, scratch: scratch), amend: amend, in: root)
         }
-        var args = ["diff", "--cached", "--no-ext-diff", "--stat", "--patch", "-M"]
+        var args = ChangeDigest.gitDiff
         if amend {
             let parent = try? await Git.runString(["rev-parse", "--verify", "--quiet", "HEAD^"], in: root)
             args.append(parent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? Git.emptyTree)

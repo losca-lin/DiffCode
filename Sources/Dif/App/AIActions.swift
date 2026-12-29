@@ -13,7 +13,7 @@ struct MessageGeneration {
     var task: Task<Void, Never>
     /// What writes: "claude", or a service's model.
     var name: String
-    /// When it was given the changes; nil while they are read, and while the user is asked how much of them it gets.
+    /// When it was given the changes; nil while they are read.
     var writingSince: Date?
     /// What a command prints meanwhile (#169).
     var progress: AICommand.Progress
@@ -111,7 +111,7 @@ extension AppStore {
         let id = UUID(), progress = AICommand.Progress()
         let task = Task { @MainActor [weak self] in
             do {
-                var diffs: [String] = []
+                var diffs: [(name: String?, diff: String)] = []
                 for (number, item) in parts.enumerated() {
                     // In the staging-area mode (#35), what the index has is what goes in, or what it has of the folder the
                     // project is narrowed to.
@@ -122,7 +122,7 @@ extension AppStore {
                     if diff.isEmpty { continue }
                     // Keys and passwords stay here (#149).
                     let shown = await Task.detached { Withheld.fromDiff(diff) }.value
-                    diffs.append(names.isEmpty ? shown : "Repository \(names[number]):\n\n" + shown)
+                    diffs.append((names.isEmpty ? nil : names[number], shown))
                 }
                 guard !diffs.isEmpty else {
                     throw AICommand.Failure(message: parts.contains { $0.project.isStaging }
@@ -130,19 +130,10 @@ extension AppStore {
                         : L("The ticked files have no changes to describe.", "勾选的文件里没有可描述的改动。"))
                 }
                 let recent = (try? await Git.runString(["log", "--no-merges", "-n", "10", "--format=%s"], in: root)) ?? ""
-                let diff = diffs.joined(separator: "\n")
-                var limit = AICommand.diffLimit
-                if diff.utf8.count > AICommand.askAbove {
-                    // A large diff (#54): all of it, or only its start, which is quicker. The box keeps waiting meanwhile.
-                    guard let self, let answer = try await self.askToSend(size: diff.utf8.count, to: tool.name, for: target, run: id) else {
-                        _ = self?.endGeneration(id, for: target)
-                        return
-                    }
-                    try Task.checkCancellation()
-                    limit = answer
-                }
-                let prompt = AICommand.messagePrompt(diff: diff, recent: recent.components(separatedBy: "\n"),
-                                                     chinese: Localization.isChinese, limit: limit, format: format)
+                let changes = await Task.detached { [diffs] in ChangeDigest.of(diffs) }.value
+                try Task.checkCancellation()
+                let prompt = AICommand.messagePrompt(changes: changes, recent: recent.components(separatedBy: "\n"),
+                                                     chinese: Localization.isChinese, format: format)
                 if self?.messageGenerations[target]?.id == id { self?.messageGenerations[target]?.writingSince = Date() }
                 let output: String
                 switch tool {
@@ -174,39 +165,6 @@ extension AppStore {
     /// being answered, another project's among them, nor a popup the user opened (#161). The Git graph stays open under it.
     private func untilNothingIsAsked() async throws {
         while let popup, popup != .gitGraph { try await Task.sleep(nanoseconds: 100_000_000) }
-    }
-
-    /// Asks whether to send all of a large diff (up to `diffLimit`) or only its first `askAbove`; nil for Cancel. A run
-    /// stopped while it asks takes the question away.
-    private func askToSend(size: Int, to tool: String, for target: MessageGeneration.Target, run: UUID) async throws -> Int? {
-        try await untilNothingIsAsked()
-        let total = AICommand.kilobytes(size), short = AICommand.kilobytes(AICommand.askAbove), most = AICommand.kilobytes(AICommand.diffLimit)
-        let whole = size <= AICommand.diffLimit
-        let title = owner(of: target).map { L("Send \(total) of changes in \($0) to \(tool)?", "要把 \($0) 里 \(total) 的改动交给 \(tool) 吗？") }
-            ?? L("Send \(total) of changes to \(tool)?", "要把 \(total) 的改动交给 \(tool) 吗？")
-        var request = DialogRequest(style: .info, symbol: "sparkles", title: title,
-                                    confirmTitle: whole ? L("Send All", "全部发送") : L("Send the First \(most)", "发送前 \(most)"))
-        request.message = (whole ? "" : L("At most the first \(most) is ever sent. ", "最多只会发送前 \(most)。"))
-            + L("The more it reads, the longer it takes. The first \(short) is quicker, but the message may leave out what comes after it.",
-                "改动越多，生成越慢。只发前 \(short) 会快一些，但提交说明可能漏掉后面的改动。")
-        request.alternateTitle = L("First \(short) Only", "只发前 \(short)")
-        let tag = "ai.sendDiff.\(run)"
-        request.tag = tag
-        let answer = AnswerOnce()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                answer.continuation = continuation
-                request.onConfirm = { answer.give(AICommand.diffLimit) }
-                request.onAlternate = { answer.give(AICommand.askAbove) }
-                request.onCancel = { answer.give(nil) }
-                ask(request)
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                if let self, self.dialog?.tag == tag { self.dismissPopup() }
-                answer.give(nil)
-            }
-        }
     }
 
     private func messageGenerated(_ message: String, by name: String, for target: MessageGeneration.Target) {
@@ -467,15 +425,5 @@ extension AppStore {
                 self.showToast(L("Could not prepare the review: \(error.localizedDescription)", "没能准备审查：\(error.localizedDescription)"))
             }
         }
-    }
-}
-
-/// Hands the answer to a question on to whoever waits for it, once: the dialog's buttons and a stopped run may both try.
-@MainActor private final class AnswerOnce: @unchecked Sendable {
-    var continuation: CheckedContinuation<Int?, Never>?
-
-    func give(_ answer: Int?) {
-        continuation?.resume(returning: answer)
-        continuation = nil
     }
 }

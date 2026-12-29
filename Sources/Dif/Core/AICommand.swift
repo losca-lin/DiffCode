@@ -25,15 +25,8 @@ enum AICommand {
         return (first as NSString).lastPathComponent
     }
 
-    /// The most of a diff a prompt carries; past it the diff is cut, on a line, with a note.
+    /// The most of a commit a review reads; past it the diff is cut, on a line, with a note.
     static let diffLimit = 120_000
-
-    /// Past this much diff, writing a commit message asks first whether to send it all or only this much (#54): the more
-    /// a command reads, the longer it takes.
-    static let askAbove = 30_000
-
-    /// A size for people: whole kilobytes, rounded up, so that anything past `askAbove` reads as more than it.
-    static func kilobytes(_ bytes: Int) -> String { "\((bytes + 999) / 1000) KB" }
 
     /// Where a commit to review is written for the terminal to hand to the command, under the repository's git
     /// directory (as COMMIT_EDITMSG is).
@@ -49,10 +42,9 @@ enum AICommand {
         case custom(String)
     }
 
-    /// The prompt for a commit message for `diff`, written as `format` says. Its language is that of `recent` (the
-    /// repository's last commit subjects) unless the user's requirements name one; with no commits yet, the app's. Past
-    /// `limit` the diff is cut.
-    static func messagePrompt(diff: String, recent: [String], chinese: Bool, limit: Int = diffLimit, format: MessageFormat = .recent) -> String {
+    /// The prompt for a commit message for `changes`, written as `format` says. Its language is that of `recent` (the
+    /// repository's last commit subjects) unless the user's requirements name one; with no commits yet, the app's.
+    static func messagePrompt(changes: ChangeDigest, recent: [String], chinese: Bool, format: MessageFormat = .recent) -> String {
         let subjects = recent.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let language = chinese ? "Chinese" : "English"
         var lines = [
@@ -84,8 +76,15 @@ enum AICommand {
                                           : "Where they say nothing else, write it in the language and style of the repository's recent commit messages:")
         }
         lines += subjects.map { "- " + $0 }
-        return lines.joined(separator: "\n") + "\n\n" + withheldNote(diff) + "The changes:\n\n" + truncated(diff, limit: limit)
+        return lines.joined(separator: "\n") + "\n\n" + (changes.isDigest ? digestNote : "") + withheldNote(changes.text)
+            + "The changes:\n\n" + changes.text
     }
+
+    /// What a prompt says of a digest, so that it is read as one, and that a tool does not go and look for the rest.
+    private static let digestNote = "There are too many changes to give them whole, so DiffCode shortened them: every file (A added, "
+        + "M changed, D deleted, R renamed, C copied, S a submodule) with how many lines were added and removed, and under it the lines "
+        + "that say most, after @@ the function they are in. This is all you need: run no commands and read no files. Describe the change "
+        + "as a whole, and do not mention that anything was left out.\n\n"
 
     /// The prompt for a review of a commit, whose `git show --stat --patch` is `commit`.
     static func reviewPrompt(commit: String, chinese: Bool) -> String {

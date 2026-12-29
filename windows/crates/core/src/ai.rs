@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::change_digest::Changes;
 use crate::git::{self, CancelToken};
 use crate::lf;
 use crate::withheld;
@@ -23,17 +24,8 @@ use crate::wsl;
 pub const KNOWN: &[(&str, &str)] =
     &[("claude", "claude -p"), ("codex", "codex exec -"), ("dsh", "dsh headless -"), ("gemini", "gemini"), ("llm", "llm")];
 
-/// The most of a diff a prompt carries; past it the diff is cut, on a line, with a note.
+/// The most of a commit a review reads; past it the diff is cut, on a line, with a note.
 pub const DIFF_LIMIT: usize = 120_000;
-
-/// Past this much diff, writing a commit message asks first whether to send it all or only this much (#54): the more
-/// a command reads, the longer it takes.
-pub const ASK_ABOVE: usize = 30_000;
-
-/// A size for people: whole kilobytes, rounded up, so that anything past `ASK_ABOVE` reads as more than it.
-pub fn kilobytes(bytes: usize) -> String {
-    format!("{} KB", bytes.div_ceil(1000))
-}
 
 /// Where a commit to review is written for the terminal to hand to the command, under the repository's git directory.
 pub const REVIEW_FILE: &str = "DIFFCODE_REVIEW.md";
@@ -91,10 +83,9 @@ pub enum MessageFormat {
     Custom(String),
 }
 
-/// The prompt for a commit message for `diff`, written as `format` says. Its language is that of `recent` (the
-/// repository's last commit subjects) unless the user's requirements name one; with no commits yet, the app's. Past
-/// `limit` the diff is cut.
-pub fn message_prompt(diff: &str, recent: &[String], chinese: bool, limit: usize, format: &MessageFormat) -> String {
+/// The prompt for a commit message for `changes`, written as `format` says. Its language is that of `recent` (the
+/// repository's last commit subjects) unless the user's requirements name one; with no commits yet, the app's.
+pub fn message_prompt(changes: &Changes, recent: &[String], chinese: bool, format: &MessageFormat) -> String {
     let subjects: Vec<&str> = recent.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
     let language = if chinese { "Chinese" } else { "English" };
     let mut lines = vec![
@@ -146,8 +137,15 @@ pub fn message_prompt(diff: &str, recent: &[String], chinese: bool, limit: usize
         }
     }
     lines.extend(subjects.iter().map(|s| format!("- {s}")));
-    format!("{}\n\n{}The changes:\n\n{}", lines.join("\n"), withheld_note(diff), truncated(diff, limit))
+    let digest = if changes.is_digest { DIGEST_NOTE } else { "" };
+    format!("{}\n\n{digest}{}The changes:\n\n{}", lines.join("\n"), withheld_note(&changes.text), changes.text)
 }
+
+/// What a prompt says of a digest, so that it is read as one, and that a tool does not go and look for the rest.
+const DIGEST_NOTE: &str = "There are too many changes to give them whole, so DiffCode shortened them: every file (A added, M changed, D deleted, \
+     R renamed, C copied, S a submodule) with how many lines were added and removed, and under it the lines that say most, after @@ the \
+     function they are in. This is all you need: run no commands and read no files. Describe the change as a whole, and do not mention that \
+     anything was left out.\n\n";
 
 /// What a prompt says of the gaps in a diff that `withheld::from_diff` took something out of; nothing without any.
 fn withheld_note(diff: &str) -> &'static str {
@@ -601,16 +599,20 @@ pub fn merge_paths(paths: &[&str]) -> String {
 mod tests {
     use super::*;
 
+    fn whole(text: &str) -> Changes {
+        Changes { text: text.into(), is_digest: false }
+    }
+
     #[test]
     fn the_message_prompt_follows_the_repositorys_subjects_or_the_apps_language() {
-        let styled = message_prompt("diff --git a/x b/x\n", &["修复登录".into(), " ".into(), "Add search".into()], false, DIFF_LIMIT, &MessageFormat::Recent);
+        let styled = message_prompt(&whole("diff --git a/x b/x\n"), &["修复登录".into(), " ".into(), "Add search".into()], false, &MessageFormat::Recent);
         assert!(styled.contains("- 修复登录\n- Add search"));
         assert!(!styled.contains("Write it in English"));
         assert!(styled.ends_with("The changes:\n\ndiff --git a/x b/x\n"));
-        assert!(message_prompt("d", &[String::new()], true, DIFF_LIMIT, &MessageFormat::Recent).contains("Write it in Chinese."));
+        assert!(message_prompt(&whole("d"), &[String::new()], true, &MessageFormat::Recent).contains("Write it in Chinese."));
         // Something taken out of the diff is said to be (#149), and only then.
         let cleaned = withheld::from_diff("diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-x\n+const password = \"hunter22\";\n");
-        for prompt in [message_prompt(&cleaned, &[], false, DIFF_LIMIT, &MessageFormat::Recent), review_prompt(&cleaned, false)] {
+        for prompt in [message_prompt(&whole(&cleaned), &[], false, &MessageFormat::Recent), review_prompt(&cleaned, false)] {
             assert!(prompt.contains("DiffCode took keys, passwords") && !prompt.contains("hunter22"), "{prompt}");
         }
         assert!(!styled.contains("DiffCode took"));
@@ -622,37 +624,38 @@ mod tests {
         let recent = ["修复登录".to_string(), "Add search".to_string()];
         // Follow the recent commits: the prompt as it has always been.
         assert_eq!(
-            message_prompt("d\n", &recent, false, DIFF_LIMIT, &MessageFormat::Recent),
+            message_prompt(&whole("d\n"), &recent, false, &MessageFormat::Recent),
             "Write a git commit message for the changes below.\n\
              Reply with the commit message only: no introduction, no explanation, no code fences.\n\
              Start with a summary line of at most 72 characters. If the change needs more explanation, add a blank line and a short body.\n\
              Write it in the language and style of the repository's recent commit messages:\n- 修复登录\n- Add search\n\nThe changes:\n\nd\n"
         );
-        let conventional = message_prompt("d\n", &recent, false, DIFF_LIMIT, &MessageFormat::Conventional);
+        let conventional = message_prompt(&whole("d\n"), &recent, false, &MessageFormat::Conventional);
         assert!(conventional.contains("\"type(scope): description\", at most 72 characters, with type one of feat, fix,"), "{conventional}");
         // The recent commits give the language, not the format.
         assert!(conventional.contains("in the language of the repository's recent commit messages, but in the format above"));
         assert!(conventional.contains("- 修复登录\n- Add search\n\nThe changes:\n\nd\n"));
         assert!(!conventional.contains("style of the repository"));
-        let first = message_prompt("d\n", &[], true, DIFF_LIMIT, &MessageFormat::Conventional);
+        let first = message_prompt(&whole("d\n"), &[], true, &MessageFormat::Conventional);
         assert!(first.contains("Write the description and the body in Chinese."));
         let custom = MessageFormat::Custom(" 开头带任务号\nUse the past tense \n".into());
-        let own = message_prompt("d\n", &recent, false, DIFF_LIMIT, &custom);
+        let own = message_prompt(&whole("d\n"), &recent, false, &custom);
         assert!(own.contains("These requirements come before everything after them:\n开头带任务号\nUse the past tense\n\nWhere they say nothing else"), "{own}");
         assert!(own.contains("- 修复登录"));
-        assert!(message_prompt("d\n", &[], true, DIFF_LIMIT, &custom).contains("Where they name no language, write it in Chinese."));
+        assert!(message_prompt(&whole("d\n"), &[], true, &custom).contains("Where they name no language, write it in Chinese."));
     }
 
+    /// A digest is said to be one, after the user's own requirements, and there is nothing else to look for.
     #[test]
-    fn a_large_diff_can_go_only_in_part() {
-        let diff = "+line of the change\n".repeat(3_000);
-        let short = message_prompt(&diff, &[], false, ASK_ABOVE, &MessageFormat::Recent);
-        let whole = message_prompt(&diff, &[], false, DIFF_LIMIT, &MessageFormat::Recent);
-        assert!(short.len() < ASK_ABOVE + 1_000, "{}", short.len());
-        assert!(short.contains("more lines left out]"));
-        assert!(whole.contains(&diff));
-        assert_eq!(kilobytes(30_001), "31 KB");
-        assert_eq!(kilobytes(120_000), "120 KB");
+    fn the_prompt_says_what_a_digest_is() {
+        let digest = Changes { text: "M a.rs +1 -0\n+ fn a() {}\n".into(), is_digest: true };
+        let prompt = message_prompt(&digest, &["Add search".into()], false, &MessageFormat::Custom("In Latin".into()));
+        let places: Vec<usize> = ["In Latin", "- Add search\n\nThere are too many changes", "run no commands", "The changes:\n\nM a.rs +1 -0\n+ fn a() {}\n"]
+            .iter()
+            .map(|part| prompt.find(part).unwrap_or_else(|| panic!("{part} in {prompt}")))
+            .collect();
+        assert!(places.is_sorted(), "{prompt}");
+        assert!(!message_prompt(&whole("M a.rs"), &[], false, &MessageFormat::Recent).contains("shortened"));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use crate::change_digest::GIT_DIFF;
 use crate::diff::{self, join_repo_path, Hunk};
 use crate::git::{self, ChangeKind, FileChange};
 use crate::host::{self, Scratch};
@@ -256,8 +257,8 @@ impl StagedIndex {
         } else {
             "HEAD".to_string()
         };
-        let args = ["diff", "--cached", "--no-ext-diff", "--stat", "--patch", "-M", &base];
-        let out = self.cmd(root, args.iter().map(|s| s.to_string()).collect()).run()?;
+        let args = GIT_DIFF.iter().copied().chain([base.as_str()]).map(str::to_string).collect();
+        let out = self.cmd(root, args).run()?;
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 }

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+use crate::change_digest::GIT_DIFF;
 use crate::commit::{amend_target, is_root_commit, partial_content, relocate, staged_alone, trimmed_message, ChangeLine, CommitResult, Sides};
 use crate::host::{self, Scratch};
 use crate::diff::{self, join_repo_path, Hunk};
@@ -354,14 +355,13 @@ pub fn commit_index(message: &str, only: Option<&[FileChange]>, amend: bool, roo
     Ok(CommitResult { hash, is_root, file_count: count, message: text, amended })
 }
 
-/// What committing the index would bring, as `git diff --stat --patch` prints it; with `amend`, the whole amended commit.
-/// `only` as `commit_index` takes it.
+/// What committing the index would bring, for an AI, as `git diff --stat --patch` prints it; with `amend`, the whole
+/// amended commit. `only` as `commit_index` takes it.
 pub fn staged_diff(only: Option<&[FileChange]>, amend: bool, root: &Path) -> Result<String> {
     if let Some(only) = only {
         return staged_alone(only, root)?.diff(amend, root);
     }
-    let mut args: Vec<String> =
-        ["diff", "--cached", "--no-ext-diff", "--stat", "--patch", "-M"].iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = GIT_DIFF.iter().map(|s| s.to_string()).collect();
     if amend {
         let parent = git::run_string(root, ["rev-parse", "--verify", "--quiet", "HEAD^"]).ok();
         args.push(parent.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or(EMPTY_TREE.to_string()));
@@ -568,6 +568,30 @@ mod tests {
         let amended = commit_index("Add a and b", None, true, root).unwrap();
         assert_eq!(amended.amended.as_deref(), Some(made.hash.as_str()));
         assert_eq!(sh(root, &["log", "--format=%s"]), "Add a and b\n");
+    }
+
+    /// What goes to an AI names the function of a change in any language, and reads the same whatever the user's settings.
+    #[test]
+    fn the_diff_for_an_ai_names_functions() {
+        if !git::is_available() {
+            return;
+        }
+        let dir = repo();
+        let root = dir.path();
+        let code = "struct Cart {\n    var items: [Item]\n\n    @MainActor private func total(of items: [Item]) -> Int {\n        // 1\n        // 2\n        // 3\n        return 0\n    }\n}\n";
+        write(root, "Cart.swift", code);
+        commit_all(root);
+        for setting in ["diff.noprefix", "diff.mnemonicPrefix", "diff.suppressBlankEmpty"] {
+            sh(root, &["config", setting, "true"]);
+        }
+        write(root, "Cart.swift", &code.replace("return 0", "return items.count"));
+        let named = "@@     @MainActor private func total(of items: [Item]) -> Int {\n";
+        let change = status(root).changes;
+        let pending = crate::commit::pending_diff(&change, &[], false, root).unwrap();
+        sh(root, &["add", "-A"]);
+        for diff in [pending, staged_diff(None, false, root).unwrap()] {
+            assert!(diff.contains(named) && diff.contains("\n--- a/Cart.swift\n+++ b/Cart.swift\n"), "{diff}");
+        }
     }
 
     /// A project narrowed to a folder commits what is staged in there: as it is staged, not as it is on disk, and what

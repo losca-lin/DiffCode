@@ -4,11 +4,11 @@ import XCTest
 /// The AI command (#35): its prompts, what is kept of its answer, and how it is run.
 final class AICommandTests: XCTestCase {
     func testTheMessagePromptFollowsTheRepositorysSubjectsOrTheAppsLanguage() {
-        let styled = AICommand.messagePrompt(diff: "diff --git a/x b/x\n", recent: ["修复登录", " ", "Add search"], chinese: false)
+        let styled = AICommand.messagePrompt(changes: ChangeDigest(text: "diff --git a/x b/x\n"), recent: ["修复登录", " ", "Add search"], chinese: false)
         XCTAssertTrue(styled.contains("- 修复登录\n- Add search"))
         XCTAssertFalse(styled.contains("Write it in English"))
         XCTAssertTrue(styled.hasSuffix("The changes:\n\ndiff --git a/x b/x\n"))
-        XCTAssertTrue(AICommand.messagePrompt(diff: "d", recent: [""], chinese: true).contains("Write it in Chinese."))
+        XCTAssertTrue(AICommand.messagePrompt(changes: ChangeDigest(text: "d"), recent: [""], chinese: true).contains("Write it in Chinese."))
         XCTAssertTrue(AICommand.reviewPrompt(commit: "commit 1", chinese: false).hasSuffix("Reply in English.\n\ncommit 1"))
     }
 
@@ -16,7 +16,7 @@ final class AICommandTests: XCTestCase {
     func testAMessageCanFollowConventionalCommitsOrTheUsersOwnRequirements() {
         let recent = ["修复登录", "Add search"]
         // Follow the recent commits: the prompt as it has always been.
-        XCTAssertEqual(AICommand.messagePrompt(diff: "d\n", recent: recent, chinese: false), """
+        XCTAssertEqual(AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: recent, chinese: false), """
             Write a git commit message for the changes below.
             Reply with the commit message only: no introduction, no explanation, no code fences.
             Start with a summary line of at most 72 characters. If the change needs more explanation, add a blank line and a short body.
@@ -29,31 +29,31 @@ final class AICommandTests: XCTestCase {
             d
 
             """)
-        let conventional = AICommand.messagePrompt(diff: "d\n", recent: recent, chinese: false, format: .conventional)
+        let conventional = AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: recent, chinese: false, format: .conventional)
         XCTAssertTrue(conventional.contains("\"type(scope): description\", at most 72 characters, with type one of feat, fix,"), conventional)
         // The recent commits give the language, not the format.
         XCTAssertTrue(conventional.contains("in the language of the repository's recent commit messages, but in the format above"))
         XCTAssertTrue(conventional.contains("- 修复登录\n- Add search\n\nThe changes:\n\nd\n"))
         XCTAssertFalse(conventional.contains("style of the repository"))
-        XCTAssertTrue(AICommand.messagePrompt(diff: "d\n", recent: [], chinese: true, format: .conventional)
+        XCTAssertTrue(AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: [], chinese: true, format: .conventional)
             .contains("Write the description and the body in Chinese."))
         let custom = AICommand.MessageFormat.custom(" 开头带任务号\nUse the past tense \n")
-        let own = AICommand.messagePrompt(diff: "d\n", recent: recent, chinese: false, format: custom)
+        let own = AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: recent, chinese: false, format: custom)
         XCTAssertTrue(own.contains("These requirements come before everything after them:\n开头带任务号\nUse the past tense\n\nWhere they say nothing else"), own)
         XCTAssertTrue(own.contains("- 修复登录"))
-        XCTAssertTrue(AICommand.messagePrompt(diff: "d\n", recent: [], chinese: true, format: custom)
+        XCTAssertTrue(AICommand.messagePrompt(changes: ChangeDigest(text: "d\n"), recent: [], chinese: true, format: custom)
             .contains("Where they name no language, write it in Chinese."))
     }
 
-    /// #54: a large diff can go only in part, and its size reads as more than the threshold.
-    func testALargeDiffCanGoOnlyInPart() {
-        let diff = String(repeating: "+line of the change\n", count: 3_000)
-        let short = AICommand.messagePrompt(diff: diff, recent: [], chinese: false, limit: AICommand.askAbove)
-        XCTAssertLessThan(short.utf8.count, AICommand.askAbove + 1_000)
-        XCTAssertTrue(short.contains("more lines left out]"))
-        XCTAssertTrue(AICommand.messagePrompt(diff: diff, recent: [], chinese: false).contains(diff))
-        XCTAssertEqual(AICommand.kilobytes(30_001), "31 KB")
-        XCTAssertEqual(AICommand.kilobytes(120_000), "120 KB")
+    /// A digest is said to be one, after the user's own requirements, and there is nothing else to look for.
+    func testThePromptSaysWhatADigestIs() {
+        let digest = ChangeDigest(text: "M a.swift +1 -0\n+ func a() {}\n", isDigest: true)
+        let prompt = AICommand.messagePrompt(changes: digest, recent: ["Add search"], chinese: false, format: .custom("In Latin"))
+        let places = ["In Latin", "- Add search\n\nThere are too many changes", "run no commands", "The changes:\n\nM a.swift +1 -0\n+ func a() {}\n"]
+            .map { prompt.range(of: $0)?.lowerBound }
+        XCTAssertFalse(places.contains(nil), prompt)
+        XCTAssertEqual(places.compactMap { $0 }, places.compactMap { $0 }.sorted())
+        XCTAssertFalse(AICommand.messagePrompt(changes: ChangeDigest(text: "M a"), recent: [], chinese: false).contains("shortened"))
     }
 
     func testALongDiffIsCutOnALineSayingHowMuchIsLeftOut() {

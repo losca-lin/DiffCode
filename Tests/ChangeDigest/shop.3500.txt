@@ -1,0 +1,86 @@
+M .env +1 -1 (the file may hold secrets)
+M README.md +1 -1
+- Start the server with `python server/orders.py`, then open the address it prints in a browser and sign in as the test cu…
++ …rt; everything it buys is free, and the voucher TEA-500 takes five off.
+M Sources/Shop/Cart.swift +10 -7
+@@ Cart
++ /// What the voucher takes off, in cents.
++ private(set) var discount = 0
+@@ total
+- sum += item.price
++ sum += item.price * item.count
+- return sum
++ return max(0, sum - discount)
+- func shippingLabel(name: String, street: String, city: String) -> String {
+- let first = name.trimmingCharacters(in: .whitespaces)
+- let second = street.trimmingCharacters(in: .whitespaces)
+- let third = city.trimmingCharacters(in: .whitespaces)
+- return [first, second, third].joined(separator: "\n")
++ /// Takes the voucher's value off the total, once.
++ /// A second voucher replaces the first.
++ func apply(_ voucher: Voucher) throws {
++ guard voucher.isValid else { throw CartError.expired("This voucher has expired") }
++ discount = voucher.value
+@@ empty
++ discount = 0
+A Sources/Shop/ShippingLabel.swift +11 -0 (mostly moved or indented)
++ /// The address on a parcel.
++ struct ShippingLabel {
++ func shippingLabel(name: String, street: String, city: String) -> String {
++ let first = name.trimmingCharacters(in: .whitespaces)
++ let second = street.trimmingCharacters(in: .whitespaces)
++ let third = city.trimmingCharacters(in: .whitespaces)
++ return [first, second, third].joined(separator: "\n")
+A Sources/Shop/Voucher.swift +17 -0
++ /// A voucher a customer types in at the checkout: a code, what it is worth, and until when.
++ struct Voucher: Codable {
++ let code: String
++ let value: Int
++ let expires: Date
++ var isValid: Bool { expires > Date() }
++ /// Reads the code off a scanned card.
++ static func scanned(_ text: String) -> Voucher? {
++ let parts = text.split(separator: "-")
++ guard parts.count == 3, let value = Int(parts[1]) else { return nil }
++ return Voucher(code: String(parts[0]), value: value, expires: .distantFuture)
+M Tests/ShopTests/CartTests.swift +16 -0
++ private func full() -> Cart {
++ let cart = Cart()
++ return cart
++ func testAVoucherTakesItsValueOffTheTotal() throws {
++ let cart = full()
++ func testAnExpiredVoucherIsRefused() {
++ XCTAssertThrowsError(try full().apply(Voucher(code: "TEA", value: 500, expires: .distantPast)))
+… 3 more lines
+R docs/prices.md → docs/prices and vouchers.md
+D scripts/old-import.sh +0 -3
+- #!/bin/sh
+- echo "import"
+- cat orders.csv
+M scripts/run.sh (mode 100755)
+M server/orders.py +7 -0
++ @app.route("/vouchers/<code>")
++ def voucher(code):
++ """What a voucher is worth."""
++ with open("vouchers.json") as file:
++ return json.load(file).get(code, {})
+M src/label.c +6 -0
++ /* Cuts a line to what fits on the label. */
++ static char *fit(char *line, int most) {
++ if (width(line) > most) line[most] = 0;
++ return line;
+M web/logo.png (binary)
+M web/package.json +2 -2
+- "version": "1.4.0",
++ "version": "1.5.0",
+- "react": "19.0.0"
++ "react": "19.1.0"
+M web/src/cart.ts +7 -1
+@@ render
+- document.title = "Cart";
++ document.title = `Cart (${items.length})`;
++ this.showVoucher("");
++ showVoucher(code: string) {
++ const field = document.querySelector("#voucher");
++ if (field) field.textContent = code || "Have a voucher?";
+M web/yarn.lock +16 -16 (a lock file)

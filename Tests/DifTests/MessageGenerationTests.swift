@@ -16,8 +16,8 @@ final class MessageGenerationTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("MessageGenerationTests-\(UUID().uuidString)").resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try """
-            cat > /dev/null
             name=$(basename "$PWD")
+            cat > "../$name.prompt"
             printf 'thinking\\n**Reading %s**\\n' "$name" >&2
             echo $$ > "../$name.started"
             for i in $(seq 400); do [ -e "../$name.go" ] && break; sleep 0.05; done
@@ -70,14 +70,6 @@ final class MessageGenerationTests: XCTestCase {
     private func isAlive(_ name: String) -> Bool {
         let text = (try? String(contentsOf: folder.appendingPathComponent("\(name).started"), encoding: .utf8)) ?? ""
         return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)).map { kill($0, 0) == 0 } ?? false
-    }
-
-    /// More changes than are sent without asking, in both projects.
-    private func makeChangesLarge() async throws {
-        for project in projects {
-            let lines = (0..<2000).map { "line \($0) of \(project.name)\n" }.joined()
-            try lines.write(to: project.url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
-        }
     }
 
     private func isGenerating(_ project: Project) -> Bool { store.isGeneratingMessage(for: .project(project.id)) }
@@ -156,39 +148,48 @@ final class MessageGenerationTests: XCTestCase {
         XCTAssertNil(store.dialog)
     }
 
-    /// Both have more to send than goes without asking: each is asked about, one after the other, and an answer is for
-    /// that one alone.
-    func testQuestionsWaitForOneAnother() async throws {
+    /// Two that failed: each is told, one after the other, and neither takes away what is on screen.
+    func testFailuresWaitForOneAnother() async throws {
         let shop = projects[0], blog = projects[1]
-        try await makeChangesLarge()
-        store.select(shop)
-        store.generateCommitMessage()
-        store.select(blog)
-        store.generateCommitMessage()
+        try await startBoth()
         // A popup the user has open is not taken away either.
         store.present(.keymap)
-        try await Task.sleep(nanoseconds: 700_000_000)
+        goOn("shop", failing: true)
+        goOn("blog", failing: true)
+        try await waitUntil { !isAlive("shop") && !isAlive("blog") }
+        try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertEqual(store.popup, .keymap)
         store.dismissPopup()
         try await waitUntil { store.dialog != nil }
         let first = try XCTUnwrap(store.dialog?.title)
         try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(store.dialog?.title, first, "the other question took its place")
-        XCTAssertTrue(isGenerating(shop) && isGenerating(blog))
-        // Whichever came first: the one for the project that is not on screen says which it is.
-        let shopAsks = first.contains("shop")
-        XCTAssertFalse(first.contains("blog"), first)
+        XCTAssertEqual(store.dialog?.title, first, "the other one took its place")
         store.answerDialog(confirmed: false)
         XCTAssertNil(store.dialog)
         try await waitUntil { store.dialog != nil }
-        XCTAssertEqual(store.dialog?.title.contains("shop"), !shopAsks)
-        XCTAssertEqual([isGenerating(shop), isGenerating(blog)], [!shopAsks, shopAsks], "Cancel is for the one that asked")
-        store.answerDialog(confirmed: true)
-        let other = shopAsks ? "blog" : "shop"
-        try await waitUntil { hasStarted(other) }
-        goOn(other)
-        try await waitUntil { !isGenerating(shop) && !isGenerating(blog) }
-        XCTAssertEqual([shop.commitMessage, blog.commitMessage], shopAsks ? ["", "Message for blog"] : ["Message for shop", ""])
+        // Whichever came first: the one for the project that is not on screen says which it is.
+        XCTAssertEqual(Set([first, try XCTUnwrap(store.dialog?.title)]),
+                       [L("sh could not write a commit message for shop", "sh 没能写出 shop 的提交说明"),
+                        L("sh could not write a commit message", "sh 没能写出提交说明")])
+        XCTAssertFalse(isGenerating(shop) || isGenerating(blog))
+        store.answerDialog(confirmed: false)
+    }
+
+    /// A large change goes as a digest, without asking how much of it to send.
+    func testALargeChangeGoesAsADigest() async throws {
+        let shop = projects[0]
+        let lines = (0..<9000).map { "line \($0) of notes\n" }.joined()
+        try lines.write(to: shop.url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        store.select(shop)
+        store.generateCommitMessage()
+        try await waitUntil { hasStarted("shop") }
+        XCTAssertNil(store.dialog)
+        let prompt = try String(contentsOf: folder.appendingPathComponent("shop.prompt"), encoding: .utf8)
+        XCTAssertTrue(prompt.contains("M notes.txt +9000 -1\n") && prompt.contains("DiffCode shortened them") && prompt.contains(" more lines"), prompt)
+        XCTAssertLessThan(prompt.utf8.count, ChangeDigest.limit + 3000)
+        goOn("shop")
+        try await waitUntil { !isGenerating(shop) }
+        XCTAssertEqual(shop.commitMessage, "Message for shop")
     }
 
     /// A failure says whose it is, waits until a question on screen is answered, and leaves the other run alone.
@@ -217,17 +218,13 @@ final class MessageGenerationTests: XCTestCase {
         XCTAssertEqual([shop.commitMessage, blog.commitMessage], ["", "Message for blog"])
     }
 
-    /// While the changes are read, and while the user is asked how much of them to send, nothing is being written yet.
+    /// While the changes are read, nothing is being written yet.
     func testTheStatusSaysWhatIsGoingOn() async throws {
         let blog = projects[1]
-        try await makeChangesLarge()
         store.select(blog)
         store.generateCommitMessage()
         let reading = L("Reading the changes…", "正在读取改动…")
         XCTAssertEqual(store.messageGenerations[.project(blog.id)]?.status(at: Date()), reading)
-        try await waitUntil { store.dialog != nil }
-        XCTAssertEqual(store.messageGenerations[.project(blog.id)]?.status(at: Date()), reading)
-        store.answerDialog(confirmed: true)
         try await waitUntil { hasStarted("blog") }
         XCTAssertNotNil(store.messageGenerations[.project(blog.id)]?.writingSince)
         XCTAssertTrue(store.stopGeneratingMessage(for: .project(blog.id)))

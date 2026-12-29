@@ -1,0 +1,28 @@
+M src/till.php +13 -0
++ * @return int
++ public function close($name)
+M src/receipt.rs +16 -1
++ #[test]
++ fn a_long_name_is_printed_small() {
+M docs/till.md +1 -1
+@@ The till
++ …hat was bought, line by line, thanks, and the voucher t…
+… 1 more lines
+M art/till.svg +2 -1
+M web/open.ts +3 -0
++ shop.log.level = 2;
++ shop.page("open");
+… 1 more lines
+M web/close.ts +3 -0
++ shop.log.level = 2;
++ shop.page("close");
+… 1 more lines
+M web/count.ts +3 -0
++ shop.page("count");
++ shop.title = countTitle;
+M web/sum.ts +3 -0
++ shop.page("sum");
++ shop.title = sumTitle;
+… 1 more lines
+M i18n/en.json +2 -0
+… 2 more lines
