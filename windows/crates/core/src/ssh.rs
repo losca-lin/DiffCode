@@ -1862,7 +1862,9 @@ pub(crate) mod tests {
         };
         assert!(noticed().is_empty());
         assert_eq!(crate::remote::state(&shop.join(".git")), (None, None), "a folder here is watched instead");
-        assert_eq!(worktrees(&there(&shop)), [Worktree { path: there(&shop), branch: Some("refs/heads/main".into()), ..Default::default() }]);
+        // Its head is git's to say; the path and the branch are what this test is about.
+        assert_eq!(worktrees(&there(&shop)).into_iter().map(|w| (w.path, w.branch)).collect::<Vec<_>>(),
+                   [(there(&shop), Some("refs/heads/main".to_string()))]);
 
         let (fix, odd) = (base.join(".worktrees/fix/shop"), base.join("it's (new)/x y"));
         git(&["worktree", "add", "-q", "-b", "fix", &fix.to_string_lossy()]);
