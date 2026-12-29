@@ -88,13 +88,13 @@ final class FileDetails: @unchecked Sendable {
 
     /// Puts what has been read on the rows of files, and asks for what has not. Ignored files get a size and a write
     /// time too — they are files on this disk like any other — but never a commit time: git does not track them.
-    func fill(_ rows: inout [TreeRow], root: URL, ignoredTrusted: Bool = true) {
+    func fill(_ rows: inout [TreeRow], root: URL) {
         var missing: [String] = []
         lock.withLock {
             let known = repositories[root.path]
-            // Ignored files are shown only where the watcher can say they changed: a polled repository has no way to
-            // learn it, and their numbers would stay at whatever they were when first read.
-            for i in rows.indices where !rows[i].isDirectory && (ignoredTrusted || !rows[i].isIgnored) {
+            // Ignored files get their numbers whether or not a watcher runs: a repository looked at by polling is read
+            // again on every poll (`forget`), so these are as fresh there as anything else in the list.
+            for i in rows.indices where !rows[i].isDirectory {
                 let path = rows[i].path
                 switch known?.facts[path] {
                 case .some(.some(let facts)):

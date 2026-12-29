@@ -85,10 +85,9 @@ pub fn fill(rows: &mut [TreeRow], root: &Path, waker: Option<Waker>) {
     {
         let guard = lock();
         let known = guard.as_ref().and_then(|all| all.get(root));
-        let ignored_trusted = known.is_some_and(|k| k.watched);
-        // Ignored files are shown only where the watcher can say they changed: a repository looked at by polling has
-        // no way to learn it, and their numbers would stay at whatever they were when first read.
-        for row in rows.iter_mut().filter(|r| !r.is_directory && (ignored_trusted || !r.ignored)) {
+        // Ignored files get their numbers whether or not a watcher runs: a repository looked at by polling is read again
+        // on every poll (`forget`), so these are as fresh there as anything else in the list.
+        for row in rows.iter_mut().filter(|r| !r.is_directory) {
             match known.and_then(|k| k.facts.get(&row.path)) {
                 Some(Some((size, modified))) => {
                     let committed = known.and_then(|k| k.commits.as_ref()).and_then(|dates| dates.get(&row.path).copied());
