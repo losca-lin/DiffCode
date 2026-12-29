@@ -452,7 +452,9 @@ private struct TreeRowView: View {
                     .frame(width: UI.s(12))
                 Text(FuzzyHighlight.text(row.name, positions: row.positions, offset: row.path.utf8.count - row.name.utf8.count,
                                               base: row.isIgnored ? Color.difIgnored : Color.status(row.change?.kind), size: 12.5))
-                    .font(.ui(size: 12.5, weight: isOnScreen ? .semibold : .regular))
+                    // One weight whether the row is the file on screen or not: a semibold name is wider, and that width
+                    // came out of the columns beside it — the write time went away as soon as the row was clicked.
+                    .font(.ui(size: 12.5, weight: .regular))
                     .strikethrough(row.change?.kind == .deleted, color: Color.status(.deleted).opacity(0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)

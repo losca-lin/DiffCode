@@ -609,7 +609,7 @@ fn draw_details(ui: &mut Ui, detail: &TreeDetail, rect: Rect, name_end: f32, rig
 
 /// `directories_from`: filtered, a file says the folder it is in, from this place in its path on.
 #[allow(clippy::too_many_arguments)]
-fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_from: Option<usize>, guide_level: Option<usize>, flashing: bool, on_screen: bool) {
+fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_from: Option<usize>, guide_level: Option<usize>, flashing: bool, _on_screen: bool) {
     let t = ui.theme;
     let leading = t.s(LEADING);
     if flashing {
@@ -657,7 +657,9 @@ fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_fro
     }
     components::file_icon(ui, Rect::new(x, rect.y, slot, rect.h), &row.path, 11.5);
     let name_x = x + slot + t.s(5.0);
-    let font = t.font_w(12.5, if on_screen { Weight::Semibold } else { Weight::Regular });
+    // One weight whether the row is the file on screen or not: a semibold name is wider, and the width it takes could
+    // only come from the columns beside it — the write time went away as soon as the row was clicked.
+    let font = t.font_w(12.5, Weight::Regular);
     let whole_name = components::fuzzy_width(ui, &row.name, &row.positions, row.path.len() - row.name.len(), font);
     let mut end = right;
     if let Some(detail) = &row.detail {
