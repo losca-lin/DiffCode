@@ -308,6 +308,8 @@ enum ChangeTree {
         private var staged = Set<String>(), others = Set<String>()
         private var groups = Set<String>()
         private var folders: [(group: String, prefix: String)] = []
+        /// A module's header: the section it is in, and the module (its first folder, "" for a file at the root).
+        private var modules: [(group: String, module: String)] = []
         private let filesApart: Bool
 
         init(_ ids: Set<String>, filesApart: Bool = false) {
@@ -318,6 +320,8 @@ enum ChangeTree {
                     if ChangeRow.isStaged(fileID: id) { staged.insert(path) } else { others.insert(path) }
                 } else if id.hasPrefix("g:") {
                     groups.insert(String(id.dropFirst(2)))
+                } else if let (group, module) = ChangeTree.module(ofID: id) {
+                    modules.append((group, module))
                 } else if let (group, folder) = ChangeTree.directory(ofID: id) {
                     folders.append((group, folder + "/"))
                 }
@@ -326,7 +330,7 @@ enum ChangeTree {
 
         func holds(_ change: FileChange) -> Bool {
             // Files alone are asked for most, of every change each time a button is drawn: no need to know their groups then.
-            if groups.isEmpty, folders.isEmpty { return isPicked(change) }
+            if groups.isEmpty, folders.isEmpty, modules.isEmpty { return isPicked(change) }
             return holds(change, in: ChangeTree.group(of: change, filesApart: filesApart))
         }
 
@@ -338,9 +342,21 @@ enum ChangeTree {
             let isApart = filesApart && ChangeTree.apartKind(ofGroup: group) != nil
             // The staging-area mode's lists hold what is set apart at their ends too.
             if isApart, let dot = group.lastIndex(of: "."), groups.contains(String(group[..<dot])) { return true }
+            // A module holds the files whose path begins with it; the repository's own holds those with no folder at all.
+            let inModule = modules.contains { entry in
+                guard entry.group == group else { return false }
+                return entry.module.isEmpty ? !change.path.contains("/") : change.path.hasPrefix(entry.module + "/")
+            }
+            if inModule { return true }
             // "c" is the single, unsplit group of a commit's file list.
             return folders.contains { ($0.group == group || $0.group == "c" && !isApart) && change.path.hasPrefix($0.prefix) }
         }
+    }
+
+    /// "<section>.m:<module>" → (section, module).
+    static func module(ofID id: String) -> (group: String, module: String)? {
+        guard let range = id.range(of: ".m:") else { return nil }
+        return (String(id[..<range.lowerBound]), String(id[range.upperBound...]))
     }
 
     /// "d:<group>:<dir>" → (group, dir).
