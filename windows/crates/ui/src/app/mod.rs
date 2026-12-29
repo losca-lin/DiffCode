@@ -2443,46 +2443,6 @@ impl App {
         self.git_graph.folded = change_tree::apart_headers();
     }
 
-    /// Alt+F1: select the file on screen in the tree, with its folders opened and scrolled into view.
-    /// The three ways a list of changed files is laid out, one after another: folders, one row each, the modules.
-    pub fn cycle_grouping(&mut self) {
-        self.settings.grouping = match self.settings.grouping {
-            crate::app::change_tree::Grouping::Directory => crate::app::change_tree::Grouping::Flat,
-            crate::app::change_tree::Grouping::Flat => crate::app::change_tree::Grouping::Module,
-            crate::app::change_tree::Grouping::Module => crate::app::change_tree::Grouping::Directory,
-        };
-        self.settings.save();
-        for p in &mut self.projects {
-            p.collapsed.clear();
-        }
-        self.git_graph.folded.clear();
-    }
-
-    /// Closes every group of the lists on screen: the project's, and the commit's files in the graph.
-    pub fn fold_all_groups(&mut self) {
-        let grouping = self.settings.grouping;
-        if let Some(id) = self.selected {
-            let keys = self.project(id).map(|p| change_tree::group_keys(&p.shown(), grouping)).unwrap_or_default();
-            if let Some(p) = self.project_mut(id) {
-                p.collapsed = keys.into_iter().collect();
-            }
-        }
-        self.git_graph.folded = change_tree::apart_headers();
-        if let Some(d) = self.git_graph.details.as_ref() {
-            self.git_graph.folded.extend(change_tree::group_keys(&d.files, grouping));
-        }
-    }
-
-    /// Opens them all again.
-    pub fn unfold_all_groups(&mut self) {
-        if let Some(id) = self.selected {
-            if let Some(p) = self.project_mut(id) {
-                p.collapsed.clear();
-            }
-        }
-        self.git_graph.folded = change_tree::apart_headers();
-    }
-
     /// The Maven panel for the project on screen: its modules, their goals, plugins and dependencies. It stays
     /// where it is put, beside the terminal, until it is asked to go away.
     pub fn toggle_maven(&mut self) {
