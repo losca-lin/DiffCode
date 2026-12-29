@@ -10,8 +10,121 @@ use crate::lang::l;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalEditor {
     pub name: String,
-    /// The program and its arguments, with `{file}`, `{line}` and `{column}` where the place to open goes.
+    /// The program and its arguments, with `{file}`, `{line}` and `{column}` where the place to open goes. No two
+    /// editors kept have the same one.
     pub command: String,
+}
+
+/// The editors kept (#215): one that F4 opens files in, and others to pick from a file's menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptEditors {
+    all: Vec<ExternalEditor>,
+    first: Option<ExternalEditor>,
+}
+
+impl KeptEditors {
+    /// As they were saved. An older version knows only the first choice and may have changed it.
+    pub fn new(first: Option<ExternalEditor>, all: Vec<ExternalEditor>) -> Self {
+        let mut kept = KeptEditors::default();
+        for editor in all {
+            if kept.index(&editor.command).is_none() {
+                kept.all.push(editor);
+            }
+        }
+        if let Some(first) = first {
+            match kept.index(&first.command) {
+                Some(i) => kept.all[i] = first.clone(),
+                None => kept.all.insert(0, first.clone()),
+            }
+            kept.first = Some(first);
+        }
+        kept
+    }
+
+    fn index(&self, command: &str) -> Option<usize> {
+        self.all.iter().position(|e| e.command == command)
+    }
+
+    /// In the order they were added, the first choice among them.
+    pub fn all(&self) -> &[ExternalEditor] {
+        &self.all
+    }
+
+    /// The one F4 opens files in; None until one is chosen.
+    pub fn first(&self) -> Option<&ExternalEditor> {
+        self.first.as_ref()
+    }
+
+    pub fn is_first(&self, editor: &ExternalEditor) -> bool {
+        self.first.as_ref().is_some_and(|f| f.command == editor.command)
+    }
+
+    /// Those beside the first choice, once there are several.
+    pub fn others(&self) -> Vec<ExternalEditor> {
+        if self.all.len() < 2 {
+            return Vec::new();
+        }
+        self.all.iter().filter(|e| !self.is_first(e)).cloned().collect()
+    }
+
+    /// F4 opens files in `editor` from now on. One not kept yet takes the place of the one before; the rest stay.
+    pub fn choose(&mut self, editor: Option<ExternalEditor>) {
+        if let Some(editor) = &editor {
+            let before = self.first.as_ref().and_then(|f| self.index(&f.command));
+            match self.index(&editor.command).or(before) {
+                Some(i) => self.all[i] = editor.clone(),
+                None => self.all.push(editor.clone()),
+            }
+        } else if self.all.len() == 1 {
+            self.all.clear();
+        }
+        self.first = editor;
+    }
+
+    /// The first one added is the first choice.
+    pub fn add(&mut self, editor: ExternalEditor) {
+        if self.index(&editor.command).is_none() {
+            self.all.push(editor.clone());
+        }
+        self.first.get_or_insert(editor);
+    }
+
+    pub fn change(&mut self, editor: &ExternalEditor, changed: ExternalEditor) {
+        let Some(i) = self.index(&editor.command) else { return };
+        if changed.command != editor.command && self.index(&changed.command).is_some() {
+            return;
+        }
+        if self.is_first(editor) {
+            self.first = Some(changed.clone());
+        }
+        self.all[i] = changed;
+    }
+
+    /// Without the first choice, the next one is it.
+    pub fn remove(&mut self, editor: &ExternalEditor) {
+        let was_first = self.is_first(editor);
+        self.all.retain(|e| e.command != editor.command);
+        if was_first {
+            self.first = self.all.first().cloned();
+        }
+    }
+
+    /// What tells `editor` apart from the others in a list: where it is installed, or its command.
+    pub fn detail(&self, editor: &ExternalEditor) -> String {
+        let place = location_of(&editor.command);
+        let is_alone = self.all.iter().filter(|e| location_of(&e.command) == place).count() == 1;
+        if Path::new(&place).is_absolute() && is_alone { place } else { editor.command.clone() }
+    }
+}
+
+/// `editors`, and those of `more` with another command.
+pub fn together(mut editors: Vec<ExternalEditor>, more: &[ExternalEditor]) -> Vec<ExternalEditor> {
+    for editor in more {
+        if !editors.iter().any(|e| e.command == editor.command) {
+            editors.push(editor.clone());
+        }
+    }
+    editors
 }
 
 /// What a command looks like, for the field's placeholder.
@@ -660,5 +773,97 @@ mod tests {
 
         let missing = ExternalEditor { name: "m".into(), command: "/no/such/editor {file}".into() };
         assert!(open(&missing, Path::new("/tmp/x"), 1, 1, dir.path(), |_| {}).is_err());
+    }
+
+    // MARK: Several editors (#215). The same cases are in `SeveralEditorsTests.swift`.
+
+    fn made(name: &str, command: &str) -> ExternalEditor {
+        ExternalEditor { name: name.into(), command: command.into() }
+    }
+
+    fn goland() -> ExternalEditor {
+        made("GoLand", if cfg!(windows) { r#""C:\Go Land\bin\goland64.exe" --line {line} {file}"# } else { "/opt/goland/bin/goland --line {line} {file}" })
+    }
+
+    fn code() -> ExternalEditor {
+        made("Code", "code --goto {file}:{line}")
+    }
+
+    fn work() -> ExternalEditor {
+        made("Code (work)", "code --profile work --goto {file}:{line}")
+    }
+
+    fn kept(first: Option<ExternalEditor>, all: &[ExternalEditor]) -> KeptEditors {
+        KeptEditors { all: all.to_vec(), first }
+    }
+
+    #[test]
+    fn one_editor_is_replaced_as_before() {
+        let mut editors = KeptEditors::default();
+        editors.choose(Some(goland()));
+        assert_eq!(editors, kept(Some(goland()), &[goland()]));
+        editors.choose(Some(code()));
+        assert_eq!(editors, kept(Some(code()), &[code()]), "the one before makes way");
+        assert_eq!(editors.others(), []);
+        editors.choose(None);
+        assert_eq!(editors, KeptEditors::default());
+    }
+
+    #[test]
+    fn the_first_choice_moves_among_several() {
+        let mut editors = KeptEditors::default();
+        for editor in [goland(), code(), work(), code()] {
+            editors.add(editor);
+        }
+        assert_eq!(editors, kept(Some(goland()), &[goland(), code(), work()]), "the first one added, and none twice");
+        assert_eq!(editors.others(), [code(), work()]);
+        editors.choose(Some(code()));
+        assert_eq!(editors, kept(Some(code()), &[goland(), code(), work()]), "in the same places");
+        assert_eq!(editors.others(), [goland(), work()]);
+        // One not kept takes the place of the first choice, and leaves the rest.
+        let vim = made("vim", "vim {file}");
+        editors.choose(Some(vim.clone()));
+        assert_eq!(editors, kept(Some(vim.clone()), &[goland(), vim.clone(), work()]));
+        editors.choose(None);
+        assert_eq!(editors, kept(None, &[goland(), vim.clone(), work()]));
+        assert_eq!(editors.others().len(), 3);
+        editors.choose(Some(code()));
+        assert_eq!(editors, kept(Some(code()), &[goland(), vim, work(), code()]));
+    }
+
+    #[test]
+    fn an_editor_is_changed_and_removed() {
+        let mut editors = kept(Some(goland()), &[goland(), code(), work()]);
+        let renamed = made("Go", "goland {file}");
+        editors.change(&goland(), renamed.clone());
+        assert_eq!(editors, kept(Some(renamed.clone()), &[renamed.clone(), code(), work()]));
+        editors.change(&code(), made("Twin", &work().command));
+        assert_eq!(editors, kept(Some(renamed.clone()), &[renamed.clone(), code(), work()]), "no two have the same command");
+        editors.remove(&code());
+        assert_eq!(editors, kept(Some(renamed.clone()), &[renamed.clone(), work()]));
+        editors.remove(&renamed);
+        assert_eq!(editors, kept(Some(work()), &[work()]), "the next one is the first choice");
+        editors.remove(&work());
+        assert_eq!(editors, KeptEditors::default());
+    }
+
+    #[test]
+    fn a_list_says_what_tells_them_apart() {
+        let several = kept(Some(goland()), &[goland(), code(), work()]);
+        assert_eq!(several.detail(&goland()), location_of(&goland().command));
+        assert_ne!(several.detail(&goland()), goland().command);
+        assert_eq!(several.detail(&work()), work().command);
+        let other = made("GoLand here", &format!("{} --here", goland().command));
+        assert_eq!(kept(None, &[goland(), other]).detail(&goland()), goland().command, "both are in the same place");
+    }
+
+    #[test]
+    fn what_was_saved_is_put_in_order() {
+        assert_eq!(KeptEditors::new(None, vec![]), KeptEditors::default());
+        assert_eq!(KeptEditors::new(Some(goland()), vec![]), kept(Some(goland()), &[goland()]));
+        let renamed = made("Go", &goland().command);
+        assert_eq!(KeptEditors::new(Some(renamed.clone()), vec![code(), goland(), code()]), kept(Some(renamed.clone()), &[code(), renamed]));
+        // An older version, which knows one, chose another.
+        assert_eq!(KeptEditors::new(Some(work()), vec![goland(), code()]), kept(Some(work()), &[work(), goland(), code()]));
     }
 }

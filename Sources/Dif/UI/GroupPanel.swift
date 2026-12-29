@@ -6,12 +6,11 @@ import SwiftUI
 struct GroupPanel: View {
     let folder: String
     @Environment(AppStore.self) private var store
-    @State private var kept = Kept<ListingKey, ChangeListing>()
 
     var body: some View {
         @Bindable var store = store
         let members = store.groupProjects(folder)
-        let listing = kept.value(for: store.groupListingKey(folder, members)) { store.groupListing(store.groupMembers(folder, projects: members)) }
+        let listing = store.groupListing(folder, members)
         let rows = listing.rows
         // Read here, so that a tick changing draws the rows again.
         let _ = members.forEach { _ = ($0.commitOverrides, $0.excludedLines) }
@@ -24,7 +23,7 @@ struct GroupPanel: View {
             GeometryReader { proxy in
                 VStack(spacing: 0) {
                     if total > 8 || !store.groupFilter.isEmpty {
-                        FilterField(files: $store.groupFilter)
+                        FilterRow(files: $store.groupFilter, foldAll: listing.foldAll) { store.foldOrOpenAll(inGroup: folder) }
                     }
                     if total == 0 {
                         if members.allSatisfy(\.hasLoaded), leftOut > 0 {
@@ -98,11 +97,7 @@ struct GroupPanel: View {
             .opacity(targets.isEmpty ? 0.35 : 1)
             IconButton(symbol: "arrow.clockwise", help: store.tip(L("Refresh", "刷新"), "git.refresh"), size: 11.5) { store.refreshGroup(folder) }
             if store.groupProjects(folder).contains(where: \.changesMix.isMixed) { FilesApartButton() }
-            IconButton(symbol: store.settings.flatList ? "list.bullet" : "list.bullet.indent",
-                       help: L("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), size: 12) {
-                store.settings.flatList.toggle()
-                store.settings.save()
-            }
+            FlatListButton()
             if store.hostsSwitches(.list) {
                 LayoutSwitches()
             }
@@ -183,6 +178,7 @@ struct GroupPanel: View {
         addEditItems(rollback: rollback, delete: delete, to: menu)
         addPatchItems(targets, to: menu)
         menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { store.toggleGroupRow(row) })
+        menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAll(inGroup: folder, .fold) })
         menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { store.expandAllInGroup(folder) })
         if case .repository = row.kind, let project = target {
             menu.addItem(.separator())

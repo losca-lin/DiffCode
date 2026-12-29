@@ -5,22 +5,6 @@ struct ProjectPanel: View {
     @Bindable var project: Project
     @Environment(AppStore.self) private var store
 
-    private var groupingSymbol: String {
-        switch store.settings.grouping {
-        case .directory: "list.bullet.indent"
-        case .flat: "list.bullet"
-        case .module: "shippingbox"
-        }
-    }
-
-    private var groupingHelp: String {
-        switch store.settings.grouping {
-        case .directory: L("Grouped by folders — click for a flat list", "按目录分组 — 点一下切成平铺")
-        case .flat: L("A flat list — click to group by modules", "平铺列表 — 点一下按模块分组")
-        case .module: L("Grouped by modules — click to group by folders", "按模块分组 — 点一下按目录分组")
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             tabs
@@ -112,18 +96,7 @@ struct ProjectPanel: View {
             if most, !files, project.showsMixedFiles, project.tab == .changes || store.settings.logDetails != .message {
                 FilesApartButton()
             }
-            if most, !files {
-                // The three ways the list can be laid out, one after another; the help names what comes next.
-                IconButton(symbol: groupingSymbol, help: groupingHelp, size: 12) {
-                    store.cycleGrouping()
-                }
-                IconButton(symbol: "arrow.down.right.and.arrow.up.left", help: L("Close every group", "收起所有分组"), size: 12) {
-                    store.foldAllGroups()
-                }
-                IconButton(symbol: "arrow.up.left.and.arrow.down.right", help: L("Open every group", "展开所有分组"), size: 12) {
-                    store.unfoldAllGroups()
-                }
-            }
+            if most, !files { FlatListButton() }
             // With the viewer hidden, the layout button comes here when this header is the top right one (#43).
             if store.hostsSwitches(.list) {
                 LayoutSwitches()
@@ -142,6 +115,61 @@ struct FilesApartButton: View {
                                                     : L("Group tests and images separately, folded", "测试和图片单独分组并折叠"),
                    isActive: isOn, size: 11.5) { store.toggleFilesApart() }
             .pointedOut(as: .filesApart)
+    }
+}
+
+/// The filter field over a list of changed files, with the button that folds the list's folders beside it, as over the
+/// file tree, and other buttons.
+struct FilterRow<Buttons: View>: View {
+    @Binding var files: String
+    var foldAll: FoldAll?
+    var fold: () -> Void
+    @ViewBuilder var buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 4) {
+            FilterField(files: $files, trailingPadding: 0)
+            // Level with the field, which sits lower in its own padding.
+            HStack(spacing: 4) {
+                if let foldAll { FoldAllButton(all: foldAll, action: fold) }
+                buttons
+            }
+            .padding(.top, 6)
+        }
+        .padding(.trailing, foldAll == nil && Buttons.self == EmptyView.self ? 4 : 6)
+    }
+}
+
+extension FilterRow where Buttons == EmptyView {
+    init(files: Binding<String>, foldAll: FoldAll?, fold: @escaping () -> Void) {
+        self.init(files: files, foldAll: foldAll, fold: fold) { EmptyView() }
+    }
+}
+
+/// Folds every folder of the list under it, or opens them all again.
+struct FoldAllButton: View {
+    var all: FoldAll
+    var action: () -> Void
+
+    var body: some View {
+        if all == .fold {
+            IconButton(symbol: "arrow.down.and.line.horizontal.and.arrow.up", help: L("Collapse All", "全部折叠"), size: 11, action: action)
+        } else {
+            IconButton(symbol: "arrow.up.and.line.horizontal.and.arrow.down", help: L("Expand All", "全部展开"), size: 11, action: action)
+        }
+    }
+}
+
+/// Tree or flat, for every list of changed files.
+struct FlatListButton: View {
+    var isEnabled = true
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        // The three ways a list can be laid out, one press after another: folders, one row each, the modules.
+        IconButton(symbol: store.settings.grouping.symbol, help: store.settings.grouping.help, size: 12, isEnabled: isEnabled) {
+            store.cycleGrouping()
+        }
     }
 }
 
@@ -187,17 +215,10 @@ struct TabButton: View {
 struct ChangesList: View {
     @Bindable var project: Project
     @Environment(AppStore.self) private var store
-    @State private var kept = Kept<ListingKey, ChangeListing>()
 
     var body: some View {
-        let part = project.changesPart
-        let key = ListingKey(parts: [part], flat: store.settings.grouping.isFlat, grouping: store.settings.grouping, filter: project.fileFilter)
         let from = project.listedFrom
-        let listing = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.shown, grouping: key.grouping, collapsed: part.collapsed, filter: key.filter,
-                                                splitUnversioned: true, filesApart: part.filesApart),
-                          files: [FilesByPlace(changes: project.shown, filter: key.filter, split: true, from: from, filesApart: part.filesApart)])
-        }
+        let listing = store.changesListing(project)
         let rows = listing.rows
         // Read here, so that a tick changing draws the rows again: each works its own out when it comes on screen.
         let _ = (project.commitOverrides, project.excludedLines)
@@ -216,7 +237,7 @@ struct ChangesList: View {
             stack {
             VStack(spacing: 0) {
             if project.listed.count > 8 || !project.filter.isEmpty {
-                FilterField(files: $project.filter)
+                FilterRow(files: $project.filter, foldAll: listing.foldAll) { store.foldOrOpenAll(in: project) }
             }
             if let message = project.errorMessage, project.listed.isEmpty {
                 EmptyListState(symbol: "exclamationmark.triangle", title: L("Could not read repository", "无法读取仓库"), detail: message)
@@ -411,6 +432,7 @@ struct ChangesList: View {
             addIgnoreItems(row, to: menu)
             addPatchItems(row, to: menu)
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
+            menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAll(in: project, .fold) })
             menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.unfoldAll(in: \.collapsed) })
             if let folder = row.folder, let only = store.onlyFolderItem(folder, in: project) {
                 menu.addItem(.separator())
@@ -704,16 +726,10 @@ private struct LeftOutRow: View {
 struct ComparisonList: View {
     @Bindable var project: Project
     @Environment(AppStore.self) private var store
-    @State private var kept = Kept<ListingKey, ChangeListing>()
 
     var body: some View {
-        let part = project.comparePart
-        let key = ListingKey(parts: [part], flat: store.settings.grouping.isFlat, grouping: store.settings.grouping, filter: project.fileFilter)
         let from = project.comparedFrom, leftOut = project.compareLeftOut.count
-        let rows = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: from, changes: project.comparedShown, grouping: key.grouping, collapsed: part.collapsed,
-                                                filter: key.filter, splitUnversioned: true, filesApart: part.filesApart))
-        }.rows
+        let listing = store.comparedListing(project), rows = listing.rows
         VStack(spacing: 0) {
             if let comparison = project.comparison {
                 if let stash = comparison.stash {
@@ -725,16 +741,13 @@ struct ComparisonList: View {
             // With the button for the authors there, the field costs no room.
             let hasAuthors = project.offersComparedAuthors && !project.compareChanges.isEmpty
             if project.compareChanges.count > 8 || !project.filter.isEmpty || hasAuthors {
-                HStack(spacing: 4) {
-                    FilterField(files: $project.filter, trailingPadding: hasAuthors ? 0 : 8)
+                FilterRow(files: $project.filter, foldAll: listing.foldAll, fold: { store.foldOrOpenAll(in: project) }) {
                     if hasAuthors {
                         IconButton(symbol: project.compareAuthor == nil ? "person" : "person.fill",
                                    help: L("Show only the files one person changed", "只看某个人改过的文件"), isActive: project.compareAuthor != nil, size: 11.5) {
                             store.askWhoChanged(in: project)
                             popUpAtPointer(LogAuthorMenu.menu(comparedIn: project) { store.showCompared(by: $0, in: project) })
                         }
-                        .padding(.top, 6)
-                        .padding(.trailing, 6)
                     }
                 }
             }
@@ -825,6 +838,7 @@ struct ComparisonList: View {
         let menu = NSMenu()
         guard let file = row.file else {
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
+            menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAll(in: project, .fold) })
             menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.unfoldAll(in: \.compareCollapsed) })
             return menu
         }
@@ -1917,7 +1931,6 @@ private struct CommitDetail: View {
     @State private var shownMessage: CGFloat = 0
     @State private var wholeMessage: CGFloat = 0
     @State private var dragStart: CGFloat?
-    @State private var kept = Kept<ListingKey, ChangeListing>()
 
     /// The height of the row of tabs over the details: all of them, the message or the files (D#102).
     static var tabsHeight: CGFloat { UI.s(28) }
@@ -1929,17 +1942,18 @@ private struct CommitDetail: View {
     private var panel: CGFloat { max(0, height - Self.tabsHeight - (saysLeftOut ? LeftOutRow.height : 0)) }
 
     var body: some View {
-        let part = project.commitPart
-        let key = ListingKey(parts: [part], flat: store.settings.grouping.isFlat, grouping: store.settings.grouping)
-        let rows = kept.value(for: key) {
-            ChangeListing(rows: ChangeTree.rows(from: part.from, changes: project.commitFiles, grouping: key.grouping, collapsed: part.collapsed,
-                                                filter: "", splitUnversioned: false, filesApart: part.filesApart))
-        }.rows
+        let listing = store.commitListing(project), rows = listing.rows
         let shows = store.settings.logDetails
         VStack(spacing: 0) {
-            DetailTabs(selection: shows) { picked in
-                store.settings.logDetails = picked
-                store.settings.save()
+            HStack(spacing: 0) {
+                DetailTabs(selection: shows) { picked in
+                    store.settings.logDetails = picked
+                    store.settings.save()
+                }
+                // Over the files, at the end of the tabs' row.
+                if shows != .message, let all = listing.foldAll {
+                    FoldAllButton(all: all) { store.foldOrOpenAll(in: project) }.padding(.trailing, 8)
+                }
             }
             .frame(height: Self.tabsHeight)
             if let commit = project.selectedCommit, shows != .files {
@@ -1995,7 +2009,7 @@ private struct CommitDetail: View {
             if shows == .message {
                 Spacer(minLength: 0)
             } else {
-                files(rows, from: part.from)
+                files(rows, from: project.commitPart.from)
             }
             if saysLeftOut {
                 let count = project.commitLeftOut

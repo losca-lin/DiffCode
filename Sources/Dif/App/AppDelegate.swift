@@ -849,14 +849,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The main window, out of sight once closed while windows of single folders are up (#27).
         windowMenu.addItem(ClosureMenuItem(L("Main Window", "主窗口")) { [weak self] in self?.showMainWindow() })
         windowMenu.addItem(.separator())
-        // ⌘W closes the terminal that has the keyboard, and the window otherwise.
+        // ⌘W closes what is in front in the window: a terminal, the file on screen, and the window when nothing is left.
         windowMenu.addItem(ClosureMenuItem(L("Close", "关闭"), key: "w", modifiers: .command) { [weak self] in
-            if self?.store.terminals.closeFocused() != true { NSApp.keyWindow?.performClose(nil) }
+            self?.closeFront(in: NSApp.keyWindow)
+        })
+        // Its keys stay with a command the user gave them to (#74).
+        let free = !commands.contains { $0.matches(key: "w", modifiers: [.command, .shift]) }
+        windowMenu.addItem(ClosureMenuItem(L("Close Window", "关闭窗口"), key: free ? "w" : "", modifiers: [.command, .shift]) {
+            NSApp.keyWindow?.performClose(nil)
         })
         add(windowMenu, title: L("Window", "窗口"), to: main)
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = main
+    }
+
+    /// ⌘W in `window`: one of ours closes what is in front in it first (`AppStore.closeFront`).
+    func closeFront(in window: NSWindow?) {
+        if let window, let store = store(for: window), store.window === window, store.closeFront() { return }
+        window?.performClose(nil)
     }
 
     private func add(_ menu: NSMenu, title: String, to main: NSMenu) {

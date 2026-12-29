@@ -275,7 +275,7 @@ pub struct Project {
     pub collapsed: HashSet<String>,
     pub filter: crate::text_field::TextField,
     /// The headers of files set apart that were folded while something is typed over a list, which opens them (`FilesApart`).
-    pub apart_folded_in_search: HashSet<String>,
+    pub folded_in_search: HashSet<String>,
     /// The tests and the images are listed under headers of their own (the setting).
     pub sets_files_apart: bool,
     /// What is typed over its lists is a regular expression: the setting, as it is.
@@ -504,7 +504,7 @@ impl Project {
             selected_change_ids: HashSet::new(),
             collapsed: change_tree::apart_headers(),
             filter: Default::default(),
-            apart_folded_in_search: HashSet::new(),
+            folded_in_search: HashSet::new(),
             sets_files_apart: false,
             filters_by_pattern: false,
             apart_mixes: Default::default(),

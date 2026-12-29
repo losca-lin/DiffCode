@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use super::change_tree::{self, ChangeRow};
 use super::file_filter::FileFilter;
+use super::fold_all::SearchedFolds;
 use super::listing::Versioned;
 use super::{ids, App, ClipboardCommand, MenuItem, PlatformRequest};
 use crate::core::diff::{join_repo_path, DiffRequest, Side, Source};
@@ -37,7 +38,7 @@ pub struct Folders {
     pub comparing: Option<Arc<Progress>>,
     /// What git leaves out is compared too.
     pub includes_ignored: bool,
-    pub collapsed: HashSet<String>,
+    pub folds: SearchedFolds,
     pub filter: TextField,
     /// It is a regular expression: the setting, as it is.
     pub filters_by_pattern: bool,
@@ -48,6 +49,15 @@ pub struct Folders {
 }
 
 impl Folders {
+    pub fn folded(&self) -> &HashSet<String> {
+        self.folds.rows(!self.file_filter().is_empty())
+    }
+
+    pub fn folded_mut(&mut self) -> &mut HashSet<String> {
+        let searching = !self.file_filter().is_empty();
+        self.folds.rows_mut(searching)
+    }
+
     pub fn folder(&self, side: Side) -> Option<&PathBuf> {
         match side {
             Side::Left => self.left.as_ref(),
@@ -231,7 +241,7 @@ impl App {
     fn start_folders_over(&mut self) {
         let Some(folders) = self.folders.as_mut() else { return };
         *folders.outcome = None;
-        folders.collapsed.clear();
+        folders.folds = Default::default();
         folders.filter.set_text("");
         folders.select(None);
         self.viewer.clear();
@@ -263,7 +273,7 @@ impl App {
     }
 
     fn folders_compared(&mut self, of: &Arc<Progress>, outcome: Option<Outcome>) {
-        let flat = self.settings.flat_list;
+        let flat = self.settings.flat_list();
         let Some(folders) = self.folders.as_mut() else { return };
         // Asked for again meanwhile: that answer is on its way.
         if !folders.comparing.as_ref().is_some_and(|c| Arc::ptr_eq(c, of)) {
@@ -308,7 +318,7 @@ impl App {
     /// The file `delta` further in the list; None at either end.
     pub(super) fn folder_step_target(&self, delta: i32) -> Option<FileChange> {
         let folders = self.folders.as_ref()?;
-        let files = folders.files(self.settings.flat_list);
+        let files = folders.files(self.settings.flat_list());
         let at = files.iter().position(|f| Some(ChangeRow::change_id(f)) == folders.selected);
         let index = match at {
             Some(at) => at as i32 + delta,
@@ -322,8 +332,8 @@ impl App {
         let Some(target) = self.folder_step_target(delta) else { return false };
         let Some(folders) = self.folders.as_mut() else { return false };
         // Its folder or its group may be folded away.
-        for id in change_tree::ancestors(&target.path, &folders.collapsed, None) {
-            folders.collapsed.remove(&id);
+        for id in change_tree::ancestors(&target.path, folders.folded(), None) {
+            folders.folded_mut().remove(&id);
         }
         folders.select(Some(ChangeRow::change_id(&target)));
         self.folder_selection_changed();
@@ -424,12 +434,12 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["g:differ", "f:src/a.txt", "f:src/b.txt", "g:left", "f:gone.txt", "g:right", "f:new.txt"]);
 
-        app.folders.as_mut().unwrap().collapsed.insert("g:left".into());
+        app.folders.as_mut().unwrap().folded_mut().insert("g:left".into());
         assert!(app.step_file(1));
         assert_eq!(app.peek_file(1).as_deref(), Some("gone.txt"));
         assert!(app.step_file(1));
         assert_eq!(app.viewer.request.as_ref().unwrap().kind, Some(ChangeKind::Deleted));
-        assert!(app.folders.as_ref().unwrap().collapsed.is_empty(), "its group is folded out");
+        assert!(app.folders.as_ref().unwrap().folded().is_empty(), "its group is folded out");
         assert!(app.step_file(1));
         assert!(!app.step_file(1), "the last");
 

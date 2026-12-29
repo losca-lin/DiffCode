@@ -27,6 +27,12 @@ struct ViewerPlace: Equatable {
     var origin: CGPoint
     /// The rendered view's, when that was all that showed.
     var page: MarkdownPlace?
+    /// The change F7 was at, and whether the file was scrolled by hand since: F7 goes on from there (#217).
+    var hunk: Int?
+    var isScrolled = false
+    /// The caret, or both ends of what was selected.
+    var anchor: TextPosition?
+    var head: TextPosition?
 }
 
 /// Markdown shown as it reads: the rendered view is a second view of the text the code view holds. What is typed

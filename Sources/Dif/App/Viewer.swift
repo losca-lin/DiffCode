@@ -52,6 +52,11 @@ final class ViewerModel: CodeCanvasDelegate {
     @ObservationIgnored private var unreadTries = 0
     @ObservationIgnored private(set) var pendingLine: Int?
     @ObservationIgnored private var landOnLastHunk = false
+    /// F7, or pulling past an end, asked for the next file: it starts at its first or last change, wherever it was left.
+    @ObservationIgnored private var stepsIn = false
+    /// Where files were left, the latest last (#217): one picked again in a list shows as it was. Until the next commit,
+    /// which leaves other changes in it.
+    @ObservationIgnored private var leftPlaces: [(request: DiffRequest, base: String?, place: ViewerPlace)] = []
     @ObservationIgnored var detachedFromFocus = false
     @ObservationIgnored var armed: (delta: Int, at: Date)?
     @ObservationIgnored var signature: String?
@@ -224,6 +229,10 @@ final class ViewerModel: CodeCanvasDelegate {
         container.show(document, mode: canvasMode, preserveScroll: false)
         container.canvas.showsRevertButtons = canRevertHunks
         container.canvas.editor = editor
+        // Read before the view was there: what goes on the canvas with a file goes there now.
+        if editor == nil, texts == nil, !isLoading, let document { beginEditing(document, caret: nil) }
+        refreshConflicts()
+        if annotating { loadAnnotations() }
         editTexts(in: container.canvas)
         if let doc = document { position(doc) }
         observeFocusChanges()
@@ -260,7 +269,24 @@ final class ViewerModel: CodeCanvasDelegate {
                 return
             }
         }
-        load(request, line: line, preserveScroll: preserveScroll, place: line == nil && !preserveScroll ? place : nil)
+        let goesBack = line == nil && !preserveScroll && !stepsIn
+        load(request, line: line, preserveScroll: preserveScroll, place: goesBack ? place ?? leftPlace(of: request) : nil)
+    }
+
+    private func leftPlace(of request: DiffRequest) -> ViewerPlace? {
+        leftPlaces.last { $0.request == request && $0.base == baseStamp }?.place
+    }
+
+    /// Keeps where the file on screen is, as another takes its place.
+    private func noteLeaving() {
+        guard let request, !isLoading, let document, !document.isUnread, let container else { return }
+        let caret = container.canvas.editSelection
+        let place = ViewerPlace(origin: container.scrollOrigin, page: markdownPlace, hunk: focusedHunk, isScrolled: detachedFromFocus,
+                                anchor: caret?.anchor, head: caret?.head)
+        leftPlaces.removeAll { $0.request == request }
+        leftPlaces.append((request, loadedStamp, place))
+        if leftPlaces.count > 200 { leftPlaces.removeFirst() }
+        onLeave?(request, place)
     }
 
     /// Shows a file on its own; see `isStandalone`.
@@ -356,6 +382,7 @@ final class ViewerModel: CodeCanvasDelegate {
 
     func clear() {
         saveEdits()
+        noteLeaving()
         isStandalone = false
         loadTask?.cancel()
         unreadTask?.cancel()
@@ -405,11 +432,7 @@ final class ViewerModel: CodeCanvasDelegate {
         if self.request != request {
             if let leaving = self.request {
                 // One left before it was read goes back to where it was going.
-                if isLoading, let pendingPlace {
-                    onLeave?(leaving, pendingPlace)
-                } else if !isLoading, document != nil, let container {
-                    onLeave?(leaving, ViewerPlace(origin: container.scrollOrigin, page: markdownPlace))
-                }
+                if isLoading, let pendingPlace { onLeave?(leaving, pendingPlace) } else { noteLeaving() }
             }
             pendingPlace = place
         }
@@ -515,7 +538,8 @@ final class ViewerModel: CodeCanvasDelegate {
             guard let self, let container, self.document === doc else { return }
             self.detachedFromFocus = false
             if let place, self.pendingLine == nil {
-                // A tab coming back: where it was left.
+                // Shown before, or a tab coming back: where it was left.
+                self.restoreCaret(place, doc, in: container)
                 container.restore(origin: place.origin)
                 self.restoreMarkdown(place.page)
             } else if let line = self.pendingLine {
@@ -546,6 +570,20 @@ final class ViewerModel: CodeCanvasDelegate {
                 if self.markdownMode == .rendered { self.showInMarkdown(.top(line: 0, fraction: 0)) }
             }
             self.landOnLastHunk = false
+        }
+    }
+
+    /// The change F7 goes on from and the caret, as they were when the file was left.
+    private func restoreCaret(_ place: ViewerPlace, _ doc: DiffDocument, in container: CodeScrollContainer) {
+        let canvas = container.canvas
+        if let hunk = place.hunk, doc.hunks.indices.contains(hunk) {
+            focusedHunk = hunk
+            canvas.focusedHunk = hunk
+        }
+        detachedFromFocus = place.isScrolled
+        guard markdownMode != .rendered, canvas.editSelection == nil, editor != nil else { return }
+        if let anchor = place.anchor, let head = place.head {
+            canvas.setSelection((anchor, head), takesKeyboard: false)
         }
     }
 
@@ -679,7 +717,10 @@ final class ViewerModel: CodeCanvasDelegate {
         if hunkCount == 0 || (armed?.delta == delta && Date().timeIntervalSince(armed!.at) < 3) {
             armed = nil
             landOnLastHunk = delta < 0
-            if onStepFile?(delta) != true {
+            stepsIn = true
+            let steps = onStepFile?(delta) == true
+            stepsIn = false
+            if !steps {
                 landOnLastHunk = false
                 onToast?(isTurn ? delta > 0 ? L("No more turns", "没有更多记录了") : L("Already at the first turn", "已经是第一条记录")
                          : delta > 0 ? L("No more changed files", "没有更多变更文件了") : L("Already at the first file", "已经是第一个文件"))
@@ -699,7 +740,9 @@ final class ViewerModel: CodeCanvasDelegate {
     private func stepFileByPulling(_ delta: Int) {
         armed = nil
         landOnLastHunk = delta < 0
+        stepsIn = true
         if onStepFile?(delta) != true { landOnLastHunk = false }
+        stepsIn = false
     }
 
     // MARK: View options

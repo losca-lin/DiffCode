@@ -3,8 +3,9 @@ import Foundation
 /// Thin async wrapper around the `git` executable.
 ///
 /// Shelling out keeps Dif tiny (no libgit2) and guarantees results match what the
-/// user sees on the command line. Every call sets `GIT_OPTIONAL_LOCKS=0` so a
-/// background refresh never takes the index lock away from the user's own git.
+/// user sees on the command line. Every call sets `GIT_OPTIONAL_LOCKS=0` so that a
+/// background refresh leaves the index lock to the user's own git. `git diff` takes it all the same, for a moment,
+/// when a file was only touched; `run` waits for that.
 enum Git {
     struct Failure: Error, LocalizedError {
         let status: Int32
@@ -156,6 +157,23 @@ enum Git {
         return nil
     }
 
+    /// Commands that change the index in one step: they lock it before they do anything else, a commit's hooks included.
+    private static let indexCommands: Set<String> = ["add", "checkout", "commit", "mv", "read-tree", "reset", "restore", "rm",
+                                                     "switch", "update-index"]
+
+    /// How long to wait before each new try at a locked index, in milliseconds: a second in all. A refresh of ours holds
+    /// it for a moment; a lock that stays belongs to a git at work, or was left by one that crashed.
+    private static let lockPauses = [50, 100, 150, 250, 450]
+
+    /// Whether `args` failed at an index another git had locked, with nothing done yet, so that they can be run again.
+    /// Not the commands of several steps (stash, merge, rebase): they may have done some of them.
+    static func foundIndexLocked(_ args: [String], _ failure: Failure) -> Bool {
+        guard failure.status == 128, subcommand(args).map(indexCommands.contains) ?? false else { return false }
+        return failure.message.split(separator: "\n").contains {
+            $0.hasPrefix("fatal: Unable to create '") && $0.contains("index.lock': File exists")
+        }
+    }
+
     /// The tools' environment (the login shell's PATH, #25) with git's own settings. A command that can run hooks,
     /// started while the login shell is still being read (in the first moment after launch), waits for its PATH.
     ///
@@ -243,12 +261,25 @@ enum Git {
         return p
     }
 
-    /// Runs git and returns stdout. Throws `Failure` unless the exit status is in `okStatuses`.
+    /// Runs git and returns stdout. Throws `Failure` unless the exit status is in `okStatuses`. A command that finds the
+    /// index locked is tried again for a second.
     /// - Parameter environment: added to git's usual environment (`GIT_INDEX_FILE`, `GIT_EDITOR`).
     /// - Parameter input: what git reads on its standard input (`update-ref --stdin`); nothing when nil.
     /// - Parameter onErrorText: what git writes to its standard error, as it does (its progress); on this Mac only.
     static func run(_ args: [String], in dir: URL, okStatuses: Set<Int32> = [0], environment extra: [String: String] = [:],
                     input: Data? = nil, onErrorText: (@Sendable (String) -> Void)? = nil) async throws -> Data {
+        for pause in lockPauses {
+            do {
+                return try await runOnce(args, in: dir, okStatuses: okStatuses, environment: extra, input: input, onErrorText: onErrorText)
+            } catch let failure as Failure where foundIndexLocked(args, failure) {
+                try await Task.sleep(for: .milliseconds(pause))
+            }
+        }
+        return try await runOnce(args, in: dir, okStatuses: okStatuses, environment: extra, input: input, onErrorText: onErrorText)
+    }
+
+    private static func runOnce(_ args: [String], in dir: URL, okStatuses: Set<Int32>, environment extra: [String: String],
+                                input: Data?, onErrorText: (@Sendable (String) -> Void)?) async throws -> Data {
         if let target = dir.sshTarget {
             return try await runRemote(args, in: dir.remotePath, on: target, okStatuses: okStatuses, environment: extra, input: input)
         }

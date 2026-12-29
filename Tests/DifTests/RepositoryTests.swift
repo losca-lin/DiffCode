@@ -114,6 +114,84 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(collector.hits.first?.line, 1)
     }
 
+    /// A refresh of ours can hold the index for a moment: a command that changes it waits, and its hooks run once.
+    func testACommandWaitsForAnIndexLockedForAMoment() async throws {
+        let hook = root.appendingPathComponent(".git/hooks/pre-commit"), runs = root.appendingPathComponent(".git/runs")
+        try FileManager.default.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\necho run >> .git/runs\n".utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        try write("new.txt", "new\n")
+        let blob = try await Git.runString(["hash-object", "-w", "new.txt"], in: root).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git("reset", "-q", "--hard")
+        let lock = root.appendingPathComponent(".git/index.lock")
+        func held(_ args: [String], input: Data? = nil) async throws {
+            try Data().write(to: lock)
+            let other = Task.detached {
+                try await Task.sleep(for: .milliseconds(300))
+                try FileManager.default.removeItem(at: lock)
+            }
+            _ = try await Git.run(args, in: root, input: input)
+            try await other.value
+        }
+        func staged() async throws -> [String] {
+            try await Git.runString(["diff", "--cached", "--name-only"], in: root).split(separator: "\n").map(String.init)
+        }
+        try await held(["--literal-pathspecs", "add", "--", "new.txt"])
+        var names = try await staged()
+        XCTAssertEqual(names, ["new.txt"])
+        // What it reads is there for the next try too.
+        try await held(["update-index", "-z", "--index-info"], input: Data("100644 \(blob) 0\tfed.txt\0".utf8))
+        names = try await staged()
+        XCTAssertEqual(names, ["fed.txt", "new.txt"])
+        try await held(["-c", "user.name=Dif Tests", "-c", "user.email=tests@example.invalid", "-c", "commit.gpgsign=false",
+                        "commit", "--quiet", "-m", "Waited"])
+        let subject = try await Git.runString(["log", "-1", "--format=%s"], in: root)
+        XCTAssertEqual(subject, "Waited\n")
+        XCTAssertEqual(try String(contentsOf: runs, encoding: .utf8), "run\n")
+    }
+
+    /// A lock that stays (a git at work, or one that crashed) is said, not waited for without end, and left alone.
+    func testAnIndexThatStaysLockedIsSaid() async throws {
+        let lock = root.appendingPathComponent(".git/index.lock"), root = root!
+        try Data().write(to: lock)
+        let started = Date()
+        do {
+            _ = try await Git.run(["add", "--", "src/Cart.kt"], in: root)
+            XCTFail("The index is locked")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("index.lock"), "\(error)")
+        }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lock.path))
+        // Stopped while it waits, it does not go on.
+        let work = Task.detached { try await Git.run(["add", "--", "src/Cart.kt"], in: root) }
+        try await Task.sleep(for: .milliseconds(400))
+        work.cancel()
+        do {
+            _ = try await work.value
+            XCTFail("Stopped")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    /// Only a command that did nothing yet is run again.
+    func testOnlyCommandsOfOneStepAreRunAgain() {
+        let locked = "fatal: Unable to create '/w/shop/.git/index.lock': File exists.\n\nAnother git process seems to be running"
+        func again(_ args: [String], _ status: Int32, _ message: String) -> Bool {
+            Git.foundIndexLocked(args, Git.Failure(status: status, message: message))
+        }
+        XCTAssertTrue(again(["add", "--", "a"], 128, locked))
+        XCTAssertTrue(again(["-c", "submodule.recurse=false", "checkout", "HEAD", "--", "a"], 128, locked))
+        XCTAssertTrue(again(["--literal-pathspecs", "rm", "--", "a"], 128, "warning: something else\n" + locked))
+        XCTAssertFalse(again(["stash", "push"], 1, locked.replacingOccurrences(of: "fatal", with: "error")))
+        XCTAssertFalse(again(["stash", "push"], 128, locked), "of several steps")
+        XCTAssertFalse(again(["merge", "add"], 128, locked), "a branch named as a command")
+        XCTAssertFalse(again(["commit"], 1, locked), "said by a hook")
+        XCTAssertFalse(again(["add", "--", "a"], 128, "fatal: pathspec 'index.lock' did not match any files"))
+        XCTAssertFalse(again(["add", "--", "a"], 128, "fatal: Unable to create '/w/shop/.git/index.lock': Permission denied"))
+    }
+
     func testViewerNeverTakesTheIndexLock() async throws {
         // A stale lock makes any index-writing git command fail; read-only use must not care.
         let lock = root.appendingPathComponent(".git/index.lock")

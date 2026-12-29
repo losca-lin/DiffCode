@@ -242,10 +242,10 @@ final class Project: Identifiable {
     /// Every selected row of the Changes list, for commands that act on several files. Includes `selectedChangeID`.
     var selectedChangeIDs: Set<String> = []
     var collapsed = ChangeTree.apartHeaders
-    var filter = "" { didSet { if filter.isEmpty, !apartFoldedInSearch.isEmpty { apartFoldedInSearch = [] } } }
+    var filter = "" { didSet { if fileFilter.isEmpty, !foldedInSearch.isEmpty { foldedInSearch = [] } } }
     var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern) }
-    /// The headers of files set apart that were folded while something is typed over a list, which opens them (`FilesApart`).
-    var apartFoldedInSearch: Set<String> = []
+    /// What was folded while something is typed over a list, which opens all of its rows (`folds`).
+    var foldedInSearch: Set<String> = []
     /// The tests and the images are listed under headers of their own (the setting).
     var setsFilesApart = false
     @ObservationIgnored var apartMixes = ApartMixes()

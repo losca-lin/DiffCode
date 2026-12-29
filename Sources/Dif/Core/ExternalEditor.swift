@@ -3,8 +3,67 @@ import Foundation
 /// An editor or IDE that DiffCode opens a file in, at a line (F4): a name for the menus and a command to run.
 struct ExternalEditor: Equatable, Hashable {
     var name: String
-    /// The program and its arguments, with `{file}`, `{line}` and `{column}` where the place to open goes.
+    /// The program and its arguments, with `{file}`, `{line}` and `{column}` where the place to open goes. No two
+    /// editors kept have the same one.
     var command: String
+}
+
+/// The editors kept (#215): one that F4 opens files in, and others to pick from a file's menu.
+struct KeptEditors: Equatable {
+    /// In the order they were added, the first choice among them.
+    private(set) var all: [ExternalEditor] = []
+    /// The one F4 opens files in; nil until one is chosen.
+    private(set) var first: ExternalEditor?
+
+    init() {}
+
+    /// As they were saved. An older version knows only the first choice and may have changed it.
+    init(first: ExternalEditor?, all: [ExternalEditor]) {
+        for editor in all where !self.all.contains(where: { $0.command == editor.command }) { self.all.append(editor) }
+        guard let first else { return }
+        self.first = first
+        if let index = index(first) { self.all[index] = first } else { self.all.insert(first, at: 0) }
+    }
+
+    private func index(_ editor: ExternalEditor?) -> Int? { all.firstIndex { $0.command == editor?.command } }
+
+    /// Those beside the first choice, once there are several.
+    var others: [ExternalEditor] { all.count > 1 ? all.filter { $0.command != first?.command } : [] }
+
+    /// F4 opens files in `editor` from now on. One not kept yet takes the place of the one before; the rest stay.
+    mutating func choose(_ editor: ExternalEditor?) {
+        if let editor {
+            if let index = index(editor) { all[index] = editor } else if let index = index(first) { all[index] = editor } else { all.append(editor) }
+        } else if all.count == 1 {
+            all = []
+        }
+        first = editor
+    }
+
+    /// The first one added is the first choice.
+    mutating func add(_ editor: ExternalEditor) {
+        if index(editor) == nil { all.append(editor) }
+        if first == nil { first = editor }
+    }
+
+    mutating func change(_ editor: ExternalEditor, to changed: ExternalEditor) {
+        guard let index = index(editor), changed.command == editor.command || self.index(changed) == nil else { return }
+        all[index] = changed
+        if first?.command == editor.command { first = changed }
+    }
+
+    /// Without the first choice, the next one is it.
+    mutating func remove(_ editor: ExternalEditor) {
+        all.removeAll { $0.command == editor.command }
+        if first?.command == editor.command { first = all.first }
+    }
+
+    /// What tells `editor` apart from the others in a list: where it is installed, or its command.
+    func detail(of editor: ExternalEditor) -> String {
+        let place = EditorCommand.location(of: editor.command)
+        let isAlone = all.filter { EditorCommand.location(of: $0.command) == place }.count == 1
+        return place.hasPrefix("/") && isAlone ? place : editor.command
+    }
 }
 
 enum EditorCommand {
@@ -120,6 +179,11 @@ enum EditorCommand {
         if let app = words.first(where: { $0.hasSuffix(".app") }) { return app }
         if let range = program.range(of: ".app/") { return String(program[..<range.lowerBound]) + ".app" }
         return program
+    }
+
+    /// `editors`, and those of `more` with another command.
+    static func together(_ editors: [ExternalEditor], _ more: [ExternalEditor]) -> [ExternalEditor] {
+        editors + more.filter { editor in !editors.contains { $0.command == editor.command } }
     }
 
     /// What a command looks like, for the field's placeholder.

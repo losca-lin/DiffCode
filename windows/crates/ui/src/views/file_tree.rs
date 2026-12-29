@@ -492,7 +492,7 @@ fn row_menu(app: &mut App, id: ProjectId, row: &TreeRow) -> Vec<MenuItem> {
         let root = p.url.clone();
         let remote = crate::core::ssh::is_remote(&root);
         if !remote {
-            items.push(app.open_in_editor_item(&root, &row.path));
+            items.extend(app.open_listed_in_editor_items(&root, &row.path));
         }
         if !row.ignored && !matches!(row.change.as_ref().map(|c| c.kind), Some(ChangeKind::Untracked | ChangeKind::Added)) {
             let path = row.path.clone();

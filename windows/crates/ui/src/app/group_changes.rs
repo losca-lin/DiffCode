@@ -232,7 +232,7 @@ impl App {
             flat: self.settings.grouping.is_flat(),
             grouping: self.settings.grouping,
             filter: filter.clone(),
-            folded: self.group_folded.clone(),
+            folded: self.group_folded().clone(),
             chinese: crate::core::lang::is_chinese(),
         }
     }
@@ -392,6 +392,16 @@ impl App {
         self.set_ticked(parts, !all_on);
     }
 
+    /// The repositories folded in the group's list.
+    pub fn group_folded(&self) -> &HashSet<String> {
+        self.group_folds.rows(!self.group_file_filter().is_empty())
+    }
+
+    pub fn group_folded_mut(&mut self) -> &mut HashSet<String> {
+        let searching = !self.group_file_filter().is_empty();
+        self.group_folds.rows_mut(searching)
+    }
+
     /// Folds a repository's header, or a folder of its list.
     pub fn toggle_group_row(&mut self, row: &ChangeRow) {
         if row.file().is_some() {
@@ -399,8 +409,9 @@ impl App {
         }
         match split(&row.id) {
             Some((_, None)) => {
-                if !self.group_folded.remove(&row.id) {
-                    self.group_folded.insert(row.id.clone());
+                let folded = self.group_folded_mut();
+                if !folded.remove(&row.id) {
+                    folded.insert(row.id.clone());
                 }
             }
             Some((project, Some(own))) => {
@@ -420,7 +431,7 @@ impl App {
     }
 
     pub fn expand_all_in_group(&mut self, folder: &Path) {
-        self.group_folded.clear();
+        self.group_folded_mut().clear();
         for id in self.group_projects(folder) {
             if let Some(p) = self.project_mut(id) {
                 p.unfold_all(FileList::Changes);
@@ -444,7 +455,7 @@ impl App {
 
     /// Picks `change` of the repository `id` in the group's list, unfolding what hides it.
     pub fn show_in_group(&mut self, id: ProjectId, change: &FileChange) {
-        self.group_folded.remove(&header_id(id));
+        self.group_folded_mut().remove(&header_id(id));
         if let Some(p) = self.project_mut(id) {
             // Its own list's header is not shown here, and stays as it is.
             let folded = p.collapsed.contains("g:changes");

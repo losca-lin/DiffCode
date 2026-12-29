@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::components::{self, ListView, ViewState};
-use super::project_panel::{add_patch_items, draw_change_row, hover_tip, reveal_items, tab_button, RowClicks};
+use super::project_panel::{add_patch_items, beside_filter, draw_change_row, filter_field, flat_list_button, fold_all_button, hover_tip, reveal_items};
+use super::project_panel::{tab_button, RowClicks};
 use crate::app::change_tree::{ChangeRow, RowKind};
 use crate::app::edits::{can_delete, can_rollback};
+use crate::app::fold_all::FoldAll;
 use crate::app::group_changes::split;
 use crate::app::listing::Listing;
 use crate::app::project::ProjectId;
@@ -44,7 +46,13 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     }
     if total > 8 || !app.group_filter.text.is_empty() {
         let row = area.take_top(t.s(36.0));
-        let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
+        let listing = vs.listing(ids::list().with("group-changes"), app.group_listing_key(&folder), |key| app.group_listing(&folder, key));
+        if let Some(all) = listing.fold_all {
+            if fold_all_button(ui, Id::new("group-fold-all"), beside_filter(ui, row, 0), all) {
+                app.fold_or_open_in_group(&folder, all);
+            }
+        }
+        let field = filter_field(ui, row, usize::from(listing.fold_all.is_some()));
         let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("group-filter"), field, &mut app.group_filter, app.settings.filters_by_pattern);
         if toggled {
             app.toggle_pattern_filter();
@@ -71,8 +79,9 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         }
         return;
     }
-    if app.group_filter.text.is_empty() {
-        app.projects.iter_mut().for_each(|p| p.apart_folded_in_search.clear());
+    if app.group_file_filter().is_empty() {
+        app.group_folds.end_search();
+        app.projects.iter_mut().for_each(|p| p.folded_in_search.clear());
     }
     let listing = vs.listing(ids::list().with("group-changes"), app.group_listing_key(&folder), |key| app.group_listing(&folder, key));
     if listing.rows.is_empty() {
@@ -104,12 +113,7 @@ fn tabs(app: &mut App, ui: &mut Ui, folder: &Path, total: usize, rect: Rect) {
         right -= t.s(4.0);
         r
     };
-    let flat = app.settings.grouping.is_flat();
-    let icon = if flat { Icon::List } else { Icon::TextBulletListTree };
-    if icon_button(ui, Id::new("group-flat"), next(), icon, &l("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), true, false).clicked {
-        app.cycle_grouping();
-        app.settings.save();
-    }
+    flat_list_button(app, ui, Id::new("group-flat"), next(), true);
     if app.group_projects(folder).into_iter().any(|id| app.project(id).is_some_and(|p| p.changes_mix().is_mixed())) {
         super::project_panel::files_apart_button(app, ui, Id::new("group-tests"), next());
     }
@@ -270,8 +274,9 @@ fn row_menu(app: &mut App, folder: &Path, row: &ChangeRow) -> Vec<MenuItem> {
     add_group_patch_items(app, targets, &mut items);
     let r = row.clone();
     items.push(MenuItem::new(if row.expanded { l("Collapse", "折叠") } else { l("Expand", "展开") }, move |app| app.toggle_group_row(&r)));
-    let f = folder.to_path_buf();
-    items.push(MenuItem::new(l("Expand All", "全部展开"), move |app| app.expand_all_in_group(&f)));
+    let (f, g) = (folder.to_path_buf(), folder.to_path_buf());
+    items.push(MenuItem::new(l("Collapse All", "全部折叠"), move |app| app.fold_or_open_in_group(&f, FoldAll::Fold)));
+    items.push(MenuItem::new(l("Expand All", "全部展开"), move |app| app.expand_all_in_group(&g)));
     if let (RowKind::Repository { .. }, Some(id)) = (&row.kind, project) {
         items.push(MenuItem::separator());
         items.push(MenuItem::new(l("Show in Its Own List", "在它自己的列表中查看"), move |app| app.select(id)));

@@ -297,9 +297,9 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("view.treePlace", l("Move the File Tree: Sidebar / Tab Beside Changes", "切换文件树的位置：侧边栏 / 变更旁的标签"), Icon::Folder, View, |a| {
             a.set_tree_in_list(!a.settings.tree_in_list)
         }),
-        // No key of its own, as on the Mac (where Cmd+W closes the window); in a terminal Ctrl+W takes back a word. One
-        // can be given in Settings (#74).
-        Command::new("view.closeFile", l("Close File", "关闭文件"), Icon::Dismiss, View, |a| a.close_viewer_file()),
+        // In a terminal Ctrl+W is the program's: a shell takes back a word with it. With no file open it does nothing,
+        // rather than close the window as Cmd+W does on the Mac: here that would end DiffCode.
+        Command::new("view.closeFile", l("Close File", "关闭文件"), Icon::Dismiss, View, |a| a.close_viewer_file()).key(Char('w'), CTRL),
         // Each floor plan (#43), by name: "Layout: Terminal Right".
         Command::new("view.layout.standard", layout_title(Preset::Standard), Icon::Window, View, |a| a.set_layout(Preset::Standard)),
         Command::new("view.layout.terminalBottom", layout_title(Preset::TerminalBottom), Icon::Window, View, |a| a.set_layout(Preset::TerminalBottom)),
@@ -337,23 +337,6 @@ pub fn default_commands(app: &App) -> Vec<Command> {
             .key(Char('='), CTRL_SHIFT)
             .also(Char('+'), CTRL_SHIFT),
         Command::new("view.grouping", l("Group Files: Folders, Flat, or Modules", "文件分组：目录 / 平铺 / 模块"), Icon::List, View, |a| a.cycle_grouping()),
-        Command::new("view.foldList", l("Collapse the File Groups", "收起文件分组"), Icon::ArrowCollapseAll, View, |a| a.fold_all_groups()),
-        Command::new("view.unfoldList", l("Expand the File Groups", "展开文件分组"), Icon::ArrowExpandAll, View, |a| a.unfold_all_groups()),
-        Command::new("view.testsApart", l("Group Tests and Images Separately", "测试和图片单独分组"), Icon::Beaker, View, |a| a.toggle_files_apart()),
-        // The projects' list (#132), as its header's buttons do; during a search, what the search found.
-        Command::new("projects.expandAll", l("Expand All Projects", "全部展开项目"), Icon::ArrowExpandAll, View, |a| a.expand_all_projects()),
-        Command::new("projects.collapseAll", l("Collapse All Projects", "全部折叠项目"), Icon::ArrowCollapseAll, View, |a| a.collapse_all_projects()),
-        Command::new("view.fontUp", l("Increase Font Size", "增大字号"), Icon::TextCaseTitle, View, |a| a.change_code_font_size(1.0))
-            .key(Char('.'), CTRL_SHIFT)
-            .sep(),
-        Command::new("view.fontDown", l("Decrease Font Size", "减小字号"), Icon::TextCaseTitle, View, |a| a.change_code_font_size(-1.0))
-            .key(Char(','), CTRL_SHIFT),
-        Command::new("view.uiFontUp", l("Increase Interface Font Size", "增大界面字号"), Icon::Add, View, |a| a.change_interface_font_size(1.0)),
-        Command::new("view.uiFontDown", l("Decrease Interface Font Size", "减小界面字号"), Icon::Subtract, View, |a| a.change_interface_font_size(-1.0)),
-        Command::new("view.theme", l("Switch Light / Dark Theme", "切换 浅色 / 深色 主题"), Icon::Circle, View, |a| {
-            a.settings.appearance = if a.is_dark() { super::settings::Appearance::Light } else { super::settings::Appearance::Dark };
-            a.settings.save();
-        }),
         // Navigate
         Command::new("nav.everywhere", l("Search Everywhere", "随处搜索"), Icon::Search, Navigate, |a| a.show_quick_open(QuickOpenMode::All))
             .label(l("Double Shift", "双击 Shift")),
@@ -623,7 +606,11 @@ fn ready(app: &App, id: &str) -> bool {
         "nav.nextTab" | "nav.prevTab" => app.has_project_tabs(),
         "nav.searchProjects" => !app.projects.is_empty(),
         "nav.nextFileTab" | "nav.prevFileTab" => app.can_step_viewer_tabs(),
-        "view.closeFile" => app.viewer.request.is_some(),
+        // Not a file nobody sees.
+        "view.closeFile" => {
+            let shown = app.file_window.is_some() || (app.shown_regions().contains(&crate::layout::Region::Viewer) && !app.terminals.maximized);
+            shown && app.viewer.request.is_some()
+        }
         "view.graph" => app.available_regions().contains(&crate::layout::Region::Graph),
         "projects.expandAll" => app.can_expand_all_projects(),
         "projects.collapseAll" => app.can_collapse_all_projects(),
@@ -756,6 +743,12 @@ pub fn handle_shortcuts(app: &mut App, ui: &mut Ui) {
     }
     let list = commands(app);
     let Some(command) = list.iter().find(|c| !c.in_terminal && c.matches(key, mods)) else { return };
+    // What is in front goes first: a popup, not the file behind it.
+    if command.id == "view.closeFile" && app.popup.is_some() {
+        ui.consume();
+        app.dismiss_popup(true);
+        return;
+    }
     if !ready(app, command.id) {
         return;
     }

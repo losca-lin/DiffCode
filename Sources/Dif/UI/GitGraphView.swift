@@ -670,33 +670,50 @@ private struct CommitDetailsPane: View {
                 .foregroundStyle(Color.difText3)
             if let details { Text("\(details.files.count)").font(.ui(size: 10.5)).foregroundStyle(Color.difText3) }
             Spacer(minLength: 0)
-            // The same three the list on the left has: how these files are grouped, then all closed or all open.
-            IconButton(symbol: groupingSymbol, help: groupingHelp, size: 11) { store.cycleGrouping() }
-            IconButton(symbol: "arrow.down.right.and.arrow.up.left", help: L("Close every group", "收起所有分组"), size: 11) { store.foldAllGroups() }
-            IconButton(symbol: "arrow.up.left.and.arrow.down.right", help: L("Open every group", "展开所有分组"), size: 11) { store.unfoldAllGroups() }
+            if let all = details.flatMap({ store.graphListing($0).foldAll }) { FoldAllButton(all: all) { store.foldOrOpenAllInGraph() } }
+            FlatListButton()
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .frame(height: UI.s(26))
         if let details {
-            let rows = ChangeTree.rows(changes: details.files, grouping: store.settings.grouping, collapsed: model.folded, filter: "",
-                                       splitUnversioned: false, filesApart: store.settings.filesApart && details.isMixed)
+            let rows = store.graphListing(details).rows
             // Docked, the file whose diff is on screen beside them (#179).
             let onScreen = docked ? store.currentProject.flatMap { store.fileOnScreen(of: commit, in: $0) } : nil
+            let open: (FileChange) -> Void = { store.showCommitInLog(commit.hash, file: $0) }
             KeyboardList(rows: rows,
-                         selection: Binding(get: { onScreen }, set: { id in
-                             guard let file = rows.first(where: { $0.id == id })?.file else { return }
-                             store.showCommitInLog(commit.hash, file: file)
+                         selection: Binding(get: { model.pickedRow ?? onScreen }, set: { id in
+                             // On its own, a file leads to the Log: the arrow keys only go to it, a click or ↩ opens it.
+                             if docked, let file = rows.first(where: { $0.id == id })?.file {
+                                 model.pickedRow = nil
+                                 open(file)
+                             } else {
+                                 model.pickedRow = id
+                             }
                          }),
                          focusToken: 4_000_000, name: KeyboardListName.graphFiles,
-                         onKey: { event, _ in
-                             guard docked, event.keyCode == 53 else { return false }
-                             store.leaveGraph()
-                             return true
-                         }) { row, _, _ in
-                // The only rows that fold are the headers of the files set apart.
-                ChangeRowView(row: row, directoriesFrom: "") { model.folded.formSymmetricDifference([row.id]) }
+                         onKey: { event, row in
+                             switch event.keyCode {
+                             case 123, 124: // ← folds, or goes to the row above; → unfolds
+                                 if let row { model.foldKey(event.keyCode == 123, row, in: rows) }
+                                 return true
+                             case 36, 76: // ↩
+                                 guard let row else { return false }
+                                 if let file = row.file { if docked { store.focusViewer() } else { open(file) } } else { model.toggle(row) }
+                                 return true
+                             case 53 where docked:
+                                 store.leaveGraph()
+                                 return true
+                             default:
+                                 return false
+                             }
+                         },
+                         onClick: { row in if !docked, let file = row.file { open(file) } },
+                         onDoubleClick: { row in if row.file == nil { model.toggle(row) } }) { row, _, _ in
+                ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? "" : nil) { model.toggle(row) }
                     .help(row.file == nil ? "" : docked ? L("Show the diff", "查看差异") : L("Show the diff in the Log", "在「历史」中查看差异"))
             }
+            .onChange(of: onScreen) { _, id in model.showOnScreen(id) }
         } else {
             ProgressView().controlSize(.small).scaleEffect(0.6).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

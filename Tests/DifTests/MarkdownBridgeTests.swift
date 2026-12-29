@@ -126,6 +126,8 @@ final class MarkdownBridgeTests: XCTestCase {
         func wheel(to needle: String, down: Bool) {
             for _ in 0..<400 where !shows(needle) {
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: down ? -5 : 5, wheel2: 0, wheel3: 0)!
+                // It takes on the keys held down on the Mac just now: with Shift it would go sideways.
+                event.flags = []
                 markdown.scrollView.scrollWheel(with: NSEvent(cgEvent: event)!)
             }
             XCTAssertTrue(shows(needle), needle)
@@ -339,6 +341,7 @@ final class MarkdownBridgeTests: XCTestCase {
             h.viewer.focus(hunk: 0, animated: false)
             XCTAssertFalse(h.viewer.detachedFromFocus)
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -5, wheel2: 0, wheel3: 0)!
+            event.flags = []
             scroll.scrollWheel(with: NSEvent(cgEvent: event)!)
             for _ in 0..<100 where !h.viewer.detachedFromFocus { try await Task.sleep(nanoseconds: 10_000_000) }
             XCTAssertTrue(h.viewer.detachedFromFocus, "\(mode)")

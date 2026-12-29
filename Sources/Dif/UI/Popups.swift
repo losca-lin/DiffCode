@@ -1425,7 +1425,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if AppEnvironment.canOpenEditors {
-                row({ let keys = store.shortcutLabel("file.openInEditor"); return keys.isEmpty ? L("External editor", "外部编辑器") : L("External editor (\(keys))", "外部编辑器（\(keys)）") }()) { editorPicker(settings.editor) }
+                row({ let keys = store.shortcutLabel("file.openInEditor"); return keys.isEmpty ? L("External editor", "外部编辑器") : L("External editor (\(keys))", "外部编辑器（\(keys)）") }()) { editorPicker(settings.editors) }
                 // What a double-click on a file of the file tree does (#104): shown here unless an app is chosen.
                 row(L("Double-click in file tree", "双击文件树里的文件")) { treeOpenPicker(settings.treeOpenApp) }
             }
@@ -1564,23 +1564,28 @@ struct SettingsView: View {
         .frame(width: UI.s(240), alignment: .trailing)
     }
 
-    /// The editors found here, the command in use when it is none of them, and a way to type a command.
-    private func editorPicker(_ current: ExternalEditor?) -> some View {
-        let custom = "\u{0}custom"
-        let typed = current.flatMap { editor in editors.contains { $0.command == editor.command } ? nil : editor }
-        return Picker("", selection: Binding(get: { current?.command }, set: { command in
-            if command == custom {
+    /// Which editor F4 opens files in: one of those found here or kept, or a command to type. Once there is one, the way to
+    /// more of them (#215).
+    private func editorPicker(_ kept: KeptEditors) -> some View {
+        let more = "\u{0}more"
+        // Those kept go by the names the user gave them.
+        let all = EditorCommand.together(kept.all, editors)
+        return Picker("", selection: Binding(get: { kept.first?.command }, set: { command in
+            if command != more {
+                store.setEditor(command.flatMap { c in all.first { $0.command == c } })
+            } else if kept.all.isEmpty {
                 store.editEditorCommand()
             } else {
-                store.setEditor(command.flatMap { c in editors.first { $0.command == c } ?? typed })
+                store.manageEditors()
             }
         })) {
             Text(L("Not set", "未设置")).tag(String?.none)
-            if !editors.isEmpty || typed != nil { Divider() }
-            ForEach(editors, id: \.command) { Text($0.name).tag(String?.some($0.command)) }
-            if let typed { Text(typed.name).tag(String?.some(typed.command)) }
+            if !kept.all.isEmpty { Divider() }
+            ForEach(kept.all, id: \.command) { Text($0.name).tag(String?.some($0.command)) }
+            if all.count > kept.all.count { Divider() }
+            ForEach(all.dropFirst(kept.all.count), id: \.command) { Text($0.name).tag(String?.some($0.command)) }
             Divider()
-            Text(L("Custom Command…", "自定义命令…")).tag(String?.some(custom))
+            Text(kept.all.isEmpty ? L("Custom Command…", "自定义命令…") : L("Add or Manage Editors…", "添加或管理编辑器…")).tag(String?.some(more))
         }
         .pickerStyle(.menu)
         .labelsHidden()

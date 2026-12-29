@@ -3,13 +3,16 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use super::components::{self, ListView, ViewState};
-use super::project_panel::{draw_file_row, hover_tip, toggle_collapsed, tree_key, RowClicks, TreeKey};
-use crate::app::change_tree::{self, ChangeRow};
+use super::project_panel::{beside_filter, draw_file_row, filter_field, flat_list_button, fold_all_button, hover_tip};
+use super::project_panel::{toggle_collapsed, tree_key, RowClicks, TreeKey};
+use crate::app::change_tree::ChangeRow;
+use crate::app::fold_all::FoldAll;
 use crate::app::folder_comparison::{side_at, summary};
-use crate::app::listing::{Listing, ListingKey, ListingPart};
+use crate::app::listing::Listing;
 use crate::app::{ids, App, MenuItem};
 use crate::core::diff::Side;
 use crate::core::lang::l;
@@ -90,12 +93,7 @@ fn header(app: &mut App, ui: &mut Ui, rect: Rect) {
     if icon_button(ui, Id::new("folders-again"), next(), Icon::ArrowClockwise, &app.tip(l("Compare Again", "重新比较"), "git.refresh"), both, false).clicked {
         app.compare_folders();
     }
-    let flat = app.settings.flat_list;
-    let icon = if flat { Icon::List } else { Icon::TextBulletListTree };
-    if icon_button(ui, Id::new("folders-flat"), next(), icon, &l("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), both, false).clicked {
-        app.settings.flat_list = !flat;
-        app.settings.save();
-    }
+    flat_list_button(app, ui, Id::new("folders-flat"), next(), both);
     let tip = if includes { l("Files git ignores are compared too", "被 Git 忽略的文件也在比较") } else { l("Compare files git ignores too", "把被 Git 忽略的文件也比较进来") };
     if icon_button(ui, Id::new("folders-ignored"), next(), Icon::Eye, &tip, both, includes).clicked {
         app.toggle_ignored_in_folders();
@@ -181,6 +179,10 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     let t = ui.theme;
     ui.fill(rect, t.panel);
     let mut area = rect;
+    if let Some(folders) = app.folders.as_mut().filter(|f| f.file_filter().is_empty()) {
+        folders.folds.end_search();
+    }
+    let fold_all = kept_listing(app, vs).and_then(|kept| kept.fold_all);
     let Some(folders) = app.folders.as_mut() else { return };
     let Some(outcome) = folders.outcome.as_ref() else {
         components::spinner(ui, area.center(), t.s(8.0), t.text3);
@@ -196,7 +198,11 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     let unreadable: Vec<String> = outcome.unreadable.iter().take(10).cloned().collect();
     if total > 8 || !folders.filter.text.is_empty() {
         let row = area.take_top(t.s(36.0));
-        let field = Rect::new(row.x + t.s(8.0), row.y + t.s(8.0), row.w - t.s(16.0), t.s(26.0));
+        if let Some(all) = fold_all.filter(|all| fold_all_button(ui, Id::new("folders-fold-all"), beside_filter(ui, row, 0), *all)) {
+            app.fold_or_open_in_folders(all);
+        }
+        let Some(folders) = app.folders.as_mut() else { return };
+        let field = filter_field(ui, row, usize::from(fold_all.is_some()));
         let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("folders-filter"), field, &mut folders.filter, folders.filters_by_pattern);
         if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
             if outcome == FieldOutcome::Cancel {
@@ -243,30 +249,13 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
 
     let list_id = ids::list();
     let memory = list_id.with("folders");
-    let key = ListingKey {
-        parts: vec![ListingPart {
-            project: 0,
-            version: folders.outcome.version(),
-            staging: false,
-            title: String::new(),
-            collapsed: folders.collapsed.clone(),
-            from: String::new(),
-            only_conflicts: false,
-            files_apart: false,
-        }],
-        flat: app.settings.grouping.is_flat(),
-        grouping: app.settings.grouping,
-        filter: folders.file_filter(),
-        folded: HashSet::new(),
-        chinese: crate::core::lang::is_chinese(),
-    };
-    let listing = vs.listing(memory, key, |key| Listing::new(change_tree::side_rows(folders.changes(), key.flat, &key.parts[0].collapsed, &key.filter), Vec::new()));
+    let Some(listing) = kept_listing(app, vs) else { return };
     let rows = &listing.rows;
     if rows.is_empty() {
         components::no_file_matches(ui, area, &folders.file_filter());
         return;
     }
-    let (selected, several, flat, row_h) = (folders.selected.clone(), folders.picked.clone(), app.settings.flat_list, t.s(24.0));
+    let (selected, several, flat, row_h) = (folders.selected.clone(), folders.picked.clone(), app.settings.flat_list(), t.s(24.0));
     let mut clicks = RowClicks::default();
     let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).multi(&several);
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
@@ -296,7 +285,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
         if key == Key::Escape {
             handled = app.folders.as_mut().is_some_and(|f| !f.filter.text.is_empty() && { f.filter.set_text(""); true });
         } else if let Some(folders) = app.folders.as_mut() {
-            match tree_key(key, index.map(|i| &rows[i]), rows, |row| toggle_collapsed(&mut folders.collapsed, row)) {
+            match tree_key(key, index.map(|i| &rows[i]), rows, |row| toggle_collapsed(folders.folded_mut(), row)) {
                 Some(TreeKey::Select(row)) => {
                     folders.picked = HashSet::from([row.clone()]);
                     picked = Some(Some(row));
@@ -318,9 +307,14 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     }
 }
 
+/// The rows as they were drawn last, while nothing they are made from was written to.
+fn kept_listing(app: &App, vs: &mut ViewState) -> Option<Rc<Listing>> {
+    Some(vs.listing(ids::list().with("folders"), app.folders_key()?, |key| app.folders_listing(key)))
+}
+
 fn fold(app: &mut App, row: &ChangeRow) {
     if let Some(folders) = app.folders.as_mut() {
-        toggle_collapsed(&mut folders.collapsed, row);
+        toggle_collapsed(folders.folded_mut(), row);
     }
 }
 
@@ -339,9 +333,10 @@ fn menu(app: &App, row: &ChangeRow) -> Vec<MenuItem> {
     let of = row.clone();
     items.extend([
         MenuItem::new(if row.expanded { l("Collapse", "折叠") } else { l("Expand", "展开") }, move |app| fold(app, &of)),
+        MenuItem::new(l("Collapse All", "全部折叠"), |app| app.fold_or_open_in_folders(FoldAll::Fold)),
         MenuItem::new(l("Expand All", "全部展开"), |app| {
             if let Some(folders) = app.folders.as_mut() {
-                folders.collapsed.clear();
+                folders.folded_mut().clear();
             }
         }),
     ]);

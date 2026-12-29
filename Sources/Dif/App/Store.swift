@@ -35,6 +35,8 @@ final class AppStore {
     let comparesTexts: Bool
     /// This window compares two folders (#146), and has no projects either; nil for every other.
     let folders: FolderComparisonModel?
+    /// The file lists as they were drawn last.
+    @ObservationIgnored let listings = KeptListings()
     /// This window lists the turns of Codex's that changed a file (#206), and has no projects either; nil for every other.
     let codexTurns: CodexTurnsModel?
     /// Two texts or two folders beside each other: no projects, no terminals.
@@ -131,13 +133,21 @@ final class AppStore {
     var selectedGroup: String?
     /// Several rows of the projects' list picked at once, to remove them together (#121).
     var projectPicks = ProjectPicks()
-    /// The group's list: the row picked, every row selected, the repositories folded, the filter.
+    /// The group's list: the row picked, every row selected, the filter, the repositories folded.
     var groupSelection: String?
     var groupSelectedIDs: Set<String> = []
-    var groupFolded: Set<String> = []
     var groupFileFilter: FileFilter { FileFilter(groupFilter, isPattern: settings.filtersByPattern) }
     var groupFilter = "" {
-        didSet { if groupFilter.isEmpty { for project in projects where !project.apartFoldedInSearch.isEmpty { project.apartFoldedInSearch = [] } } }
+        didSet {
+            guard groupFileFilter.isEmpty else { return }
+            groupFolds.inSearch = []
+            for project in projects where !project.foldedInSearch.isEmpty { project.foldedInSearch = [] }
+        }
+    }
+    private var groupFolds = SearchedFolds()
+    var groupFolded: Set<String> {
+        get { groupFolds[searching: !groupFileFilter.isEmpty] }
+        set { groupFolds[searching: !groupFileFilter.isEmpty] = newValue }
     }
     /// The message under each group's list, by its folder.
     var groupMessages: [String: String] = [:]
@@ -1455,24 +1465,6 @@ final class AppStore {
         gitGraph.folded = ChangeTree.apartHeaders
     }
 
-    /// Closes every group of the lists on screen: the project's, and a commit's files in the graph.
-    func foldAllGroups() {
-        if let project = currentProject {
-            let keys = ChangeTree.groupKeys(changes: project.listed, grouping: settings.grouping)
-            project.collapsed = ChangeTree.apartHeaders.union(keys)
-        }
-        gitGraph.folded = ChangeTree.apartHeaders
-        if let details = gitGraph.details {
-            gitGraph.folded.formUnion(ChangeTree.groupKeys(changes: details.files, grouping: settings.grouping))
-        }
-    }
-
-    /// Opens them all again.
-    func unfoldAllGroups() {
-        currentProject?.collapsed = ChangeTree.apartHeaders
-        gitGraph.folded = ChangeTree.apartHeaders
-    }
-
     /// Shows the files `.gitignore` leaves out in the file tree, or hides them again (#24, #34).
     func toggleIgnoredFiles() {
         settings.showIgnoredFiles.toggle()
@@ -1639,6 +1631,9 @@ final class AppStore {
             return
         }
         guard let project = currentProject, viewer.request != nil, viewer.saveEdits() else { return }
+        // With nothing left to read, the keyboard goes back to the list, for the next file to be picked.
+        let hadFocus = viewerHasFocus
+        defer { if hadFocus, viewer.request == nil, shownRegions.contains(.list) { focusList() } }
         // Its tab (#120): with others open, the one next to it shows.
         if let id = project.activeTabID {
             closeTab(id, in: project)
@@ -1646,6 +1641,21 @@ final class AppStore {
         }
         viewerClosed(project)
         viewer.clear()
+    }
+
+    /// ⌘W: closes what is in front, one thing at a time: a popup, the terminal that has the keyboard, the file on screen
+    /// or its tab. False when there is none of them, or the window is there for its one file or comparison: then the
+    /// window closes.
+    func closeFront() -> Bool {
+        if popup != nil {
+            dismissPopup()
+            return true
+        }
+        if terminals.closeFocused() { return true }
+        guard !hasNoProjects, currentProject != nil, viewer.request != nil, shownRegions.contains(.viewer),
+              !terminals.isMaximized else { return false }
+        closeViewerFile()
+        return true
     }
 
     /// What closing the viewer lets go of: what had the file on screen picked, so that picking it again opens it.
@@ -2011,9 +2021,7 @@ final class AppStore {
         if let project = currentProject { addHistoryItems(to: menu, project: project, on: asked) }
         if AppEnvironment.canOpenEditors, let request = viewer.request {
             let place = asked?.contextEditorLocation ?? viewer.container?.canvas.editorLocation() ?? (line: 1, column: 1)
-            menu.addItem(ClosureMenuItem(openInEditorTitle) { [weak self] in
-                self?.openInEditor(root: request.root, path: request.path, line: place.line, column: place.column)
-            })
+            addOpenInEditorItems(to: menu, root: request.root, path: request.path) { place }
         }
         if canShowInProject { menu.addItem(ClosureMenuItem(Self.showInProjectTitle) { [weak self] in self?.showInProject() }) }
         if !hasNoProjects {

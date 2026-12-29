@@ -658,6 +658,107 @@ mod tests {
         assert_eq!(tabs(&app, 1), ["notes.md", "*~a.txt"]);
     }
 
+    /// Picked again in the list, a file is where it was left (#217), F7 goes on from there, and typing where the caret was.
+    /// F7 past the end of the file before it starts at its first change all the same, and so does a pick after a commit.
+    #[test]
+    fn a_file_picked_again_is_where_it_was_left() {
+        use crate::canvas::CanvasAction;
+        use crate::core::text_editing::TextPosition;
+        use crate::geom::{Rect, Size};
+        use crate::markdown::export::NoPainter;
+        use crate::markdown::layout::tests::FakeBackend;
+        use crate::theme::Theme;
+        use crate::ui::{Ui, UiState};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = repository(dir.path(), "shop");
+        let text = |changed: &[usize]| (1..=300).map(|n| format!("line {n}{}\n", if changed.contains(&n) { " changed" } else { "" })).collect::<String>();
+        for path in ["a.txt", "b.txt"] {
+            write(&root, path, &text(&[]));
+        }
+        git(&root, &["commit", "-q", "-a", "-m", "second"]);
+        for path in ["a.txt", "b.txt"] {
+            write(&root, path, &text(&[10, 150, 290]));
+        }
+
+        // Read, and drawn once: only then is it scrolled to where it goes.
+        let settled = |app: &mut App, path: &str| {
+            settle(app, |app| shown(app) == Some(path) && !app.viewer.is_loading && app.viewer.document().is_some());
+            let (theme, room) = (Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0), Size::new(800.0, 600.0));
+            let (mut state, mut painter) = (UiState::default(), NoPainter);
+            let mut ui = Ui::begin(&mut state, &mut painter, &FakeBackend, &theme, None, room);
+            app.viewer.canvas.show(&mut ui, crate::app::ids::canvas(), Rect::new(0.0, 0.0, room.w, room.h), true);
+            ui.finish();
+        };
+        let show = |app: &mut App, path: &str| {
+            pick(app, path);
+            settled(app, path);
+        };
+        let scroll = |app: &mut App, row: usize| {
+            app.viewer.canvas.scroll_to_row(row, 0.0, false);
+            app.viewer.handle_canvas_actions(vec![CanvasAction::UserScrolled], &mut 13.0);
+        };
+        let step = |app: &mut App, delta: i32| {
+            app.viewer.step_difference(delta);
+            app.drain_events();
+        };
+        let at = |app: &App| (app.viewer.canvas.top_row(), app.viewer.canvas.focused_hunk);
+
+        let mut app = app_with(dir.path(), std::slice::from_ref(&root));
+        show(&mut app, "a.txt");
+        assert_eq!(at(&app), (0, Some(0)));
+        scroll(&mut app, 200);
+        app.viewer.canvas.place_caret(205, 3);
+        let left = app.viewer.canvas.scroll_origin();
+        assert!(left.y > 1000.0);
+
+        show(&mut app, "b.txt");
+        assert_eq!(at(&app), (0, Some(0)), "shown for the first time: at its first change");
+        scroll(&mut app, 100);
+
+        show(&mut app, "a.txt");
+        assert_eq!(app.viewer.canvas.scroll_origin(), left);
+        assert_eq!(app.viewer.canvas.edit_selection().map(|s| s.head), Some(TextPosition::new(205, 3)));
+        step(&mut app, 1);
+        assert_eq!(app.viewer.canvas.focused_hunk, Some(2), "from what is on screen, as it was scrolled there by hand");
+
+        // Left at a change F7 went to, it goes on from that one.
+        show(&mut app, "b.txt");
+        assert_eq!(at(&app).0, 100);
+        show(&mut app, "a.txt");
+        assert_eq!(app.viewer.canvas.focused_hunk, Some(2));
+        step(&mut app, -1);
+        assert_eq!(app.viewer.canvas.focused_hunk, Some(1));
+        step(&mut app, 1);
+
+        // Past the last change to the next file: from its start, whatever was looked at in it before.
+        step(&mut app, 1);
+        step(&mut app, 1);
+        settled(&mut app, "b.txt");
+        assert_eq!(at(&app), (0, Some(0)));
+        step(&mut app, -1);
+        step(&mut app, -1);
+        settled(&mut app, "a.txt");
+        assert_eq!(app.viewer.canvas.focused_hunk, Some(2), "and back to the last one");
+
+        // Nothing on screen for a while, as in a project without changes.
+        scroll(&mut app, 120);
+        app.viewer.clear();
+        app.sync_viewer();
+        settled(&mut app, "a.txt");
+        assert_eq!(at(&app).0, 120);
+
+        // After a commit there are other changes to look at.
+        show(&mut app, "b.txt");
+        write(&root, "notes.md", "# Notes, changed\n");
+        git(&root, &["commit", "-q", "-m", "third", "notes.md"]);
+        let head = app.projects[0].status.head_oid.clone();
+        app.projects[0].refresh();
+        settle(&mut app, |app| app.projects[0].status.head_oid != head && !app.projects[0].is_refreshing);
+        show(&mut app, "a.txt");
+        assert_eq!(at(&app), (0, Some(0)));
+    }
+
     #[test]
     fn each_project_has_its_own_tabs() {
         let dir = tempfile::tempdir().unwrap();

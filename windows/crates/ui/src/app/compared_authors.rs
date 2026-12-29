@@ -179,7 +179,7 @@ impl Project {
 impl App {
     /// Lists only the files `author` changed, with one of them picked, or every file again.
     pub fn show_compared_by(&mut self, author: Option<LogAuthor>, id: ProjectId) {
-        let flat = self.settings.flat_list;
+        let flat = self.settings.flat_list();
         let Some(p) = self.project_mut(id) else { return };
         let narrows = author.is_some();
         p.set_compared_author(author);
@@ -256,7 +256,7 @@ mod tests {
         commit(&root, "Max <max@example.com>", "On main");
         git(&root, &["checkout", "-q", "feature"]);
         let mut app = App::new(Settings::load(&dir.join("settings.ini")));
-        app.settings.flat_list = true;
+        app.settings.set_flat_list(true);
         app.add_projects(vec![root.clone()]);
         settle(&mut app);
         let id = app.projects[0].id;

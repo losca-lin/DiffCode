@@ -86,11 +86,7 @@ private struct FolderComparisonHeader: View {
                        help: folders.includesIgnored ? L("Files git ignores are compared too", "被 Git 忽略的文件也在比较")
                                                      : L("Compare files git ignores too", "把被 Git 忽略的文件也比较进来"),
                        isActive: folders.includesIgnored, size: 12, isEnabled: both) { store.toggleIgnoredInFolders() }
-            IconButton(symbol: store.settings.flatList ? "list.bullet" : "list.bullet.indent",
-                       help: L("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), size: 12, isEnabled: both) {
-                store.settings.flatList.toggle()
-                store.settings.save()
-            }
+            FlatListButton(isEnabled: both)
             IconButton(symbol: "arrow.clockwise", help: store.tip(L("Compare Again", "重新比较"), "git.refresh"), size: 11.5, isEnabled: both) {
                 store.compareFolders()
             }
@@ -161,17 +157,13 @@ private struct FolderWell: View {
 private struct FolderComparisonList: View {
     @Bindable var folders: FolderComparisonModel
     @Environment(AppStore.self) private var store
-    @State private var kept = Kept<ListingKey, [ChangeRow]>()
 
     var body: some View {
         let changes = folders.outcome?.changes ?? []
-        let key = folders.listingKey(flat: store.settings.flatList)
-        let rows = kept.value(for: key) {
-            ChangeTree.sideRows(changes: changes, flat: key.flat, collapsed: folders.collapsed, filter: key.filter)
-        }
+        let listing = store.foldersListing(folders), rows = listing.rows
         VStack(spacing: 0) {
             if changes.count > 8 || !folders.filter.isEmpty {
-                FilterField(files: $folders.filter)
+                FilterRow(files: $folders.filter, foldAll: listing.foldAll) { store.foldOrOpenAllInFolders() }
             }
             if let outcome = folders.outcome {
                 if changes.isEmpty {
@@ -287,6 +279,7 @@ private struct FolderComparisonList: View {
         menu.addItem(.separator())
         guard row.file != nil else {
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
+            menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAllInFolders(.fold) })
             menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { folders.collapsed.removeAll() })
             return menu
         }

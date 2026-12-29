@@ -11,13 +11,20 @@ use crate::core::lf;
 use crate::platform::FileKind;
 
 /// Puts the user's shortcuts in place of the defaults: one of the user's replaces both of a command's keys, and an
-/// empty one leaves it none. Keys handled outside the table stay as they are.
+/// empty one leaves it none. Keys handled outside the table stay as they are. A default that came later with keys the
+/// user had given to another command leaves them there.
 pub fn apply_shortcuts(list: &mut [Command], shortcuts: &[(String, String)]) {
     for (id, keys) in shortcuts {
         if let Some(c) = list.iter_mut().find(|c| c.id == id.as_str() && !c.fixed()) {
             c.shortcut = Shortcut::parse(keys);
             c.also = None;
         }
+    }
+    let changed = |c: &Command| !c.fixed() && shortcuts.iter().any(|(id, _)| id == c.id);
+    let given: Vec<(Shortcut, bool)> = list.iter().filter(|c| changed(c)).filter_map(|c| c.shortcut.map(|s| (s, c.in_terminal))).collect();
+    for c in list.iter_mut().filter(|c| !c.fixed() && !changed(c)) {
+        let free = |s: &Shortcut| !given.contains(&(*s, c.in_terminal));
+        (c.shortcut, c.also) = (c.shortcut.filter(free), c.also.filter(free));
     }
 }
 
@@ -249,6 +256,21 @@ mod tests {
         assert!(refusal(shortcut(Key::Char('c'), true, false, true)).is_none());
         assert!(refusal(shortcut(Key::F(6), false, false, true)).is_none());
         assert!(refusal(shortcut(Key::Char('j'), false, true, false)).is_none());
+    }
+
+    /// Ctrl+W came to Close File later: who had given it to another command keeps it there.
+    #[test]
+    fn keys_the_user_gave_stay_with_their_command() {
+        let ctrl_w = shortcut(Key::Char('w'), true, false, false);
+        let keys = |mine: &[(&str, &str)]| {
+            let mut list = vec![Command::for_test("view.closeFile", Some(ctrl_w)), Command::for_test("view.wrap", None)];
+            apply_shortcuts(&mut list, &mine.iter().map(|(id, keys)| (id.to_string(), keys.to_string())).collect::<Vec<_>>());
+            list.iter().map(|c| c.shortcut).collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&[]), [Some(ctrl_w), None]);
+        assert_eq!(keys(&[("view.wrap", "Ctrl+W")]), [None, Some(ctrl_w)]);
+        assert_eq!(keys(&[("view.wrap", "")]), [Some(ctrl_w), None]);
+        assert_eq!(keys(&[("view.closeFile", "")]), [None, None]);
     }
 
     #[test]

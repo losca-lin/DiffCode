@@ -10,8 +10,9 @@ extension AppStore {
         openInEditor(root: request.root, path: request.path, line: place.line, column: place.column)
     }
 
-    /// Opens `path` of the repository at `root` in the chosen editor, asking which one first if none is chosen.
-    func openInEditor(root: URL, path: String, line: Int = 1, column: Int = 1) {
+    /// Opens `path` of the repository at `root` in `other`, or in the chosen editor, asking which one first if none is
+    /// chosen.
+    func openInEditor(root: URL, path: String, line: Int = 1, column: Int = 1, with other: ExternalEditor? = nil) {
         guard !root.isSSH else {
             showToast(L("A file on another computer can't be opened in an editor here", "另一台电脑上的文件不能在这里用编辑器打开"))
             return
@@ -21,7 +22,7 @@ extension AppStore {
             showToast(L("\(file.lastPathComponent) is not in the working tree", "工作区里没有 \(file.lastPathComponent)"))
             return
         }
-        guard let editor = settings.editor else {
+        guard let editor = other ?? settings.editors.first else {
             chooseEditor { [weak self] in self?.openInEditor(root: root, path: path, line: line, column: column) }
             return
         }
@@ -47,7 +48,7 @@ extension AppStore {
             showToast(L("The folder \(folder.lastPathComponent) is gone", "文件夹 \(folder.lastPathComponent) 不存在了"))
             return
         }
-        guard let editor = settings.editor else {
+        guard let editor = settings.editors.first else {
             chooseEditor { [weak self] in self?.openProjectInEditor(project) }
             return
         }
@@ -56,9 +57,9 @@ extension AppStore {
         }
     }
 
-    /// Asks which editor F4 opens files in: one of those installed, or a command. Then runs `then`.
+    /// Asks which editor F4 opens files in: one of those installed or kept, or a command. Then runs `then`.
     func chooseEditor(then: (() -> Void)? = nil) {
-        let editors = EditorDetection.installed()
+        let editors = EditorCommand.together(EditorDetection.installed(), settings.editors.all)
         guard !editors.isEmpty else { return editEditorCommand(then: then) }
         var request = DialogRequest(
             style: .info, symbol: "square.and.pencil",
@@ -70,7 +71,7 @@ extension AppStore {
             + [DialogRequest.Choice(title: L("Custom Command…", "自定义命令…"),
                                     detail: L("For any editor that opens a file at a line from the command line",
                                               "适用于任何能用命令行打开文件并跳到指定行的编辑器"))]
-        request.choice = editors.firstIndex { $0.command == settings.editor?.command } ?? 0
+        request.choice = editors.firstIndex { $0.command == settings.editors.first?.command } ?? 0
         request.onAnswer = { [weak self] answer in
             guard let self else { return }
             if answer.choice < editors.count {
@@ -85,12 +86,11 @@ extension AppStore {
 
     /// Asks for the command that opens a file at a line, starting from the one in use.
     func editEditorCommand(then: (() -> Void)? = nil) {
-        let current = settings.editor
+        let current = settings.editors.first
         var request = DialogRequest(
             style: .info, symbol: "terminal",
             title: L("Editor command", "编辑器命令"),
-            message: L("The command that opens a file at a line. DiffCode fills in {file}, {line} and {column}; a program that is not in a standard place is looked up in your shell's PATH.",
-                       "用来打开文件并跳到指定行的命令。DiffCode 会把 {file}、{line} 和 {column} 换成文件路径、行号和列号；不在常用位置的程序会按你的 shell 的 PATH 查找。"),
+            message: Self.editorCommandNote,
             confirmTitle: then == nil ? L("Save", "保存") : L("Open", "打开"))
         request.input = .init(placeholder: EditorCommand.example, text: current?.command ?? "", problem: EditorCommand.problem)
         request.onSubmit = { [weak self] command in
@@ -101,34 +101,141 @@ extension AppStore {
         ask(request)
     }
 
+    private static var editorCommandNote: String {
+        L("The command that opens a file at a line. DiffCode fills in {file}, {line} and {column}; a program that is not in a standard place is looked up in your shell's PATH.",
+          "用来打开文件并跳到指定行的命令。DiffCode 会把 {file}、{line} 和 {column} 换成文件路径、行号和列号；不在常用位置的程序会按你的 shell 的 PATH 查找。")
+    }
+
     func setEditor(_ editor: ExternalEditor?) {
-        settings.editor = editor
+        settings.editors.choose(editor)
         settings.save()
+    }
+
+    // MARK: Several editors (#215)
+
+    /// The editors kept, with buttons to make one the first choice, to edit or remove it, and to add another.
+    func manageEditors() {
+        let editors = settings.editors, keys = shortcutLabel("file.openInEditor")
+        var request = DialogRequest(style: .info, symbol: "square.and.pencil", title: L("External editors", "外部编辑器"),
+                                    confirmTitle: L("Done", "完成"), cancelTitle: nil)
+        request.message = editors.all.isEmpty ? L("None yet. Add the ones you open files in.", "还没有编辑器。添加你平时用的编辑器。")
+            : keys.isEmpty ? L("Files open in the default one. The others are in a file's context menu.", "平时用默认的编辑器打开文件，其他的在文件的右键菜单里选。")
+            : L("\(keys) opens the file in the default one. The others are in a file's context menu.", "按 \(keys) 用默认的编辑器打开文件，其他的在文件的右键菜单里选。")
+        request.width = 560
+        for editor in editors.all {
+            let isFirst = editor == editors.first
+            var actions = [DialogRequest.ItemAction(symbol: "pencil", help: L("Edit…", "编辑…")),
+                           DialogRequest.ItemAction(symbol: "minus.circle", help: L("Remove", "移除"), destructive: true)]
+            if !isFirst { actions.insert(.init(symbol: "star", help: L("Make Default", "设为默认")), at: 0) }
+            request.items.append(.init(title: isFirst ? L("\(editor.name) (default)", "\(editor.name)（默认）") : editor.name,
+                                       detail: editors.detail(of: editor), symbol: "square.and.pencil", truncatesMiddle: true, actions: actions))
+        }
+        request.onItemAction = { [weak self] index, action in
+            guard let self, editors.all.indices.contains(index) else { return }
+            let editor = editors.all[index]
+            // The first choice has no button to make it that.
+            switch action + (editor == editors.first ? 1 : 0) {
+            case 0:
+                self.setEditor(editor)
+                self.manageEditors()
+            case 1: self.askEditorCommand(editor)
+            default: self.removeEditor(editor)
+            }
+        }
+        request.alternateTitle = L("Add…", "添加…")
+        request.onAlternate = { [weak self] in self?.askAddEditor() }
+        ask(request)
+    }
+
+    /// One of those installed and not kept yet, or a command.
+    private func askAddEditor() {
+        let kept = settings.editors.all
+        let editors = EditorDetection.installed().filter { editor in !kept.contains { $0.command == editor.command } }
+        guard !editors.isEmpty else { return askEditorCommand(nil) }
+        var request = DialogRequest(style: .info, symbol: "square.and.pencil", title: L("Add an editor", "添加编辑器"), confirmTitle: L("Add", "添加"))
+        request.choices = editors.map { DialogRequest.Choice(title: $0.name, detail: EditorCommand.location(of: $0.command)) }
+            + [DialogRequest.Choice(title: L("Custom Command…", "自定义命令…"),
+                                    detail: L("For any editor that opens a file at a line from the command line",
+                                              "适用于任何能用命令行打开文件并跳到指定行的编辑器"))]
+        request.onAnswer = { [weak self] answer in
+            guard let self else { return }
+            guard editors.indices.contains(answer.choice) else { return self.askEditorCommand(nil) }
+            self.settings.editors.add(editors[answer.choice])
+            self.settings.save()
+            self.manageEditors()
+        }
+        request.onCancel = { [weak self] in self?.manageEditors() }
+        ask(request)
+    }
+
+    /// Asks for an editor's name and command: for `editor` changed ones, or for another one.
+    private func askEditorCommand(_ editor: ExternalEditor?) {
+        let others = settings.editors.all.filter { $0.command != editor?.command }
+        var request = DialogRequest(style: .info, symbol: "terminal", title: editor.map { L("Edit “\($0.name)”", "编辑“\($0.name)”") } ?? L("Add an editor", "添加编辑器"),
+                                    message: Self.editorCommandNote, confirmTitle: editor == nil ? L("Add", "添加") : L("Save", "保存"))
+        request.input = .init(placeholder: L("The program's name", "不填则用程序的名字"), text: editor?.name ?? "", label: L("Name", "名称"))
+        request.secondInput = .init(placeholder: EditorCommand.example, text: editor?.command ?? "", label: L("Command", "命令"), problem: { command in
+            EditorCommand.problem(command) ?? others.first { $0.command == command }.map { L("\($0.name) has this command already", "\($0.name) 已经用了这条命令") }
+        })
+        request.width = 560
+        request.onAnswer = { [weak self] answer in
+            guard let self else { return }
+            let changed = ExternalEditor(name: answer.text.isEmpty ? EditorCommand.name(of: answer.secondText) : answer.text, command: answer.secondText)
+            if let editor { self.settings.editors.change(editor, to: changed) } else { self.settings.editors.add(changed) }
+            self.settings.save()
+            self.manageEditors()
+        }
+        request.onCancel = { [weak self] in self?.manageEditors() }
+        ask(request)
+    }
+
+    private func removeEditor(_ editor: ExternalEditor) {
+        let before = settings.editors
+        settings.editors.remove(editor)
+        settings.save()
+        showToast(L("Removed \(editor.name)", "已移除 \(editor.name)"), action: ToastAction(title: L("Undo", "撤销")) { [weak self] in
+            self?.settings.editors = before
+            self?.settings.save()
+        })
+        manageEditors()
     }
 
     /// "Open in GoLand" for a file in a list: at the line the viewer is on when it shows that file, else at the top.
     func addOpenInEditorItem(to menu: NSMenu, root: URL, path: String) {
         guard AppEnvironment.canOpenEditors, !root.isSSH else { return }
-        menu.addItem(ClosureMenuItem(openInEditorTitle) { [weak self] in
-            guard let self else { return }
-            if let request = self.viewer.request, request.root == root, request.path == path,
-               let place = self.viewer.container?.canvas.editorLocation() {
-                self.openInEditor(root: root, path: path, line: place.line, column: place.column)
-            } else {
-                self.openInEditor(root: root, path: path)
+        addOpenInEditorItems(to: menu, root: root, path: path) { [weak self] in
+            guard let viewer = self?.viewer, let request = viewer.request, request.root == root, request.path == path else { return nil }
+            return viewer.container?.canvas.editorLocation()
+        }
+    }
+
+    /// The command for a file, and with several editors kept, the others. `place`: the line and column, at the click.
+    func addOpenInEditorItems(to menu: NSMenu, root: URL, path: String, place: @escaping () -> (line: Int, column: Int)?) {
+        func item(_ title: String, _ editor: ExternalEditor?) -> NSMenuItem {
+            ClosureMenuItem(title) { [weak self] in
+                let at = place() ?? (line: 1, column: 1)
+                self?.openInEditor(root: root, path: path, line: at.line, column: at.column, with: editor)
             }
-        })
+        }
+        menu.addItem(item(openInEditorTitle, nil))
+        let others = settings.editors.others
+        guard !others.isEmpty else { return }
+        let more = NSMenuItem(title: L("Open in Another Editor", "用其他编辑器打开"), action: nil, keyEquivalent: "")
+        let list = NSMenu()
+        others.forEach { list.addItem(item($0.name, $0)) }
+        more.submenu = list
+        menu.addItem(more)
     }
 
     /// What the menus call the command: the editor's own name once there is one.
     var openInEditorTitle: String {
-        guard let name = settings.editor?.name, !name.isEmpty else { return L("Open in Editor…", "在编辑器中打开…") }
+        guard let name = settings.editors.first?.name, !name.isEmpty else { return L("Open in Editor…", "在编辑器中打开…") }
         return L("Open in \(name)", "在 \(name) 中打开")
     }
 
     /// What the menus call opening the whole project (⇧F4): the editor's own name once there is one.
     var openProjectInEditorTitle: String {
-        guard let name = settings.editor?.name, !name.isEmpty else { return L("Open Project in Editor…", "在编辑器中打开项目…") }
+        guard let name = settings.editors.first?.name, !name.isEmpty else { return L("Open Project in Editor…", "在编辑器中打开项目…") }
         return L("Open Project in \(name)", "在 \(name) 中打开项目")
     }
 
@@ -140,7 +247,10 @@ extension AppStore {
                                     confirmTitle: L("Change Editor…", "更换编辑器…"))
         request.output = output
         request.cancelTitle = L("Close", "关闭")
-        request.onConfirm = { [weak self] in self?.chooseEditor() }
+        request.onConfirm = { [weak self] in
+            guard let self else { return }
+            if self.settings.editors.all.count > 1 { self.manageEditors() } else { self.chooseEditor() }
+        }
         ask(request)
     }
 }

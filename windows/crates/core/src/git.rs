@@ -1,8 +1,9 @@
 //! Thin wrapper around the `git` executable, plus the parsers for its output.
 //!
 //! Shelling out keeps DiffCode tiny (no libgit2) and guarantees results match what the user sees on the
-//! command line. Every call sets `GIT_OPTIONAL_LOCKS=0` so a background refresh never takes the index lock
-//! away from the user's own git. All calls block: the app runs them on worker threads.
+//! command line. Every call sets `GIT_OPTIONAL_LOCKS=0` so that a background refresh leaves the index lock to the
+//! user's own git. `git diff` takes it all the same, for a moment, when a file was only touched; `Cmd::run` waits for
+//! that. All calls block: the app runs them on worker threads.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -428,13 +429,37 @@ pub fn hide_console(_cmd: &mut Command) {}
 
 // MARK: - Running
 
+/// Commands that change the index in one step: they lock it before they do anything else, a commit's hooks included.
+const INDEX_COMMANDS: [&str; 10] =
+    ["add", "checkout", "commit", "mv", "read-tree", "reset", "restore", "rm", "switch", "update-index"];
+
+/// How long to wait before each new try at a locked index, in milliseconds: a second in all. A refresh of ours holds it
+/// for a moment; a lock that stays belongs to a git at work, or was left by one that crashed.
+const LOCK_PAUSES: [u64; 5] = [50, 100, 150, 250, 450];
+
+/// The git command in `args`, past the options before it (`--literal-pathspecs`, `-c name=value`).
+pub(crate) fn subcommand(args: &[String]) -> Option<&str> {
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-c" | "-C" => {
+                words.next();
+            }
+            w if w.starts_with('-') => {}
+            w => return Some(w),
+        }
+    }
+    None
+}
+
 /// One git invocation: `git::cmd(dir, ["status"]).ok(&[0, 1]).run()`.
 pub struct Cmd {
     args: Vec<String>,
     dir: PathBuf,
     ok: Vec<i32>,
     env: Vec<(String, String)>,
-    stdin: Option<Vec<u8>>,
+    /// Shared, for a command that is run again.
+    stdin: Option<Arc<Vec<u8>>>,
     cancel: Option<CancelToken>,
     on_error_text: Option<OnText>,
 }
@@ -471,7 +496,7 @@ impl Cmd {
     }
 
     pub fn stdin(mut self, data: Vec<u8>) -> Self {
-        self.stdin = Some(data);
+        self.stdin = Some(Arc::new(data));
         self
     }
 
@@ -489,6 +514,14 @@ impl Cmd {
     pub fn arg(mut self, a: impl Into<String>) -> Self {
         self.args.push(a.into());
         self
+    }
+
+    /// Whether this failed at an index another git had locked, with nothing done yet, so that it can be run again. Not
+    /// the commands of several steps (stash, merge, rebase): they may have done some of them.
+    fn found_index_locked(&self, error: &Error) -> bool {
+        let Error::Failed { status: 128, message } = error else { return false };
+        subcommand(&self.args).is_some_and(|c| INDEX_COMMANDS.contains(&c))
+            && message.lines().any(|l| l.starts_with("fatal: Unable to create '") && l.contains("index.lock': File exists"))
     }
 
     fn command(&self) -> Command {
@@ -545,8 +578,22 @@ impl Cmd {
         }
     }
 
-    /// Runs git and returns stdout. Fails unless the exit status is one of the accepted ones.
+    /// Runs git and returns stdout. Fails unless the exit status is one of the accepted ones. A command that finds the
+    /// index locked is tried again for a second.
     pub fn run(mut self) -> Result<Vec<u8>> {
+        for pause in LOCK_PAUSES {
+            match self.run_once() {
+                Err(e) if self.found_index_locked(&e) => std::thread::sleep(Duration::from_millis(pause)),
+                done => return done,
+            }
+            if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+                return Err(Error::Cancelled);
+            }
+        }
+        self.run_once()
+    }
+
+    fn run_once(&mut self) -> Result<Vec<u8>> {
         if let Some(at) = ssh::location(&self.dir) {
             return self.run_remote(&at);
         }
@@ -560,7 +607,7 @@ impl Cmd {
         if let Some(token) = &self.cancel {
             token.attach_together(&child);
         }
-        let writer = match (self.stdin, child.stdin.take()) {
+        let writer = match (self.stdin.clone(), child.stdin.take()) {
             (Some(data), Some(mut pipe)) => Some(std::thread::spawn(move || {
                 let _ = pipe.write_all(&data);
             })),
@@ -617,14 +664,14 @@ impl Cmd {
     }
 
     /// The same for a repository on another computer (#13): git runs there, in one of its ssh connections.
-    fn run_remote(self, at: &ssh::Location) -> Result<Vec<u8>> {
+    fn run_remote(&self, at: &ssh::Location) -> Result<Vec<u8>> {
         let cancelled = |c: &Option<CancelToken>| c.as_ref().is_some_and(CancelToken::is_cancelled);
         if cancelled(&self.cancel) {
             return Err(Error::Cancelled);
         }
         let args: Vec<String> = BASE_ARGS.iter().map(|a| a.to_string()).chain(self.args.iter().cloned()).collect();
         let reply =
-            ssh::git(&at.target, &at.path, &args, &self.env, self.stdin.as_deref()).map_err(|e| Error::Spawn(e.message()))?;
+            ssh::git(&at.target, &at.path, &args, &self.env, self.stdin.as_deref().map(Vec::as_slice)).map_err(|e| Error::Spawn(e.message()))?;
         if cancelled(&self.cancel) {
             return Err(Error::Cancelled);
         }
@@ -2037,6 +2084,83 @@ pub fn parse_grep_record(record: &[u8]) -> Option<GrepHit> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A refresh of ours can hold the index for a moment: a command that changes it waits, and its hooks run once.
+    #[test]
+    fn a_command_waits_for_an_index_locked_for_a_moment() {
+        use crate::working_tree::tests::{repo, sh};
+        let dir = repo();
+        let root = dir.path();
+        let (hook, runs) = (root.join(".git/hooks/pre-commit"), root.join(".git/runs"));
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho run >> .git/runs\n").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        let blob = sh(root, &["hash-object", "-w", "new.txt"]).trim().to_string();
+        let lock = root.join(".git/index.lock");
+        let held = |command: super::Cmd| {
+            std::fs::write(&lock, "").unwrap();
+            let free = lock.clone();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                std::fs::remove_file(free).unwrap();
+            });
+            let done = command.run();
+            other.join().unwrap();
+            done.unwrap()
+        };
+        held(super::cmd(root, ["--literal-pathspecs", "add", "--", "new.txt"]));
+        assert_eq!(sh(root, &["diff", "--cached", "--name-only"]).trim(), "new.txt");
+        // What it reads is there for the next try too.
+        held(super::cmd(root, ["update-index", "-z", "--index-info"]).stdin(format!("100644 {blob} 0\tfed.txt\0").into_bytes()));
+        assert_eq!(sh(root, &["diff", "--cached", "--name-only"]).trim(), "fed.txt\nnew.txt");
+        held(super::cmd(root, ["commit", "--quiet", "-m", "Waited"]));
+        assert_eq!(sh(root, &["log", "-1", "--format=%s"]).trim(), "Waited");
+        assert_eq!(std::fs::read_to_string(runs).unwrap(), "run\n");
+    }
+
+    /// A lock that stays (a git at work, or one that crashed) is said, not waited for without end, and left alone.
+    #[test]
+    fn an_index_that_stays_locked_is_said() {
+        use crate::working_tree::tests::repo;
+        let dir = repo();
+        let root = dir.path();
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        let lock = root.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        let started = std::time::Instant::now();
+        let error = super::run(root, ["add", "--", "new.txt"]).unwrap_err();
+        assert!(error.message().contains("index.lock"), "{error}");
+        assert!(started.elapsed().as_millis() >= 1000, "{:?}", started.elapsed());
+        assert!(lock.exists());
+        // Stopped while it waits, it does not go on.
+        let token = super::CancelToken::new();
+        let (stop, at) = (token.clone(), root.to_path_buf());
+        let work = std::thread::spawn(move || super::cmd(&at, ["add", "--", "new.txt"]).cancel(&stop).run());
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        token.cancel();
+        assert_eq!(work.join().unwrap(), Err(super::Error::Cancelled));
+    }
+
+    /// Only a command that did nothing yet is run again.
+    #[test]
+    fn only_commands_of_one_step_are_run_again() {
+        let locked = "fatal: Unable to create '/w/shop/.git/index.lock': File exists.\n\nAnother git process seems to be running";
+        let again = |args: &[&str], status: i32, message: &str| {
+            let error = super::Error::Failed { status, message: message.to_string() };
+            super::cmd(Path::new("/w/shop"), args.iter().copied()).found_index_locked(&error)
+        };
+        assert!(again(&["add", "--", "a"], 128, locked));
+        assert!(again(&["-c", "submodule.recurse=false", "checkout", "HEAD", "--", "a"], 128, locked));
+        assert!(again(&["--literal-pathspecs", "rm", "--", "a"], 128, &format!("warning: something else\n{locked}")));
+        assert!(!again(&["stash", "push"], 1, &locked.replace("fatal", "error")));
+        assert!(!again(&["stash", "push"], 128, locked), "of several steps");
+        assert!(!again(&["merge", "add"], 128, locked), "a branch named as a command");
+        assert!(!again(&["commit"], 1, locked), "said by a hook");
+        assert!(!again(&["add", "--", "a"], 128, "fatal: pathspec 'index.lock' did not match any files"));
+        assert!(!again(&["add", "--", "a"], 128, "fatal: Unable to create '/w/shop/.git/index.lock': Permission denied"));
+    }
 
     /// A program git started that outlives it holds its output: stopping ends that one too, on every system.
     #[test]

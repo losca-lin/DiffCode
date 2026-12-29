@@ -88,6 +88,11 @@ pub struct ViewerPlace {
     pub origin: Option<Point>,
     /// The rendered view's, or where it would be: Markdown may show the other way when its tab comes back.
     pub page: Option<PagePlace>,
+    /// The change F7 was at, and whether the file was scrolled by hand since: F7 goes on from there (#217).
+    pub hunk: Option<usize>,
+    pub is_scrolled: bool,
+    /// The caret, or what was selected.
+    pub caret: Option<Selection>,
 }
 
 struct UnsavedText {
@@ -142,6 +147,11 @@ pub struct Viewer {
     /// Where the next document goes back to, rather than its first change: a tab coming back (#120).
     pending_place: Option<ViewerPlace>,
     pub land_on_last_hunk: bool,
+    /// F7, or pulling past an end, asked for the next file: it starts at its first or last change, wherever it was left.
+    pub steps_in: bool,
+    /// Where files were left, the latest last, each with the base it was read against (#217): one picked again in a list
+    /// shows as it was. Until the next commit, which leaves other changes in it.
+    left_places: Vec<(DiffRequest, Option<String>, ViewerPlace)>,
     detached_from_focus: bool,
     pub(super) armed: Option<(i32, Instant)>,
     signature: Option<String>,
@@ -224,6 +234,8 @@ impl Default for Viewer {
             pending_line: None,
             pending_place: None,
             land_on_last_hunk: false,
+            steps_in: false,
+            left_places: Vec::new(),
             detached_from_focus: false,
             armed: None,
             signature: None,
@@ -437,7 +449,27 @@ impl Viewer {
                 }
             }
         }
-        self.load_at(request, line, preserve_scroll, place.filter(|_| line.is_none() && !preserve_scroll));
+        let place = place.or_else(|| self.left_place(&request)).filter(|_| line.is_none() && !preserve_scroll && !self.steps_in);
+        self.load_at(request, line, preserve_scroll, place);
+    }
+
+    fn left_place(&self, request: &DiffRequest) -> Option<ViewerPlace> {
+        self.left_places.iter().rev().find(|(r, base, _)| r == request && *base == self.base_stamp).map(|(_, _, place)| *place)
+    }
+
+    /// Keeps where the file on screen is, as another takes its place.
+    fn note_leaving(&mut self) {
+        let Some(request) = self.request.clone().filter(|_| !self.is_loading) else { return };
+        if self.document().is_none_or(|d| d.is_unread) {
+            return;
+        }
+        let place = self.place();
+        self.left_places.retain(|(r, _, _)| *r != request);
+        self.left_places.push((request.clone(), self.loaded_stamp.clone(), place));
+        if self.left_places.len() > 200 {
+            self.left_places.remove(0);
+        }
+        self.events.push(ViewerEvent::Left(request, place));
     }
 
     /// Shows a file on its own: as a plain file, editable, with nothing of git's.
@@ -577,6 +609,7 @@ impl Viewer {
 
     pub fn clear(&mut self) {
         self.save_edits();
+        self.note_leaving();
         self.load_generation += 1;
         self.blame_generation += 1;
         self.canvas.annotation_hover = None;
@@ -614,12 +647,9 @@ impl Viewer {
         }
         if self.request.as_ref() != Some(&request) {
             // One left before it was read goes back to where it was going.
-            let left_at = match self.pending_place {
-                going if self.is_loading => going,
-                _ => self.document().map(|_| self.place()),
-            };
-            if let Some((leaving, at)) = self.request.clone().zip(left_at) {
-                self.events.push(ViewerEvent::Left(leaving, at));
+            match (self.request.clone(), self.pending_place) {
+                (Some(leaving), Some(going)) if self.is_loading => self.events.push(ViewerEvent::Left(leaving, going)),
+                _ => self.note_leaving(),
             }
             self.pending_place = place;
         }
@@ -890,16 +920,28 @@ impl Viewer {
 
     /// Where the file on screen is scrolled to.
     fn place(&self) -> ViewerPlace {
+        let place = ViewerPlace {
+            origin: None,
+            page: None,
+            hunk: self.canvas.focused_hunk,
+            is_scrolled: self.detached_from_focus,
+            caret: self.canvas.edit_selection(),
+        };
         if self.markdown_mode == Some(MarkdownMode::Rendered) {
-            return ViewerPlace { origin: None, page: self.page_place.or_else(|| self.markdown.as_ref().map(|view| view.place())) };
+            return ViewerPlace { page: self.page_place.or_else(|| self.markdown.as_ref().map(|view| view.place())), ..place };
         }
         let (line, fraction) = self.canvas.top_line_position();
-        ViewerPlace { origin: Some(self.canvas.scroll_origin()), page: self.markdown_mode.map(|_| PagePlace::Top(line, fraction)) }
+        ViewerPlace { origin: Some(self.canvas.scroll_origin()), page: self.markdown_mode.map(|_| PagePlace::Top(line, fraction)), ..place }
     }
 
-    /// A tab comes back (#120), shown as it was or, by now, the other way: then at the same line.
+    /// A file shown before (#217), or a tab, comes back (#120), shown as it was or, by now, the other way: then at the same line.
     fn go_back_to(&mut self, place: ViewerPlace) {
         let rendered = self.markdown_mode == Some(MarkdownMode::Rendered);
+        self.canvas.focused_hunk = place.hunk.filter(|&index| index < self.hunk_count());
+        self.detached_from_focus = place.is_scrolled;
+        if let Some(caret) = place.caret.filter(|_| !rendered && self.canvas.editor.is_some() && self.canvas.edit_selection().is_none()) {
+            self.canvas.set_selection(caret.anchor, caret.head);
+        }
         match (place.origin, place.page) {
             (_, Some(page)) if rendered => {
                 self.canvas.position_when_laid_out(InitialPosition::Keep);

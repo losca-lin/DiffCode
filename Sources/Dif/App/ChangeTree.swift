@@ -170,7 +170,7 @@ enum ChangeTree {
         for module in order.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
             let list = (files[module] ?? []).sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
             // The section a module sits in is part of its id: "Changes" and "Unversioned Files" both hold such a header.
-            let id = group + ".m:" + module, expanded = !collapsed.contains(id)
+            let id = ChangeTree.moduleID(group, module), expanded = !collapsed.contains(id)
             let title = module.isEmpty ? L("Repository root", "仓库根目录") : module
             out.append(ChangeRow(id: id, depth: depth, kind: .group(title: title, count: list.count), isExpanded: expanded))
             if expanded {
@@ -179,6 +179,14 @@ enum ChangeTree {
         }
         return out
     }
+
+    /// What marks a module's row: the section it sits in, then the module. A group header of a list made of modules
+    /// carries it; no other header does.
+    static let moduleMark = ".m:"
+
+    static func moduleID(_ group: String, _ module: String) -> String { group + moduleMark + module }
+
+    static func isModuleID(_ id: String) -> Bool { id.contains(moduleMark) }
 
     /// The keys of every group a list would have, so a caller can close them all without laying it out.
     static func groupKeys(changes: [FileChange], grouping: Grouping) -> [String] {
@@ -383,6 +391,26 @@ enum ChangeTree {
         collapsed.filter { id in
             if id.hasPrefix("g:") { return apartKind(ofGroup: String(id.dropFirst(2))).map { $0 == kind } ?? true }
             return directory(ofID: id).map { path.hasPrefix($0.folder + "/") } ?? false
+        }
+    }
+}
+
+extension ChangeTree.Grouping {
+    /// The button's icon: what the list is grouped by now.
+    var symbol: String {
+        switch self {
+        case .directory: "list.bullet.indent"
+        case .flat: "list.bullet"
+        case .module: "shippingbox"
+        }
+    }
+
+    /// What a press does next, named.
+    var help: String {
+        switch self {
+        case .directory: L("Grouped by folders — click for a flat list", "按目录分组 — 点一下切成平铺")
+        case .flat: L("A flat list — click to group by modules", "平铺列表 — 点一下按模块分组")
+        case .module: L("Grouped by modules — click to group by folders", "按模块分组 — 点一下按目录分组")
         }
     }
 }

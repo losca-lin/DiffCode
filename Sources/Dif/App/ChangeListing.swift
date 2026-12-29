@@ -42,13 +42,18 @@ struct ListingKey: Equatable {
 
 /// A list's rows, and which files are under each.
 struct ChangeListing {
-    var rows: [ChangeRow]
+    let rows: [ChangeRow]
     /// In the order of the key's parts.
-    var files: [FilesByPlace] = []
+    let files: [FilesByPlace]
+    /// What the button that folds them all does now.
+    let foldAll: FoldAll?
+
+    init(rows: [ChangeRow], files: [FilesByPlace] = []) {
+        (self.rows, self.files, foldAll) = (rows, files, FoldAll(rows))
+    }
 }
 
-/// Keeps what a view made last, for as long as it would come out the same. Held in the view's state, so it goes with
-/// the view.
+/// Keeps what was made last, for as long as it would come out the same.
 @MainActor
 final class Kept<Key: Equatable, Value> {
     private var last: (key: Key, value: Value)?
@@ -159,5 +164,93 @@ struct FilesByPlace {
         let files = files(under: row)
         guard let first = files.first.map(file) else { return .off }
         return files.allSatisfy { file($0) == first } ? first : .mixed
+    }
+}
+
+/// The lists of a window as they were drawn last.
+@MainActor
+struct KeptListings {
+    let changes = Kept<ListingKey, ChangeListing>(), compared = Kept<ListingKey, ChangeListing>(), commit = Kept<ListingKey, ChangeListing>()
+    let graph = Kept<ListingKey, ChangeListing>(), group = Kept<ListingKey, ChangeListing>(), folders = Kept<ListingKey, ChangeListing>()
+}
+
+extension AppStore {
+    // MARK: The changes of a project
+
+    func changesListing(_ project: Project) -> ChangeListing {
+        let part = project.changesPart
+        return listings.changes.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping, filter: project.fileFilter)) {
+            ChangeListing(rows: changesRows(project, folded: part.collapsed),
+                          files: [FilesByPlace(changes: project.shown, filter: project.fileFilter, split: true, from: project.listedFrom,
+                                               filesApart: part.filesApart)])
+        }
+    }
+
+    func changesRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
+        ChangeTree.rows(from: project.listedFrom, changes: project.shown, grouping: settings.grouping, collapsed: folded, filter: project.fileFilter,
+                        splitUnversioned: true, filesApart: project.changesPart.filesApart)
+    }
+
+    // MARK: A comparison
+
+    func comparedListing(_ project: Project) -> ChangeListing {
+        let part = project.comparePart
+        return listings.compared.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping, filter: project.fileFilter)) {
+            ChangeListing(rows: comparedRows(project, folded: part.collapsed))
+        }
+    }
+
+    func comparedRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
+        ChangeTree.rows(from: project.comparedFrom, changes: project.comparedShown, grouping: settings.grouping, collapsed: folded,
+                        filter: project.fileFilter, splitUnversioned: true, filesApart: project.comparePart.filesApart)
+    }
+
+    // MARK: A commit's files
+
+    func commitListing(_ project: Project) -> ChangeListing {
+        let part = project.commitPart
+        return listings.commit.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping)) {
+            ChangeListing(rows: commitRows(project, folded: part.collapsed))
+        }
+    }
+
+    func commitRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
+        let part = project.commitPart
+        return ChangeTree.rows(from: part.from, changes: project.commitFiles, grouping: settings.grouping, collapsed: folded, filter: "",
+                               splitUnversioned: false, filesApart: part.filesApart)
+    }
+
+    // MARK: The files of the commit picked in the Git graph
+
+    func graphListing(_ details: GitGraphModel.Details) -> ChangeListing {
+        // A commit's files are always the same ones, but for those that could not be read.
+        let part = ListingKey.Part(project: GitGraphModel.listID, version: details.files.count, title: details.hash, collapsed: gitGraph.folded,
+                                   filesApart: settings.filesApart && details.isMixed)
+        return listings.graph.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping)) {
+            ChangeListing(rows: graphRows(details, folded: part.collapsed))
+        }
+    }
+
+    func graphRows(_ details: GitGraphModel.Details, folded: Set<String>) -> [ChangeRow] {
+        ChangeTree.rows(changes: details.files, grouping: settings.grouping, collapsed: folded, filter: "", splitUnversioned: false,
+                        filesApart: settings.filesApart && details.isMixed)
+    }
+
+    // MARK: Two folders
+
+    func foldersListing(_ folders: FolderComparisonModel) -> ChangeListing {
+        listings.folders.value(for: folders.listingKey(flat: settings.flatList)) {
+            ChangeListing(rows: foldersRows(folders, folded: folders.collapsed))
+        }
+    }
+
+    func foldersRows(_ folders: FolderComparisonModel, folded: Set<String>) -> [ChangeRow] {
+        ChangeTree.sideRows(changes: folders.outcome?.changes ?? [], flat: settings.flatList, collapsed: folded, filter: folders.fileFilter)
+    }
+
+    // MARK: A group
+
+    func groupListing(_ folder: String, _ members: [Project]) -> ChangeListing {
+        listings.group.value(for: groupListingKey(folder, members)) { groupListing(groupMembers(folder, projects: members)) }
     }
 }

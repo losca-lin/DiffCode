@@ -194,7 +194,7 @@ There is no index, no background process and no language server. Git does the he
 
 ## Not planned
 
-Editing is in place — plain text for code, the rendered page for Markdown — with no code completion, multiple cursors or find-and-replace. Interactive rebase and adding or updating submodules are left to `git` in the built-in terminal. DiffCode never opens an external editor.
+Editing is in place — plain text for code, the rendered page for Markdown — with no code completion, multiple cursors or find-and-replace. Interactive rebase and adding or updating submodules are left to `git` in the built-in terminal.
 
 ## Documentation
 

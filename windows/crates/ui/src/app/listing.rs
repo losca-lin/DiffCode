@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::change_tree::{self, ChangeRow};
 use super::file_filter::FileFilter;
+use super::files_apart::FileList;
+use super::fold_all::FoldAll;
 use super::project::ProjectId;
+use super::App;
 use crate::canvas::Inclusion;
 use crate::core::apart_kind::ApartKind;
 use crate::core::git::FileChange;
@@ -93,12 +96,104 @@ pub struct Listing {
     pub ids: Vec<String>,
     /// In the order of the key's parts.
     pub files: Vec<FilesByPlace>,
+    /// What the button that folds them all does now.
+    pub fold_all: Option<FoldAll>,
 }
 
 impl Listing {
     pub fn new(rows: Vec<ChangeRow>, files: Vec<FilesByPlace>) -> Self {
         let ids = rows.iter().map(|r| r.id.clone()).collect();
-        Listing { rows, ids, files }
+        let fold_all = FoldAll::of(&rows);
+        Listing { rows, ids, files, fold_all }
+    }
+}
+
+impl App {
+    // MARK: One of a project's lists
+
+    pub fn files_key(&self, id: ProjectId, list: FileList) -> Option<ListingKey> {
+        let p = self.project(id)?;
+        let apart = p.apart_in(list);
+        let (version, from) = match list {
+            FileList::Changes => (p.listed_version(), p.listed_from()),
+            FileList::Compared => (p.compared_shown().version(), p.compared_from()),
+            FileList::Commit => (p.commit_files.version(), p.commit_files_from()),
+        };
+        let part = ListingPart {
+            project: id,
+            version,
+            staging: p.staging(),
+            title: String::new(),
+            collapsed: apart.collapsed,
+            from: from.to_string(),
+            only_conflicts: list == FileList::Changes && p.shows_only_conflicts(),
+            files_apart: apart.is_on,
+        };
+        Some(self.key_of_one(part, p.filter_over(list)))
+    }
+
+    pub fn files_listing(&self, id: ProjectId, list: FileList, key: &ListingKey) -> Listing {
+        let part = &key.parts[0];
+        let make = |changes: &[FileChange], split: bool| {
+            let rows = change_tree::rows_from(&part.from, changes, key.grouping, &part.collapsed, &key.filter, split, part.files_apart);
+            Listing::new(rows, vec![FilesByPlace::new(changes, &key.filter, split, &part.from, part.files_apart)])
+        };
+        match (self.project(id), list) {
+            (Some(p), FileList::Changes) => make(&p.shown(), true),
+            (Some(p), FileList::Compared) => make(p.compared_shown(), true),
+            (Some(p), FileList::Commit) => make(&p.commit_files, false),
+            (None, _) => Listing::new(Vec::new(), Vec::new()),
+        }
+    }
+
+    // MARK: The files of the commit picked in the Git graph
+
+    pub fn graph_files_key(&self) -> Option<ListingKey> {
+        let g = &self.git_graph;
+        let (details, project) = g.details.as_ref().zip(g.project)?;
+        let part = ListingPart {
+            project,
+            version: details.files.version(),
+            staging: false,
+            title: String::new(),
+            collapsed: g.folded.clone(),
+            from: String::new(),
+            only_conflicts: false,
+            files_apart: self.settings.files_apart && details.is_mixed,
+        };
+        Some(self.key_of_one(part, FileFilter::default()))
+    }
+
+    pub fn graph_files_listing(&self, key: &ListingKey) -> Listing {
+        let (part, files) = (&key.parts[0], self.git_graph.details.as_ref().map(|d| &d.files[..]).unwrap_or_default());
+        Listing::new(change_tree::rows_from("", files, key.grouping, &part.collapsed, &key.filter, false, part.files_apart), Vec::new())
+    }
+
+    // MARK: Two folders
+
+    pub fn folders_key(&self) -> Option<ListingKey> {
+        let folders = self.folders.as_ref()?;
+        let part = ListingPart {
+            project: 0,
+            version: folders.outcome.version(),
+            staging: false,
+            title: String::new(),
+            collapsed: folders.folded().clone(),
+            from: String::new(),
+            only_conflicts: false,
+            files_apart: false,
+        };
+        Some(self.key_of_one(part, folders.file_filter()))
+    }
+
+    pub fn folders_listing(&self, key: &ListingKey) -> Listing {
+        let changes = self.folders.as_ref().map(|f| f.changes()).unwrap_or_default();
+        Listing::new(change_tree::side_rows(changes, key.flat, &key.parts[0].collapsed, &key.filter), Vec::new())
+    }
+
+    fn key_of_one(&self, part: ListingPart, filter: FileFilter) -> ListingKey {
+        let grouping = self.settings.grouping;
+        ListingKey { parts: vec![part], flat: grouping.is_flat(), grouping, filter, folded: HashSet::new(), chinese: crate::core::lang::is_chinese() }
     }
 }
 

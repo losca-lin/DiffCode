@@ -149,6 +149,105 @@ final class ViewerTabsTests: XCTestCase {
         XCTAssertEqual(tabs(project), ["cart/Cart.kt", "*~a.txt"])
     }
 
+    /// Picked again in the list, a file is where it was left (#217), F7 goes on from there, and typing where the caret was.
+    /// F7 past the end of the file before it starts at its first change all the same, and so does a pick after a commit.
+    @MainActor func testAFilePickedAgainIsWhereItWasLeft() async throws {
+        let text = { (changed: Set<Int>) in (1...300).map { "line \($0)\(changed.contains($0) ? " changed" : "")\n" }.joined() }
+        for path in ["a.txt", "b.txt"] { try write(path, text([]), in: root) }
+        try git(["commit", "-q", "-a", "-m", "second"], in: root)
+        for path in ["a.txt", "b.txt"] { try write(path, text([10, 150, 290]), in: root) }
+
+        let (store, project) = try await open(root)
+        defer { project.stopWatching() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let container = CodeScrollContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        window.contentView = container
+        let viewer = store.viewer
+        viewer.attach(container)
+        func show(_ path: String) async throws {
+            pick(path, store, project)
+            try await waitUntil { viewer.request?.path == path && viewer.document != nil && !viewer.isLoading }
+        }
+        func scroll(toRow row: Int) {
+            container.scroll(toRow: row, fraction: 0, animated: false)
+            container.onUserScroll?()
+        }
+
+        try await show("a.txt")
+        XCTAssertEqual(viewer.focusedHunk, 0)
+        XCTAssertEqual(container.topRow, 0)
+        scroll(toRow: 200)
+        container.canvas.placeCaret(line: 205, column: 3)
+        let left = container.scrollOrigin
+        XCTAssertGreaterThan(left.y, 1000)
+
+        try await show("b.txt")
+        XCTAssertEqual(container.topRow, 0, "shown for the first time: at its first change")
+        XCTAssertEqual(viewer.focusedHunk, 0)
+        scroll(toRow: 100)
+
+        try await show("a.txt")
+        XCTAssertEqual(container.scrollOrigin, left)
+        XCTAssertEqual(container.canvas.editSelection?.head, TextPosition(row: 205, column: 3))
+        viewer.stepDifference(1)
+        XCTAssertEqual(viewer.focusedHunk, 2, "from what is on screen, as it was scrolled there by hand")
+
+        // Left at a change F7 went to, it goes on from that one.
+        try await show("b.txt")
+        XCTAssertEqual(container.topRow, 100)
+        try await show("a.txt")
+        XCTAssertEqual(viewer.focusedHunk, 2)
+        viewer.stepDifference(-1)
+        XCTAssertEqual(viewer.focusedHunk, 1)
+        viewer.stepDifference(1)
+
+        // Past the last change to the next file: from its start, whatever was looked at in it before.
+        viewer.stepDifference(1)
+        viewer.stepDifference(1)
+        try await waitUntil { viewer.request?.path == "b.txt" && !viewer.isLoading }
+        XCTAssertEqual(viewer.focusedHunk, 0)
+        XCTAssertEqual(container.topRow, 0)
+        viewer.stepDifference(-1)
+        viewer.stepDifference(-1)
+        try await waitUntil { viewer.request?.path == "a.txt" && !viewer.isLoading }
+        XCTAssertEqual(viewer.focusedHunk, 2, "and back to the last one")
+
+        // Nothing on screen for a while, as in a project without changes.
+        scroll(toRow: 120)
+        viewer.clear()
+        store.syncViewer()
+        try await waitUntil { viewer.document != nil && !viewer.isLoading }
+        XCTAssertEqual(viewer.request?.path, "a.txt")
+        XCTAssertEqual(container.topRow, 120)
+
+        // After a commit there are other changes to look at.
+        try await show("b.txt")
+        try write("notes.md", "# Notes, changed\n", in: root)
+        try git(["commit", "-q", "-m", "third", "notes.md"], in: root)
+        let head = project.status.headOID
+        project.refresh()
+        try await waitUntil { project.status.headOID != head && !project.isRefreshing }
+        try await show("a.txt")
+        XCTAssertEqual(container.topRow, 0)
+        XCTAssertEqual(viewer.focusedHunk, 0)
+    }
+
+    /// A file read before its view is there can be typed in once it shows.
+    @MainActor func testAFileReadBeforeItsViewIsThereCanBeTypedIn() async throws {
+        let (store, project) = try await open(root)
+        defer { project.stopWatching() }
+        try await waitUntil { store.viewer.document != nil && !store.viewer.isLoading }
+        let container = CodeScrollContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        store.viewer.attach(container)
+        XCTAssertNotNil(store.viewer.editor)
+        XCTAssertEqual(container.canvas.editSelection?.head, TextPosition(row: 0, column: 0), "the caret is at its first change")
+        container.canvas.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(store.viewer.saveEdits())
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("a.txt"), encoding: .utf8), "xone changed\n")
+    }
+
     @MainActor func testEachProjectHasItsOwnTabs() async throws {
         let (store, shop) = try await open(root)
         defer { shop.stopWatching() }

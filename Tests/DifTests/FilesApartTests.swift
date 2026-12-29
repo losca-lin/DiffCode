@@ -283,6 +283,6 @@ final class FilesApartTests: XCTestCase {
         project.fold("g:tests", true, in: \.collapsed, filter: store.groupFileFilter)
         XCTAssertEqual(store.groupMembers("/nonexistent-dif", projects: [project]).map(\.collapsed), [["g:tests"]])
         store.groupFilter = ""
-        XCTAssertEqual(project.apartFoldedInSearch, [])
+        XCTAssertEqual(project.foldedInSearch, [])
     }
 }

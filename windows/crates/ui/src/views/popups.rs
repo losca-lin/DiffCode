@@ -12,6 +12,7 @@ use crate::app::search::{QuickItem, QuickOpenMode};
 use crate::ai_api::KeyPlace;
 use crate::app::settings::{AiTool, AuthorAvatars, BranchDoubleClick, CodeCursor, Language, MessageStyle, ProjectOrder, ProjectPlace, SettingsSection, TerminalCursor};
 use crate::app::{ids, App, MenuItem, Popup};
+use crate::core::external_editor::{self, ExternalEditor};
 use crate::core::history::RefKind;
 use crate::core::lang::l;
 use crate::core::lf;
@@ -1640,10 +1641,10 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
 
                 let editor_keys = app.shortcut_label("file.openInEditor");
                 let r = row(ui, &mut y, &if editor_keys.is_empty() { l("External editor", "外部编辑器") } else { lf!("External editor ({editor_keys})", "外部编辑器（{editor_keys}）") });
-                let title = app.settings.editor.as_ref().map_or_else(|| l("Not set", "未设置"), |e| e.name.clone());
+                let title = app.settings.editors.first().map_or_else(|| l("Not set", "未设置"), |e| e.name.clone());
                 if let Some(at) = dropdown_button(ui, Id::new("set-editor"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &title) {
                     // The installed editors are looked for only now, on a thread of their own.
-                    app.jobs.spawn(crate::core::external_editor::installed, move |app: &mut App, editors| {
+                    app.jobs.spawn(external_editor::installed, move |app: &mut App, editors| {
                         if app.popup == Some(Popup::Settings) {
                             let items = editor_menu(app, editors);
                             app.open_choice_menu(at, items);
@@ -1838,20 +1839,25 @@ fn auto_fetch_title(minutes: u32) -> String {
     }
 }
 
-fn editor_menu(app: &App, editors: Vec<crate::core::external_editor::ExternalEditor>) -> Vec<MenuItem> {
-    let current = app.settings.editor.clone();
-    let mut items = vec![MenuItem::new(l("Not set", "未设置"), |app| app.set_editor(None)).checked(current.is_none()), MenuItem::separator()];
-    let typed = current.clone().filter(|c| !editors.iter().any(|e| e.command == c.command));
-    for editor in editors.into_iter().chain(typed) {
-        let checked = current.as_ref().is_some_and(|c| c.command == editor.command);
+fn editor_menu(app: &App, editors: Vec<ExternalEditor>) -> Vec<MenuItem> {
+    let kept = &app.settings.editors;
+    let mut items = vec![MenuItem::new(l("Not set", "未设置"), |app| app.set_editor(None)).checked(kept.first().is_none())];
+    // Those kept go by the names the user gave them; the others found here come after them.
+    let all = external_editor::together(kept.all().to_vec(), &editors);
+    for (i, editor) in all.into_iter().enumerate() {
+        if i == 0 || i == kept.all().len() {
+            items.push(MenuItem::separator());
+        }
+        let checked = kept.is_first(&editor);
         items.push(MenuItem::new(editor.name.clone(), move |app| app.set_editor(Some(editor))).checked(checked));
     }
-    if items.len() > 2 {
-        items.push(MenuItem::separator());
+    items.push(MenuItem::separator());
+    // Once there is one, the way to more of them (#215).
+    items.push(if kept.all().is_empty() {
+        MenuItem::new(l("Custom Command…", "自定义命令…"), |app| app.edit_editor_command(None))
     } else {
-        items.pop();
-    }
-    items.push(MenuItem::new(l("Custom Command…", "自定义命令…"), |app| app.edit_editor_command(None)));
+        MenuItem::new(l("Add or Manage Editors…", "添加或管理编辑器…"), |app| app.manage_editors())
+    });
     items
 }
 

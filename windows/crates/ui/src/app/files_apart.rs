@@ -84,7 +84,7 @@ impl Project {
     }
 
     /// What is typed over the list: nothing over a commit's files.
-    fn filter_over(&self, list: FileList) -> FileFilter {
+    pub(super) fn filter_over(&self, list: FileList) -> FileFilter {
         if list == FileList::Commit {
             FileFilter::default()
         } else {
@@ -92,20 +92,15 @@ impl Project {
         }
     }
 
-    /// `filter`: what is typed over the list they are in, which may be a group's. It is looked for in what is set apart
-    /// too: it is open then, whatever it is without it.
+    /// `filter`: what is typed over the list they are in, which may be a group's.
     pub fn apart_under(&self, list: FileList, filter: &FileFilter) -> FilesApart {
         let (collapsed, mix) = match list {
             FileList::Changes => (&self.collapsed, self.changes_mix()),
             FileList::Compared => (&self.compare_collapsed, self.compared_mix()),
             FileList::Commit => (&self.commit_collapsed, self.commit_mix()),
         };
-        let mut apart = FilesApart { is_on: self.sets_files_apart && mix.is_mixed(), collapsed: collapsed.clone() };
-        if apart.is_on && !filter.is_empty() {
-            apart.collapsed.retain(|row| change_tree::header_kind(row).is_none());
-            apart.collapsed.extend(self.apart_folded_in_search.iter().cloned());
-        }
-        apart
+        let collapsed = if filter.is_empty() { collapsed } else { &self.folded_in_search };
+        FilesApart { is_on: self.sets_files_apart && mix.is_mixed(), collapsed: collapsed.clone() }
     }
 
     /// Whether the list on screen has files to set apart, and so the button for it.
@@ -152,15 +147,20 @@ impl Project {
         }
     }
 
+    /// The rows folded in a list. What is typed over it is looked for in every folder and under every header: they are
+    /// open then, but for those folded meanwhile, and as they were once nothing is typed.
+    pub(super) fn folds(&mut self, list: FileList, filter: &FileFilter) -> &mut HashSet<String> {
+        if filter.is_empty() { self.folded_in(list) } else { &mut self.folded_in_search }
+    }
+
     /// Folds a row of a list, or opens it.
     pub fn fold(&mut self, row: &str, folded: bool, list: FileList) {
         self.fold_under(row, folded, list, &self.filter_over(list));
     }
 
-    /// A header of files set apart, folded while something is typed over the list, is open again the next time.
+    /// The same with `filter` typed over the list, which may be a group's.
     pub fn fold_under(&mut self, row: &str, folded: bool, list: FileList, filter: &FileFilter) {
-        let searching = change_tree::header_kind(row).is_some() && !filter.is_empty();
-        let rows = if searching { &mut self.apart_folded_in_search } else { self.folded_in(list) };
+        let rows = self.folds(list, filter);
         if folded {
             rows.insert(row.to_string());
         } else {
@@ -177,19 +177,19 @@ impl Project {
 
     pub fn unfold_all(&mut self, list: FileList) {
         self.folded_in(list).clear();
-        self.apart_folded_in_search.clear();
+        self.folded_in_search.clear();
     }
 
     /// Opens what hides a file in one of the lists: its folders, and the header it is set apart under.
     pub fn unfold(&mut self, change: &FileChange, list: FileList) {
         let kind = self.apart_under(list, &FileFilter::default()).kind(change);
-        let rows = self.folded_in(list);
-        for row in change_tree::ancestors(&change.path, rows, kind) {
-            rows.remove(&row);
-        }
-        if kind.is_some() {
-            self.apart_folded_in_search.clear();
-        }
+        let open = |rows: &mut HashSet<String>| {
+            for row in change_tree::ancestors(&change.path, rows, kind) {
+                rows.remove(&row);
+            }
+        };
+        open(self.folded_in(list));
+        open(&mut self.folded_in_search);
     }
 
     fn fold_apart(&mut self) {

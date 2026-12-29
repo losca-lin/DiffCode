@@ -16,8 +16,12 @@ final class FolderComparisonModel {
     fileprivate(set) var progress: (done: Int, total: Int)?
     /// What git leaves out is compared too.
     fileprivate(set) var includesIgnored = false
-    var collapsed: Set<String> = []
-    var filter = ""
+    private var folds = SearchedFolds()
+    var collapsed: Set<String> {
+        get { folds[searching: !fileFilter.isEmpty] }
+        set { folds[searching: !fileFilter.isEmpty] = newValue }
+    }
+    var filter = "" { didSet { if fileFilter.isEmpty { folds.inSearch = [] } } }
     var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern) }
     var selectedID: String?
     /// Every row picked, for what is done with several files at once.
@@ -136,8 +140,8 @@ extension AppStore {
 
     private func startOver(_ folders: FolderComparisonModel) {
         folders.outcome = nil
-        folders.collapsed = []
         folders.filter = ""
+        folders.collapsed = []
         folders.select(nil)
         viewer.clear()
         compareFolders()

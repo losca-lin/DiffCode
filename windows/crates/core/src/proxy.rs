@@ -46,18 +46,8 @@ pub fn git_args(dir: &Path, git: &Path, environment: &[(String, String)], comman
 
 /// Whether git's arguments are a command that talks to a remote.
 fn reaches_a_remote(command: &[String]) -> bool {
-    let mut words = command.iter();
-    while let Some(word) = words.next() {
-        match word.as_str() {
-            // Options before the command, with their values.
-            "-c" | "-C" => {
-                words.next();
-            }
-            w if w.starts_with('-') => {}
-            w => return matches!(w, "fetch" | "pull" | "push" | "ls-remote" | "clone" | "remote" | "submodule"),
-        }
-    }
-    false
+    let command = crate::git::subcommand(command);
+    matches!(command, Some("fetch" | "pull" | "push" | "ls-remote" | "clone" | "remote" | "submodule"))
 }
 
 /// Whether the repository's git config (any level) sets core.sshCommand.

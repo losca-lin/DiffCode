@@ -156,8 +156,12 @@ pub struct GitGraph {
     pub selected_branch_ids: HashSet<String>,
     pub branch_filter: TextField,
     pub collapsed_sections: HashSet<&'static str>,
-    /// The headers folded among a commit's files, where some are set apart.
+    /// The folders folded among a commit's files, and the headers of those set apart.
     pub folded: HashSet<String>,
+    /// The row picked among them where that shows no diff: a folder's, or any row while a file would lead to the Log.
+    pub picked_row: Option<String>,
+    /// The file whose diff was on screen beside the commits when they were drawn last.
+    pub(super) file_on_screen: Option<String>,
     pub favorite_overrides: HashMap<String, bool>,
     pub expanded_paths: HashSet<String>,
     listing: Option<(BranchListingKey, Rc<BranchListing>)>,
@@ -235,6 +239,8 @@ impl Default for GitGraph {
             branch_filter: TextField::new(),
             collapsed_sections: ["tags"].into_iter().collect(),
             folded: super::change_tree::apart_headers(),
+            picked_row: None,
+            file_on_screen: None,
             favorite_overrides: HashMap::new(),
             expanded_paths: ["remote:origin".to_string()].into_iter().collect(),
             listing: None,
@@ -946,6 +952,7 @@ impl App {
         let commit = g.selected_commit_id.as_ref().and_then(|id| g.rows.iter().find(|r| &r.commit.hash == id)).map(|r| r.commit.clone());
         let Some(commit) = commit else {
             g.details = None;
+            g.picked_row = None;
             return;
         };
         // Drawn each frame: asks once for each commit picked.
@@ -953,6 +960,7 @@ impl App {
             return;
         }
         g.details_for = Some(commit.hash.clone());
+        g.picked_row = None;
         let wanted = g.details_wanted.fetch_add(1, Ordering::Relaxed) + 1;
         let latest = g.details_wanted.clone();
         self.jobs.spawn(

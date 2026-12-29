@@ -142,9 +142,13 @@ final class GitGraphModel {
         }
     }
 
-    var details: Details?
-    /// The headers folded among a commit's files, where some are set apart.
+    var details: Details? { didSet { if details?.hash != oldValue?.hash { pickedRow = nil } } }
+    /// The folders folded among a commit's files, and the headers of those set apart.
     var folded = ChangeTree.apartHeaders
+    /// The row picked among them where that shows no diff: a folder's, or any row while a file would lead to the Log.
+    var pickedRow: String?
+    /// The one repository the lists' keys ask for: a commit is told by its hash.
+    static let listID = UUID()
     @ObservationIgnored private var detailsTask: Task<Void, Never>?
 
     /// What was read of a project's branches when its graph was last open: shown at once when it opens again, until they

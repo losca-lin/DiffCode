@@ -49,10 +49,8 @@ extension Project {
     var comparedApart: FilesApart { apart(comparedMix, compareCollapsed, filter: fileFilter) }
     var commitApart: FilesApart { apart(commitMix, commitCollapsed, filter: "") }
 
-    /// What is typed over a list is looked for in what is set apart too: it is open then, whatever it is without it.
     private func apart(_ mix: ApartMix, _ collapsed: Set<String>, filter: FileFilter) -> FilesApart {
-        guard setsFilesApart, mix.isMixed else { return FilesApart(collapsed: collapsed) }
-        return FilesApart(isOn: true, collapsed: !filter.isEmpty ? collapsed.subtracting(ChangeTree.apartHeaders).union(apartFoldedInSearch) : collapsed)
+        FilesApart(isOn: setsFilesApart && mix.isMixed, collapsed: filter.isEmpty ? collapsed : foldedInSearch)
     }
 
     /// Whether the list on screen has files to set apart, and so the button for it.
@@ -89,24 +87,29 @@ extension Project {
 
     // MARK: Folding
 
-    /// Folds a row of one of the lists, or opens it. A header of files set apart, folded while something is typed over the
-    /// list, is open again the next time.
+    /// Where the rows folded in a list are kept. What is typed over it is looked for in every folder and under every
+    /// header: they are open then, but for those folded meanwhile, and as they were once nothing is typed.
+    static func folds(_ list: ReferenceWritableKeyPath<Project, Set<String>>, filter: FileFilter) -> ReferenceWritableKeyPath<Project, Set<String>> {
+        filter.isEmpty ? list : \.foldedInSearch
+    }
+
+    /// Folds a row of one of the lists, or opens it.
     func fold(_ row: String, _ folded: Bool, in list: ReferenceWritableKeyPath<Project, Set<String>>, filter: FileFilter = "") {
-        let searching = ChangeTree.apartHeaders.contains(row) && !filter.isEmpty
-        let list = searching ? \Project.apartFoldedInSearch : list
+        let list = Self.folds(list, filter: filter)
         if folded { self[keyPath: list].insert(row) } else { self[keyPath: list].remove(row) }
     }
 
     func unfoldAll(in list: ReferenceWritableKeyPath<Project, Set<String>>) {
         self[keyPath: list].removeAll()
-        apartFoldedInSearch.removeAll()
+        foldedInSearch.removeAll()
     }
 
     /// Opens what hides a file in one of the lists: its folders, and the header it is set apart under.
     func unfold(_ change: FileChange, in list: ReferenceWritableKeyPath<Project, Set<String>>, apart: FilesApart, but kept: String? = nil) {
         let kind = apart.kind(of: change)
-        for row in ChangeTree.ancestors(of: change.path, in: self[keyPath: list], kind: kind) where row != kept { self[keyPath: list].remove(row) }
-        if kind != nil, !apartFoldedInSearch.isEmpty { apartFoldedInSearch.removeAll() }
+        for list in [list, \.foldedInSearch] {
+            for row in ChangeTree.ancestors(of: change.path, in: self[keyPath: list], kind: kind) where row != kept { self[keyPath: list].remove(row) }
+        }
     }
 
     func foldApart() {

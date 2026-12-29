@@ -2,17 +2,15 @@
 //! branch that opened it, over everything else, where a click outside closes it; or it is docked over the list and the
 //! viewer, a part of the window like them (#165).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use super::caption;
 use super::components::{self, ListView, ViewState};
 use super::layout_switches;
-use super::project_panel::{draw_change_row, labels_and_subject, CopiedText, RowClicks, SubjectRoom};
-use crate::app::change_tree;
-use crate::app::file_filter::FileFilter;
+use super::project_panel::{draw_change_row, flat_list_button, fold_all_button, labels_and_subject, toggle_collapsed, tree_key};
+use super::project_panel::{CopiedText, RowClicks, SubjectRoom, TreeKey};
 use crate::app::git_graph::{BranchRow, BranchRowKind, SEARCH_LIMIT};
-use crate::app::listing::{Listing, ListingKey, ListingPart};
 use crate::app::project::{ProjectId, ProjectTab};
 use crate::app::{ids, App, MenuItem, PlatformRequest, Popup};
 use crate::core::git::LogAuthor;
@@ -20,7 +18,7 @@ use crate::core::history::{GitRef, GraphRow, RefKind, RefLabel, Span};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::core::util::{branch_exact_text, branch_relative_text, commit_date_text, date_time_text};
-use crate::geom::{Color, Point, Rect, Size};
+use crate::geom::{Color, Point, Rect};
 use crate::icons::Icon;
 use crate::input::{Event, Key};
 use crate::layout::Region;
@@ -539,26 +537,7 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     let loaded = g.details.as_ref().filter(|d| d.hash == commit.hash);
     let raw = loaded.map_or_else(|| commit.subject.clone(), |d| d.message.trim_end().to_string());
     let message = crate::commit_emoji::display(&raw);
-    // The files as they are listed, kept while they are this commit's.
-    let list_id = ids::graph_files();
-    let listing = loaded.zip(g.project).map(|(d, project)| {
-        let part = ListingPart {
-            project,
-            version: d.files.version(),
-            staging: false,
-            title: String::new(),
-            collapsed: g.folded.clone(),
-            from: String::new(),
-            only_conflicts: false,
-            files_apart: app.settings.files_apart && d.is_mixed,
-        };
-        let key = ListingKey { parts: vec![part], flat: true, grouping: app.settings.grouping, filter: FileFilter::default(), folded: HashSet::new(), chinese: crate::core::lang::is_chinese() };
-        let make = |key: &ListingKey| {
-            let part = &key.parts[0];
-            Listing::new(change_tree::rows_from("", &d.files, app.settings.grouping, &part.collapsed, &key.filter, false, part.files_apart), Vec::new())
-        };
-        (d.files.len(), vs.listing(list_id.with("rows"), key, make))
-    });
+    let count = loaded.map(|d| d.files.len());
 
     // The message, laid out to the pane's width; then who, when, the hash, and what a merge joined.
     let pad = t.s(12.0);
@@ -685,65 +664,64 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     let tw = ui.text_width(&title, hf).ceil();
     ui.label_with(Rect::new(header.x, header.y, tw + 1.0, header.h), &title, hf, t.text3, Align::Left, Overflow::Clip);
     let area = Rect::new(rect.x, header.bottom(), rect.w, (rect.bottom() - header.bottom()).max(0.0));
-    let Some((count, listing)) = listing else {
+    let button = |place: f32| Rect::new(rect.right() - t.s(8.0) - t.s(26.0) * (place + 1.0), header.center().y - t.s(12.0), t.s(26.0), t.s(24.0));
+    flat_list_button(app, ui, Id::new("graph-files-flat"), button(0.0), true);
+    let Some(count) = count else {
         components::spinner(ui, area.center(), t.s(6.0), t.text3);
         return;
     };
     ui.label(Rect::new(header.x + tw + t.s(6.0), header.y, t.s(40.0), header.h), &count.to_string(), t.font(10.5), t.text3);
-    // The same three buttons the list on the left has: how these files are grouped, then all closed or all open.
-    {
-        let size = Size::new(t.s(22.0), t.s(20.0));
-        let cy = header.center().y;
-        let mut right = header.right();
-        let mut step = || {
-            right -= size.w;
-            let r = Rect::new(right, cy - size.h / 2.0, size.w, size.h);
-            right -= t.s(2.0);
-            r
-        };
-        let r = step();
-        if icon_button(ui, Id::new("graph-unfold"), r, Icon::ArrowExpandAll, &l("Open every group", "展开所有分组"), true, false).clicked {
-            app.unfold_all_groups();
-        }
-        let r = step();
-        if icon_button(ui, Id::new("graph-fold"), r, Icon::ArrowCollapseAll, &l("Close every group", "收起所有分组"), true, false).clicked {
-            app.fold_all_groups();
-        }
-        let (icon, tip) = match app.settings.grouping {
-            crate::app::change_tree::Grouping::Directory => (Icon::TextBulletListTree, l("Grouped by folders — click for a flat list", "按目录分组 — 点一下切成平铺")),
-            crate::app::change_tree::Grouping::Flat => (Icon::List, l("A flat list — click to group by modules", "平铺列表 — 点一下按模块分组")),
-            crate::app::change_tree::Grouping::Module => (Icon::Cube, l("Grouped by modules — click to group by folders", "按模块分组 — 点一下按目录分组")),
-        };
-        let r = step();
-        if icon_button(ui, Id::new("graph-grouping"), r, icon, &tip, true, false).clicked {
-            app.cycle_grouping();
-        }
-    }
-    let (rows, row_ids) = (&listing.rows, &listing.ids);
-    let mut clicks = RowClicks::default();
     // Docked, the file whose diff is on screen beside them (#179).
     let project = app.git_graph.project.filter(|id| app.graph_docked() && app.tab_on_top(*id) == Some(ProjectTab::Log)).and_then(|id| app.project(id));
     let on_screen = project.filter(|p| p.selected_commit_id.as_ref() == Some(&commit.hash)).and_then(|p| p.selected_commit_file_id.clone());
-    let view = ListView::new(list_id, area, t.s(24.0), row_ids, on_screen.as_deref());
+    app.git_graph.show_on_screen(on_screen.clone(), app.settings.files_apart);
+    // The files as they are listed, kept while they are this commit's.
+    let list_id = ids::graph_files();
+    let kept = |app: &App, vs: &mut ViewState| Some(vs.listing(list_id.with("rows"), app.graph_files_key()?, |key| app.graph_files_listing(key)));
+    let Some(mut listing) = kept(app, vs) else { return };
+    if let Some(all) = listing.fold_all.filter(|all| fold_all_button(ui, Id::new("graph-files-fold-all"), button(1.0), *all)) {
+        app.fold_or_open_in_graph(all);
+        listing = kept(app, vs).unwrap_or(listing);
+    }
+    let (rows, row_ids) = (&listing.rows, &listing.ids);
+    let mut clicks = RowClicks::default();
+    let (docked, flat) = (app.graph_docked(), app.settings.flat_list());
+    let selected = app.git_graph.picked_row.clone().or(on_screen);
+    let view = ListView::new(list_id, area, t.s(24.0), row_ids, selected.as_deref());
     let result = components::list(ui, vs.list(list_id.with("memory")), view, |ui, i, r, _, _| {
-        let paths_hint = app.settings.grouping.is_flat().then_some("");
-        draw_change_row(ui, list_id, &rows[i], i, r, paths_hint, None, &mut clicks);
+        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(""), None, &mut clicks);
     });
-    // The only rows that fold are the headers of the files set apart.
     if let Some(i) = clicks.chevron.or(result.double_clicked.filter(|i| rows[*i].file().is_none())) {
-        let (row, folded) = (&rows[i], &mut app.git_graph.folded);
-        if !folded.remove(&row.id) {
-            folded.insert(row.id.clone());
-        }
+        toggle_collapsed(&mut app.git_graph.folded, &rows[i]);
     }
     if let Some((i, rect)) = hovered_row(ui, vs, area, list_id.with("memory"), rows.len(), t.s(24.0)).filter(|(i, _)| rows[*i].file().is_some()) {
         let id = list_id.with(("tip", i));
         let response = Response { id, rect, hovered: true, ..Default::default() };
-        let tip = if app.graph_docked() { l("Show the diff", "查看差异") } else { l("Show the diff in the Log", "在「历史」中查看差异") };
+        let tip = if docked { l("Show the diff", "查看差异") } else { l("Show the diff in the Log", "在「历史」中查看差异") };
         ui.tooltip(&response, &tip);
     }
-    let picked = result.select.flatten().or(result.clicked.map(|i| row_ids[i].clone()));
-    if let Some(file) = picked.and_then(|id| rows.iter().find(|r| r.id == id)).and_then(|r| r.file().cloned()) {
+    // On its own, a file leads to the Log: the arrow keys only go to it, a click or Enter opens it.
+    let mut open = result.clicked.and_then(|i| rows[i].file());
+    if let Some(picked) = result.select.flatten() {
+        match rows.iter().find(|r| r.id == picked).and_then(|r| r.file()).filter(|_| docked) {
+            Some(file) => open = Some(file),
+            None => app.git_graph.picked_row = Some(picked),
+        }
+    }
+    if let Some((key, _, index)) = result.key.filter(|(_, mods, _)| mods.none()) {
+        let row = index.map(|i| &rows[i]);
+        match tree_key(key, row, rows, |row| toggle_collapsed(&mut app.git_graph.folded, row)) {
+            Some(TreeKey::Select(row)) => app.git_graph.picked_row = Some(row),
+            Some(TreeKey::Open) if docked => app.focus_viewer(),
+            Some(TreeKey::Open) => open = row.and_then(|r| r.file()),
+            _ => {}
+        }
+        if matches!(key, Key::Left | Key::Right | Key::Enter) {
+            ui.consume();
+        }
+    }
+    if let Some(file) = open.cloned() {
+        app.git_graph.picked_row = None;
         app.show_commit_file_in_log(commit.hash.clone(), Some(file));
     }
 }
@@ -1404,5 +1382,134 @@ mod tests {
         assert_eq!(branches_width(false, Some(300.0), 940.0), None);
         assert_eq!(branches_width(true, None, 401.0), Some(LEAST_BRANCHES));
         assert_eq!(branches_width(true, None, 400.0), None);
+    }
+
+    /// The pane beside the commits, with one commit picked and its files read.
+    struct Pane {
+        app: App,
+        state: crate::ui::UiState,
+        vs: ViewState,
+        theme: crate::theme::Theme,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Pane {
+        fn new() -> Pane {
+            use crate::core::git::{ChangeKind, Commit, FileChange};
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::new(crate::app::settings::Settings::load(&dir.path().join("settings.ini")));
+            app.projects.push(crate::app::project::Project::new(1, "/nonexistent-dif/shop".into()));
+            app.selected = Some(1);
+            let commit = Commit {
+                hash: "a1b2c3d4".into(),
+                parents: vec![],
+                author: "Test Author".into(),
+                email: "test@example.com".into(),
+                date: 0,
+                refs: vec![],
+                subject: "Checkout".into(),
+                body: String::new(),
+            };
+            let files = ["src/shop/cart/Cart.swift", "src/shop/Order.swift", "docs/guide.md"].map(|p| FileChange::new(p, None, ChangeKind::Modified));
+            let g = &mut app.git_graph;
+            g.project = Some(1);
+            g.selected_commit_id = Some(commit.hash.clone());
+            g.details = Some(crate::app::git_graph::GraphDetails {
+                hash: commit.hash.clone(),
+                message: "Checkout".into(),
+                files: files.to_vec().into(),
+                branches: None,
+                is_mixed: false,
+            });
+            g.rows.push(GraphRow { commit, column: 0, color: 0, segments: vec![], width: 1 });
+            let theme = crate::theme::Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+            Pane { app, state: Default::default(), vs: ViewState::default(), theme, _dir: dir }
+        }
+
+        fn frame(&mut self, event: Option<Event>) {
+            if let Some(event) = &event {
+                self.state.observe(event);
+            }
+            let mut painter = crate::markdown::export::NoPainter;
+            let room = crate::geom::Size::new(300.0, 600.0);
+            let mut ui = Ui::begin(&mut self.state, &mut painter, &crate::markdown::layout::tests::FakeBackend, &self.theme, event, room);
+            details_pane(&mut self.app, &mut self.vs, &mut ui, Rect::new(0.0, 0.0, 300.0, 600.0));
+            ui.finish();
+        }
+
+        fn click(&mut self, pos: Point) {
+            use crate::input::{Modifiers, MouseButton};
+            self.frame(None);
+            self.frame(Some(Event::MouseMove(pos)));
+            self.frame(Some(Event::MouseDown { pos, button: MouseButton::Left, clicks: 1, mods: Modifiers::NONE }));
+            self.frame(Some(Event::MouseUp { pos, button: MouseButton::Left, mods: Modifiers::NONE }));
+        }
+
+        fn press(&mut self, key: Key) {
+            self.state.focus = Some(ids::graph_files());
+            self.frame(Some(Event::Key { key, mods: crate::input::Modifiers::NONE, repeat: false }));
+            self.frame(None);
+        }
+
+        fn picked(&self) -> Option<&str> {
+            self.app.git_graph.picked_row.as_deref()
+        }
+
+        /// Whether the Log came up, on the file asked for.
+        fn is_in_log(&self) -> bool {
+            self.app.projects[0].tab == ProjectTab::Log
+        }
+    }
+
+    /// The files beside the commits are a tree: the keys go over its folders, and only a click or Enter on a file leaves
+    /// for the Log.
+    #[test]
+    fn the_details_files_are_a_tree_to_go_through() {
+        let mut pane = Pane::new();
+        // Down the pane until the first row is met, past its folding arrow.
+        let first = (0..100).map(|i| Point::new(120.0, i as f32 * 6.0)).find(|at| {
+            pane.click(*at);
+            pane.picked().is_some()
+        });
+        let first = first.expect("the first row");
+        assert_eq!(pane.picked(), Some("d:c:docs"), "a folder is picked, and stays open");
+        assert!(!pane.is_in_log() && pane.app.git_graph.folded == crate::app::change_tree::apart_headers());
+        for (key, wanted) in [
+            (Key::Down, "f:docs/guide.md"),
+            (Key::Down, "d:c:src/shop"),
+            (Key::Down, "d:c:src/shop/cart"),
+            (Key::Down, "f:src/shop/cart/Cart.swift"),
+            (Key::Left, "d:c:src/shop/cart"),
+            (Key::Left, "d:c:src/shop/cart"),
+            (Key::Down, "f:src/shop/Order.swift"),
+            (Key::Left, "d:c:src/shop"),
+            (Key::Enter, "d:c:src/shop"),
+        ] {
+            pane.press(key);
+            assert_eq!(pane.picked(), Some(wanted), "after {key:?}");
+        }
+        assert!(pane.app.git_graph.folded.contains("d:c:src/shop") && pane.app.git_graph.folded.contains("d:c:src/shop/cart"));
+        pane.press(Key::Right);
+        assert!(!pane.app.git_graph.folded.contains("d:c:src/shop"));
+        assert!(!pane.is_in_log(), "going through them leaves nothing");
+        pane.press(Key::Up);
+        pane.press(Key::Enter);
+        assert!(pane.is_in_log() && pane.picked().is_none());
+
+        let mut pane = Pane::new();
+        pane.click(Point::new(first.x, first.y + 24.0));
+        assert!(pane.is_in_log(), "a click on a file opens it");
+
+        // The buttons over them: tree or flat at the end, and before it the one that folds.
+        let mut pane = Pane::new();
+        let over = |x: f32| Point::new(x, first.y - 24.0);
+        pane.click(over(300.0 - 8.0 - 26.0 - 13.0));
+        assert!(pane.app.git_graph.folded.contains("d:c:docs"));
+        pane.click(over(300.0 - 8.0 - 13.0));
+        assert!(pane.app.settings.flat_list());
+        // A flat list holds no folder to fold: one more press is the layout of modules, which do fold.
+        pane.click(over(300.0 - 8.0 - 13.0));
+        pane.click(over(300.0 - 8.0 - 26.0 - 13.0));
+        assert!(pane.app.git_graph.folded.iter().any(|id| crate::app::change_tree::module_id(id).is_some()), "the modules fold");
     }
 }
