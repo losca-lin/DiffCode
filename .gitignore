@@ -28,3 +28,6 @@ release/appstore/*.p8
 
 # Website: the screenshots are copied in from docs/images when the site is deployed
 /site/images/
+
+# Where DSH keeps the worktrees a Session works in (.agents/worktrees/…).
+.agents/
