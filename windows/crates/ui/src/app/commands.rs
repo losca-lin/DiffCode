@@ -337,6 +337,23 @@ pub fn default_commands(app: &App) -> Vec<Command> {
             .key(Char('='), CTRL_SHIFT)
             .also(Char('+'), CTRL_SHIFT),
         Command::new("view.grouping", l("Group Files: Folders, Flat, or Modules", "文件分组：目录 / 平铺 / 模块"), Icon::List, View, |a| a.cycle_grouping()),
+        Command::new("view.foldFolders", l("Collapse or Expand All Folders of the File List", "全部折叠 / 展开文件列表里的目录"),
+                       Icon::ArrowCollapseAll, View, |a| a.fold_or_open_all_on_screen()),
+        Command::new("view.testsApart", l("Group Tests and Images Separately", "测试和图片单独分组"), Icon::Beaker, View, |a| a.toggle_files_apart()),
+        // The projects' list (#132), as its header's buttons do; during a search, what the search found.
+        Command::new("projects.expandAll", l("Expand All Projects", "全部展开项目"), Icon::ArrowExpandAll, View, |a| a.expand_all_projects()),
+        Command::new("projects.collapseAll", l("Collapse All Projects", "全部折叠项目"), Icon::ArrowCollapseAll, View, |a| a.collapse_all_projects()),
+        Command::new("view.fontUp", l("Increase Font Size", "增大字号"), Icon::TextCaseTitle, View, |a| a.change_code_font_size(1.0))
+            .key(Char('.'), CTRL_SHIFT)
+            .sep(),
+        Command::new("view.fontDown", l("Decrease Font Size", "减小字号"), Icon::TextCaseTitle, View, |a| a.change_code_font_size(-1.0))
+            .key(Char(','), CTRL_SHIFT),
+        Command::new("view.uiFontUp", l("Increase Interface Font Size", "增大界面字号"), Icon::Add, View, |a| a.change_interface_font_size(1.0)),
+        Command::new("view.uiFontDown", l("Decrease Interface Font Size", "减小界面字号"), Icon::Subtract, View, |a| a.change_interface_font_size(-1.0)),
+        Command::new("view.theme", l("Switch Light / Dark Theme", "切换 浅色 / 深色 主题"), Icon::Circle, View, |a| {
+            a.settings.appearance = if a.is_dark() { super::settings::Appearance::Light } else { super::settings::Appearance::Dark };
+            a.settings.save();
+        }),
         // Navigate
         Command::new("nav.everywhere", l("Search Everywhere", "随处搜索"), Icon::Search, Navigate, |a| a.show_quick_open(QuickOpenMode::All))
             .label(l("Double Shift", "双击 Shift")),
