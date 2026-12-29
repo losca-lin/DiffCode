@@ -797,6 +797,12 @@ pub struct Worktree {
     pub is_bare: bool,
     /// Git's record of a work tree whose folder is gone.
     pub is_prunable: bool,
+    /// The commit it has checked out, as git lists it.
+    pub head: Option<String>,
+    /// Why it is locked, "" when locked without a reason.
+    pub locked: Option<String>,
+    /// Why git calls it prunable, when it says.
+    pub prunable_why: Option<String>,
 }
 
 /// The repository's work trees, the main one first. Empty when git could not say.
@@ -856,8 +862,13 @@ pub fn parse_worktrees(text: &str, path: impl Fn(&str) -> PathBuf) -> Vec<Worktr
                 last.branch = Some(branch.to_string());
             } else if line == "bare" {
                 last.is_bare = true;
-            } else if line.starts_with("prunable") {
+            } else if let Some(why) = line.strip_prefix("prunable") {
                 last.is_prunable = true;
+                last.prunable_why = Some(why.trim().to_string()).filter(|w| !w.is_empty());
+            } else if let Some(head) = line.strip_prefix("HEAD ") {
+                last.head = Some(head.trim().to_string());
+            } else if let Some(why) = line.strip_prefix("locked") {
+                last.locked = Some(why.trim().to_string());
             }
         }
     }
