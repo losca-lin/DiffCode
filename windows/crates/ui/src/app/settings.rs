@@ -1189,6 +1189,11 @@ impl Settings {
         put("foldContext", self.fold_context.to_string());
         put("ignoreWhitespace", self.ignore_whitespace.to_string());
         put("flatList", self.flat_list.to_string());
+        put("grouping", match self.grouping {
+            crate::app::change_tree::Grouping::Flat => "flat",
+            crate::app::change_tree::Grouping::Module => "module",
+            crate::app::change_tree::Grouping::Directory => "directory",
+        }.to_string());
         put("testsApart", self.files_apart.to_string());
         put("filtersByPattern", self.filters_by_pattern.to_string());
         put("layout", self.layout.key().to_string());

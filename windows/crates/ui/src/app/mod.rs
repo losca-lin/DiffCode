@@ -2182,7 +2182,7 @@ impl App {
                         return;
                     }
                 }
-                let ordered = p.in_order(FileList::Changes, self.settings.flat_list);
+                let ordered = p.in_order(FileList::Changes, self.settings.grouping.is_flat());
                 if let Some(first) = ordered.first().cloned() {
                     self.project_mut(id).expect("project").selected_change_id = Some(ChangeRow::change_id(&first));
                     self.show_change(&first, id);
@@ -2525,7 +2525,7 @@ impl App {
                 return self.group_step_target(&folder, delta).map(|(member, change)| FileStep::Group(member, change));
             }
         }
-        let flat = self.settings.flat_list;
+        let flat = self.settings.grouping.is_flat();
         let p = self.project(id)?;
         let listed = if p.comparison.is_some() { &p.compare_changes[..] } else { p.listed_files() };
         if let Some(path) = p.browsed_path.clone() {

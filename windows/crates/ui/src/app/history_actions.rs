@@ -550,7 +550,7 @@ impl App {
                 return;
             }
         }
-        let ordered = p.in_order(FileList::Compared, self.settings.flat_list);
+        let ordered = p.in_order(FileList::Compared, self.settings.grouping.is_flat());
         if let Some(first) = ordered.first().cloned() {
             self.project_mut(id).expect("project").compare_selected_id = Some(ChangeRow::change_id(&first));
             self.show_compared(&first, &comparison, id);

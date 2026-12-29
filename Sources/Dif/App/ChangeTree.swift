@@ -158,7 +158,7 @@ enum ChangeTree {
 
     /// The files under the repository's modules: the first folder of a path is the module, a file at the root sits under
     /// the repository itself. Inside a module they are one row each — what was done to a module, not where.
-    private static func buildModules(_ changes: [FileChange], depth: Int, collapsed: Set<String>) -> [ChangeRow] {
+    private static func buildModules(_ changes: [FileChange], group: String, depth: Int, collapsed: Set<String>) -> [ChangeRow] {
         var order: [String] = []
         var files: [String: [FileChange]] = [:]
         for change in changes {
@@ -169,7 +169,8 @@ enum ChangeTree {
         var out: [ChangeRow] = []
         for module in order.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
             let list = (files[module] ?? []).sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-            let id = "m:" + module, expanded = !collapsed.contains(id)
+            // The section a module sits in is part of its id: "Changes" and "Unversioned Files" both hold such a header.
+            let id = group + ".m:" + module, expanded = !collapsed.contains(id)
             let title = module.isEmpty ? L("Repository root", "仓库根目录") : module
             out.append(ChangeRow(id: id, depth: depth, kind: .group(title: title, count: list.count), isExpanded: expanded))
             if expanded {
@@ -184,15 +185,26 @@ enum ChangeTree {
         switch grouping {
         case .flat: return []
         case .module:
-            return Array(Set(changes.map { "m:" + ($0.path.contains("/") ? String($0.path.prefix(while: { c in c != "/" })) : "") }))
-        case .directory:
+            // For every section a list can have: the row ids carry the section they are in.
             var keys: Set<String> = []
-            for change in changes {
-                var path = ""
-                let parts = change.path.split(separator: "/")
-                for part in parts.dropLast() {
-                    path = path.isEmpty ? String(part) : path + "/" + part
-                    keys.insert(path)
+            for section in ["changes", "unversioned", "staged"] {
+                for change in changes {
+                    let module = change.path.contains("/") ? String(change.path.prefix(while: { c in c != "/" })) : ""
+                    keys.insert(section + ".m:" + module)
+                }
+            }
+            return Array(keys)
+        case .directory:
+            // A folder's row id is "d:<section>:<path>": the keys have to be those, or nothing matches.
+            var keys: Set<String> = []
+            for section in ["changes", "unversioned", "staged"] {
+                for change in changes {
+                    var path = ""
+                    let parts = change.path.split(separator: "/")
+                    for part in parts.dropLast() {
+                        path = path.isEmpty ? String(part) : path + "/" + part
+                        keys.insert("d:\(section):\(path)")
+                    }
                 }
             }
             return Array(keys)
@@ -221,7 +233,7 @@ enum ChangeTree {
     private static func build(_ changes: [FileChange], group: String, depth: Int, grouping: Grouping, collapsed: Set<String>,
                               from: String) -> [ChangeRow] {
         if grouping == .module {
-            return buildModules(changes, depth: depth, collapsed: collapsed)
+            return buildModules(changes, group: group, depth: depth, collapsed: collapsed)
         }
         let flat = grouping.isFlat
         if flat {

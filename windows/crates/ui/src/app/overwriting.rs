@@ -334,7 +334,7 @@ impl App {
     /// Copied files are the same on both sides now, and leave the list. Of other folders by now, or the two swapped, it is
     /// not known what is.
     fn take_out_of_folders(&mut self, paths: &HashSet<String>, plan: &Plan) {
-        let flat = self.settings.flat_list;
+        let flat = self.settings.grouping.is_flat();
         let Some(folders) = self.folders.as_mut() else { return };
         let from = folders.folder(if plan.to == Side::Right { Side::Left } else { Side::Right });
         let same_from = from.is_some_and(|from| join_repo_path(from, &plan.items[0].path) == plan.items[0].from);

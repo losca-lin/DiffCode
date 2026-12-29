@@ -903,7 +903,7 @@ impl App {
         if gone.is_empty() {
             return;
         }
-        let flat = self.settings.flat_list;
+        let flat = self.settings.grouping.is_flat();
         let Some(p) = self.project(id) else { return };
         let ordered: Vec<String> = p.in_order(FileList::Changes, flat).iter().map(ChangeRow::change_id).collect();
         let next = (|| {

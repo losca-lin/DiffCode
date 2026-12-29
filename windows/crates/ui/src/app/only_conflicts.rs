@@ -80,7 +80,7 @@ impl App {
 
     fn shown_in_order(&self, id: ProjectId) -> Vec<String> {
         let Some(p) = self.project(id) else { return Vec::new() };
-        p.in_order(FileList::Changes, self.settings.flat_list).iter().map(ChangeRow::change_id).collect()
+        p.in_order(FileList::Changes, self.settings.grouping.is_flat()).iter().map(ChangeRow::change_id).collect()
     }
 }
 

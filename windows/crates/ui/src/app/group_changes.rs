@@ -430,7 +430,7 @@ impl App {
 
     /// Where Next or Previous File goes through every repository's files; None at either end.
     pub fn group_step_target(&self, folder: &Path, delta: i32) -> Option<(ProjectId, FileChange)> {
-        let files = ordered_files(&self.group_members(folder), self.settings.flat_list, &self.group_file_filter(), self.group_selection.as_deref());
+        let files = ordered_files(&self.group_members(folder), self.settings.grouping.is_flat(), &self.group_file_filter(), self.group_selection.as_deref());
         if files.is_empty() {
             return None;
         }

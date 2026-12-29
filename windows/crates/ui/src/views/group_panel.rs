@@ -104,10 +104,10 @@ fn tabs(app: &mut App, ui: &mut Ui, folder: &Path, total: usize, rect: Rect) {
         right -= t.s(4.0);
         r
     };
-    let flat = app.settings.flat_list;
+    let flat = app.settings.grouping.is_flat();
     let icon = if flat { Icon::List } else { Icon::TextBulletListTree };
     if icon_button(ui, Id::new("group-flat"), next(), icon, &l("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), true, false).clicked {
-        app.settings.flat_list = !app.settings.flat_list;
+        app.cycle_grouping();
         app.settings.save();
     }
     if app.group_projects(folder).into_iter().any(|id| app.project(id).is_some_and(|p| p.changes_mix().is_mixed())) {
@@ -139,7 +139,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, folder: &Path, listing: 
     let members = app.group_projects(folder);
     let selected = app.group_selection.clone();
     let multi = app.group_selected_ids.clone();
-    let flat = app.settings.flat_list;
+    let flat = app.settings.grouping.is_flat();
     let staging = app.settings.use_staging_area;
     let mut clicks = RowClicks::default();
     let row_h = t.s(24.0);
