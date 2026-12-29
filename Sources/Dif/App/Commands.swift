@@ -453,11 +453,6 @@ extension AppStore {
             AppCommand(id: "git.remotes", title: L("Manage Remotes…", "管理远程仓库…"), symbol: "network", group: .git) { [weak self] in
                 self?.manageRemotes()
             },
-            // The repository's work trees and the actions on them: the IDE's Git ▸ Worktrees. ⌃⌘W, beside ⌃⌘S for the
-            // sidebar and away from ⌘W, which closes the window.
-            AppCommand(id: "git.worktrees", title: L("Worktrees…", "worktree 列表…"), symbol: "square.on.square", group: .git,
-                       key: "w", modifiers: [.command, .control],
-                       isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.showWorktrees() },
             AppCommand(id: "git.newBranch", title: L("New Branch…", "新建分支…"), symbol: "arrow.triangle.branch", group: .git) { [weak self] in
                 self?.newBranch()
             },

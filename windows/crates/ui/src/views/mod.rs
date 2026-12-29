@@ -25,7 +25,6 @@ mod terminal_panel;
 mod text_comparison;
 mod themes;
 mod viewer_panel;
-mod worktrees;
 
 pub use components::ViewState;
 
@@ -50,9 +49,6 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
     let mut vs = std::mem::take(&mut app.views);
     layout_switches::picker_keys(app, ui);
     menu::menu_keys(app, ui);
-    // The Worktrees window takes the keys it knows before the panels are drawn, so that a list behind it never does; it
-    // is drawn over them further down.
-    worktrees::worktrees_keys(app, ui);
     let t = ui.theme;
     let bounds = ui.bounds();
     ui.fill(bounds, t.window);
@@ -78,7 +74,6 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
         } else {
             viewer_panel::viewer_panel(app, &mut vs, ui, platform, bounds);
         }
-        worktrees::worktrees(app, ui);
         popups::popups(app, &mut vs, ui, platform);
         menu::menu(app, ui);
         if caption {
@@ -215,8 +210,6 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
         splitter(ui, Id::new("maven-split"), edge, true, &mut width, t.s(260.0), most, -1.0);
         app.maven.width = width;
     }
-    // Over the panels and under every popup, menu and question: where a frame paints from back to front.
-    worktrees::worktrees(app, ui);
     feature_tip::feature_tip(app, ui);
     project_tabs::all_projects(app, &mut vs, ui, platform);
     popups::popups(app, &mut vs, ui, platform);

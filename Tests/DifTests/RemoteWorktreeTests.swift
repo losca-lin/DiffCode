@@ -81,9 +81,7 @@ final class RemoteWorktreeTests: XCTestCase {
         let here = await Git.state(in: shop.appendingPathComponent(".git"))
         XCTAssertNil(here.worktrees, "a folder here is watched instead")
         var list = await Git.worktrees(in: main)
-        // Its head is git's to say; the path and the branch are what this test is about.
-        XCTAssertEqual(list.map(\.path), [shop.path])
-        XCTAssertEqual(list.map(\.branch), ["refs/heads/main"])
+        XCTAssertEqual(list, [Git.Worktree(path: shop.path, branch: "refs/heads/main")])
 
         let fix = base.appendingPathComponent(".worktrees/fix/shop"), odd = base.appendingPathComponent("it's (new)/x y")
         try git("worktree", "add", "-q", "-b", "fix", fix.path)

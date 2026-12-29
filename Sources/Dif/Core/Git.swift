@@ -425,12 +425,6 @@ enum Git {
         var isBare = false
         /// Git's record of a work tree whose folder is gone.
         var isPrunable = false
-        /// The commit it has checked out, as git lists it.
-        var head: String?
-        /// Why it is locked; "" when locked without a reason.
-        var locked: String?
-        /// Why git calls it prunable, when it says.
-        var prunableWhy: String?
     }
 
     /// The repository's work trees, the main one first. Empty when git could not say.
@@ -485,16 +479,7 @@ enum Git {
             } else if !list.isEmpty {
                 if line.hasPrefix("branch ") { list[list.count - 1].branch = String(line.dropFirst("branch ".count)) }
                 if line == "bare" { list[list.count - 1].isBare = true }
-                if line.hasPrefix("prunable") {
-                    list[list.count - 1].isPrunable = true
-                    let why = String(line.dropFirst("prunable".count)).trimmingCharacters(in: .whitespaces)
-                    list[list.count - 1].prunableWhy = why.isEmpty ? nil : why
-                }
-                if line.hasPrefix("HEAD ") { list[list.count - 1].head = String(line.dropFirst("HEAD ".count)) }
-                if line.hasPrefix("locked") {
-                    let why = String(line.dropFirst("locked".count)).trimmingCharacters(in: .whitespaces)
-                    list[list.count - 1].locked = why
-                }
+                if line.hasPrefix("prunable") { list[list.count - 1].isPrunable = true }
             }
         }
         return list

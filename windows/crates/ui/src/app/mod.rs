@@ -397,8 +397,6 @@ pub struct App {
     /// A question was asked while the Git graph was open (#84): the graph stays under it, and comes back when it is
     /// answered.
     pub graph_under_dialog: bool,
-    /// Git ▸ Worktrees (#104): the repository's work trees in a window of their own, over everything else.
-    pub worktrees_window: Option<worktrees::WorktreesWindow>,
     pub sidebar_visible: bool,
     pub list_visible: bool,
     /// The viewer's own switch (#43): hidden, the other parts share its room.
@@ -590,7 +588,6 @@ impl App {
             auto_fetch: Default::default(),
             popup: None,
             graph_under_dialog: false,
-            worktrees_window: None,
             sidebar_visible,
             list_visible,
             viewer_visible,

@@ -39,7 +39,6 @@ struct PopupLayer: View {
                     case .outline: OutlineView().frame(maxWidth: UI.s(480))
                     case .keymap: KeymapView().frame(maxWidth: UI.s(720))
                     case .settings: SettingsView().frame(maxWidth: UI.s(660))
-                    case .worktrees: WorktreesView().frame(maxWidth: UI.s(560))
                     case .gitGraph, .dialog: EmptyView()
                     }
                 }
