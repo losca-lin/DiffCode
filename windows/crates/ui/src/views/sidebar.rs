@@ -983,6 +983,7 @@ pub(super) fn project_menu(app: &mut App, id: ProjectId, at: Point, has_children
     // Worktrees of a repository here (#104).
     if !remote {
         items.push(MenuItem::separator());
+        items.push(MenuItem::new(l("Worktrees…", "工作树…"), move |app| app.show_worktrees(id)));
         items.push(MenuItem::new(l("New Worktree…", "新建 worktree…"), move |app| app.new_worktree(id)));
         if app.project(id).is_some_and(|p| p.worktree_of.is_some()) {
             items.push(MenuItem::new(l("Remove Worktree", "删除 worktree"), move |app| app.remove_worktree(id)));
