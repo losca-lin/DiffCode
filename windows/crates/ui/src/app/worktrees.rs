@@ -643,7 +643,20 @@ worktree /w/gone\nHEAD 1122334455667788\nbranch refs/heads/old\nprunable gitdir 
         assert_eq!(app.worktrees_window.as_ref().unwrap().actions(), WorktreeActions { remove: true, prune: false, open: true });
 
         // Its folder deleted by hand: git calls it prunable, the list follows, and Prune drops what is left of it.
-        std::fs::remove_dir_all(&cart).unwrap();
+        // The window's app lists that folder as a project and so watches it; Windows will not let a watched folder be
+        // deleted, and the watch takes a moment to go. The folder is still deleted behind the app's back, as a person
+        // could find it after moving the folder away.
+        for p in app.projects.iter_mut().filter(|p| p.url == cart) {
+            p.stop_watching();
+        }
+        let mut failed = None;
+        for _ in 0..50 {
+            match std::fs::remove_dir_all(&cart) {
+                Ok(()) => { failed = None; break; }
+                Err(error) => { failed = Some(error); std::thread::sleep(std::time::Duration::from_millis(20)); }
+            }
+        }
+        assert!(failed.is_none(), "the folder goes: {failed:?}");
         app.reload_worktrees();
         settle(&mut app, "the work tree whose folder went", |a| {
             a.worktrees_window.as_ref().is_some_and(|w| !w.loading && w.rows.len() == 2 && w.rows[1].worktree.is_prunable)
