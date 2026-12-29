@@ -584,7 +584,11 @@ worktree /w/gone\nHEAD 1122334455667788\nbranch refs/heads/old\nprunable gitdir 
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        panic!("timed out: {what}");
+        panic!(
+            "timed out: {what} (projects {}, window {:?})",
+            app.projects.len(),
+            app.worktrees_window.as_ref().map(|w| (w.loading, w.rows.len()))
+        );
     }
 
     /// A repository `shop` in `dir` with a commit of one file, and a work tree of it `shop-cart` beside it.
@@ -611,7 +615,9 @@ worktree /w/gone\nHEAD 1122334455667788\nbranch refs/heads/old\nprunable gitdir 
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let dir = folder.path().canonicalize().unwrap();
+        // Resolved, and without the `\\?\` Windows prefixes a canonical path there: git writes neither in its list,
+        // and the folders are compared as they are written.
+        let dir = PathBuf::from(folder.path().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
         let (shop, cart) = a_repository_with_a_work_tree(&dir);
 
         let mut app = App::new(crate::app::settings::Settings::load(&dir.join("settings.ini")));
@@ -656,7 +662,9 @@ worktree /w/gone\nHEAD 1122334455667788\nbranch refs/heads/old\nprunable gitdir 
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let dir = folder.path().canonicalize().unwrap();
+        // Resolved, and without the `\\?\` Windows prefixes a canonical path there: git writes neither in its list,
+        // and the folders are compared as they are written.
+        let dir = PathBuf::from(folder.path().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
         let (shop, cart) = a_repository_with_a_work_tree(&dir);
 
         // The work tree's folder added on its own, and the window opened on it: its repository is not among the
