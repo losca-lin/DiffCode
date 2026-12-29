@@ -1104,6 +1104,8 @@ private struct ProjectRow: View {
         // Worktrees of a repository on this Mac (#104).
         if !project.isRemote && !project.needsAccess {
             Divider()
+            // What git lists, and what may be done to it — including the work trees no one has opened yet.
+            Button(L("Worktrees…", "worktree 列表…")) { store.showWorktrees(of: project) }
             Button(L("New Worktree…", "新建 worktree…")) { store.newWorktree(from: project) }
             if project.worktreeOf != nil {
                 Button(L("Remove Worktree", "删除 worktree"), role: .destructive) { store.removeWorktree(project) }

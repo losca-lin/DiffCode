@@ -852,6 +852,12 @@ pub fn remove_worktree(dir: &Path, path: &Path, force: bool) -> Result<()> {
     run(dir, args).map(|_| ())
 }
 
+/// Drops git's notes of the work trees whose folders are gone, which it calls prunable (#104): nothing else of them
+/// is touched, and the branches they had checked out stay.
+pub fn prune_worktrees(dir: &Path) -> Result<()> {
+    run(dir, ["worktree", "prune"]).map(|_| ())
+}
+
 pub fn parse_worktrees(text: &str, path: impl Fn(&str) -> PathBuf) -> Vec<Worktree> {
     let mut list: Vec<Worktree> = Vec::new();
     for line in text.lines() {

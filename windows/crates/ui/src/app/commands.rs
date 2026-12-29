@@ -459,6 +459,14 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("git.graph", l("Branches and Git Graph…", "分支与 Git 树…"), Icon::BranchFork, Git, |a| a.toggle_git_graph())
             .key(Char('`'), CTRL_SHIFT)
             .sep(),
+        // Every work tree of the repository on screen, what each holds, and what can be done with it (#104), as the
+        // IDE's Git ▸ Worktrees dialog lists them.
+        Command::new("git.worktrees", l("Worktrees…", "工作树…"), Icon::BranchFork, Git, |a| {
+            if let Some(id) = a.selected {
+                a.show_worktrees(id);
+            }
+        })
+        .key(Char('w'), ALT),
         Command::new("git.annotate", l("Annotate with Git Blame", "逐行追溯 (Blame)"), Icon::Person, Git, |a| a.viewer.toggle_annotate()).sep(),
         Command::new("git.history", l("Show History for Current File", "查看当前文件的历史"), Icon::History, Git, |a| {
             a.show_history_for_current_file()

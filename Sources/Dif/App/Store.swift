@@ -13,6 +13,8 @@ enum Popup: Equatable {
     case settings
     /// Branches and the commit graph, dropped down from the branch button.
     case gitGraph
+    /// The repository's work trees, and what may be done to each (⌃⌘W).
+    case worktrees
     /// A question or notice (`AppStore.dialog`).
     case dialog
 }
@@ -58,6 +60,9 @@ final class AppStore {
     var mavenShown = false
     var mavenWidth: CGFloat = 400
     let gitGraph = GitGraphModel()
+    /// The Worktrees window (⌃⌘W): git's list of the repository's work trees, kept while the window is closed so
+    /// that reopening it shows what it had at once.
+    let worktrees = WorktreesModel()
     /// Waits for the keys of a command's new shortcut in the keymap (#74).
     let shortcutRecorder = ShortcutRecorder()
     /// Where each project's branch sits in the sidebar, in window coordinates: ⌥⌘B opens the graph under it.
