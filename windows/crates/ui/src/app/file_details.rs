@@ -308,6 +308,26 @@ fn commit_dates(root: &Path) -> HashMap<String, SystemTime> {
     dates
 }
 
+/// How many of the details fit beside a name that keeps `name_room` of the row: 2 for the size, the write time and the
+/// commit's date; 1 for the size and the write time; 0 for the size alone. `available` is what the row has, left of the
+/// change's mark.
+///
+/// A file with no commit has one date, and it is the one that matters — a build's long jar name is exactly that case, so
+/// the name gives way and the write time stays.
+pub fn columns_fitting(available: f32, date: f32, gap: f32, size: f32, name_room: f32, has_commit: bool) -> u8 {
+    if !has_commit {
+        return if available >= size + date + gap + name_room.min(20.0) { 1 } else { 0 };
+    }
+    let spare = available - size - name_room;
+    if spare >= 2.0 * (date + gap) {
+        2
+    } else if spare >= date + gap {
+        1
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,4 +571,19 @@ mod tests {
             !p.jobs.busy()
         });
     }
+    /// The jar a build leaves behind has a long name; the columns beside it are what the details are for, so the name is
+    /// cut before they go.
+    #[test]
+    fn a_long_name_keeps_the_write_time() {
+        let (date, gap, size, name_room) = (74.0, 7.0, 44.0, 70.0);
+        assert_eq!(columns_fitting(470.0, date, gap, size, name_room, true), 2, "room for the name, the size and both dates");
+        assert_eq!(columns_fitting(250.0, date, gap, size, name_room, true), 1, "the write time stays, the commit's date goes");
+        assert_eq!(columns_fitting(120.0, date, gap, size, name_room, true), 0, "too narrow even for that");
+        // A file git ignores has one date, and it is the one that matters: the name is cut instead.
+        assert_eq!(columns_fitting(250.0, date, gap, size, name_room, false), 1);
+        assert_eq!(columns_fitting(200.0, date, gap, size, name_room, false), 1, "a list 230 wide still says when the jar was written");
+        assert_eq!(columns_fitting(100.0, date, gap, size, name_room, false), 0, "nothing fits in that");
+    }
+
 }
+

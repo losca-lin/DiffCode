@@ -580,15 +580,21 @@ fn path_bar(ui: &mut Ui, rect: Rect, rows: &[TreeRow], top: usize, root: &str, o
 
 /// A file's size, last change and last commit, right-aligned beside its name: as many of the three as there is room for
 /// right of `name_end`, where the whole name ends, and always the size. Returns where the rest of the row has to stop.
-fn draw_details(ui: &mut Ui, detail: &TreeDetail, rect: Rect, name_end: f32, right: f32) -> f32 {
+/// The size and the write time, at the right, and the commit's date when there is room for it too. `from` is where the
+/// name begins and `letter` the mark of a change beside it: a name too long for the room they leave is cut in the middle,
+/// rather than taking the columns with it — they are what the details are for, and a build's long jar name is exactly the
+/// case (`linksight-ws-webservice-1.0.0-SNAPSHOT.jar`).
+fn draw_details(ui: &mut Ui, detail: &TreeDetail, rect: Rect, from: f32, right: f32, letter: f32) -> f32 {
     let t = ui.theme;
     let (font, gap) = (t.font(10.5), t.s(7.0));
     let date = ui.text_width("0000/00/00 00:00", font).ceil();
     let size = file_details::size_text(detail.size);
     let size_w = ui.text_width(&size, font).ceil();
-    let room = right - name_end - size_w;
+    // What the name always keeps: without it the row does not say which file it is.
+    let name_room = t.s(70.0);
+    let columns = file_details::columns_fitting(right - from - letter, date, gap, size_w, name_room, detail.committed.is_some());
     let mut x = right;
-    if room >= 2.0 * (date + gap) {
+    if columns == 2 {
         x -= date;
         // A file without a commit keeps the column empty, so its last change is not taken for one.
         if let Some(committed) = detail.committed {
@@ -597,7 +603,7 @@ fn draw_details(ui: &mut Ui, detail: &TreeDetail, rect: Rect, name_end: f32, rig
         }
         x -= gap;
     }
-    if room >= date + gap {
+    if columns >= 1 {
         x -= date;
         ui.label_with(Rect::new(x, rect.y, date, rect.h), &file_details::date_text(detail.modified), font, t.text3, Align::Right, Overflow::Clip);
         x -= gap;
@@ -662,9 +668,9 @@ fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_fro
     let font = t.font_w(12.5, Weight::Regular);
     let whole_name = components::fuzzy_width(ui, &row.name, &row.positions, row.path.len() - row.name.len(), font);
     let mut end = right;
+    let letter = if row.change.is_some() { slot + t.s(4.0) } else { 0.0 };
     if let Some(detail) = &row.detail {
-        let letter = if row.change.is_some() { slot + t.s(4.0) } else { 0.0 };
-        end = draw_details(ui, detail, rect, name_x + whole_name + letter + t.s(5.0), right);
+        end = draw_details(ui, detail, rect, name_x, right, letter);
     }
     if let Some(change) = &row.change {
         let font = t.font_w(10.5, Weight::Bold);
