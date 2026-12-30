@@ -196,6 +196,15 @@ extension Git {
         _ = try await run(args, in: dir, environment: ["GIT_EDITOR": "true", "GIT_MERGE_AUTOEDIT": "no"])
     }
 
+    /// How git's settings have a pull into `branch` join the two sides once both have commits; nil when they say nothing.
+    static func configuredPull(into branch: String, in dir: URL) async -> PullMode? {
+        for key in ["branch.\(branch).rebase", "pull.rebase"] {
+            let value = ((try? await runString(["config", "--get", key], in: dir)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return ["false", "no", "off", "0"].contains(value.lowercased()) ? .merge : .rebase }
+        }
+        return nil
+    }
+
     /// Where a branch's upstream is fetched from: its remote ("." for this repository) and the branch there
     /// ("refs/heads/x"), when both are plain enough to hand to `git fetch` as they are.
     static func fetchSource(of branch: String, in dir: URL) async -> (remote: String, merge: String)? {

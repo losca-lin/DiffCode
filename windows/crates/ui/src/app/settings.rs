@@ -9,6 +9,7 @@ use crate::ai_api::{Endpoint, KeyPlace};
 use crate::core::ai::{self, MessageFormat};
 use crate::core::external_editor::{self, ExternalEditor, KeptEditors};
 use crate::core::lang::l;
+use crate::core::line_mark::LineMark;
 use crate::layout::{Preset, SizeKey, Sizes};
 use crate::markdown::MarkdownMode;
 use crate::pane_tree::PaneTree;
@@ -492,6 +493,8 @@ pub struct Settings {
     /// The tests and the images of a list of files under headers of their own (`FilesApart`). Saved as "testsApart": it was
     /// for the tests alone at first.
     pub files_apart: bool,
+    /// Untracked files are listed among the changes instead of under a header of their own (#222).
+    pub new_files_among: bool,
     /// What is typed over a list of files is a regular expression (#213).
     pub filters_by_pattern: bool,
     /// The features pointed out already, or in use without that (`FeatureTip`).
@@ -539,6 +542,8 @@ pub struct Settings {
     pub project_folders: BTreeMap<String, String>,
     /// The files the user marked (#221), as paths in the repository, by the project's folder (`project_tree::key`).
     pub file_marks: BTreeMap<String, BTreeSet<String>>,
+    /// The lines of files the user marked (#221), by the project's key and the file's path, from the top of each file down.
+    pub line_marks: BTreeMap<String, BTreeMap<String, Vec<LineMark>>>,
     /// The Git graph dropdown over the whole window (its Maximize button).
     pub git_graph_maximized: bool,
     /// The Git graph shows its branch list, on its left (#165).
@@ -566,6 +571,8 @@ pub struct Settings {
     pub confirm_commit_push: bool,
     /// The commit button pushes after the commit, and says so (#121): the way last picked in its menu.
     pub commit_then_push: bool,
+    /// What git's settings said about pulls ("none", "merge", "rebase") when the other way was picked last (`pull_way`).
+    pub pulls_otherwise: Vec<String>,
     /// The proxy git uses for remotes over HTTPS and SSH, such as http://127.0.0.1:7890 (#66); None: git's own settings.
     pub network_proxy: Option<String>,
     /// The command new terminals in this computer's folders run, such as Git Bash (#92); None: the usual shell.
@@ -774,6 +781,7 @@ impl Default for Settings {
             ignore_whitespace: false,
             grouping: crate::app::change_tree::Grouping::Directory,
             files_apart: false,
+            new_files_among: false,
             filters_by_pattern: false,
             seen_tips: Vec::new(),
             layout: Preset::Standard,
@@ -798,6 +806,7 @@ impl Default for Settings {
             project_names: BTreeMap::new(),
             project_folders: BTreeMap::new(),
             file_marks: BTreeMap::new(),
+            line_marks: BTreeMap::new(),
             git_graph_maximized: false,
             git_graph_branches: true,
             git_graph_branches_width: None,
@@ -811,6 +820,7 @@ impl Default for Settings {
             use_staging_area: false,
             confirm_commit_push: true,
             commit_then_push: false,
+            pulls_otherwise: Vec::new(),
             network_proxy: None,
             terminal_shell: None,
             tree_open_app: None,
@@ -894,6 +904,21 @@ fn decode_favorite_key(text: &str) -> Option<String> {
     String::from_utf8(bytes?).ok()
 }
 
+/// "<line>.<path>.<text>.<before>.<after>", the texts as `encode_favorite_key` writes them.
+fn encode_line_mark(path: &str, mark: &LineMark) -> String {
+    let texts = [path, &mark.text, &mark.before, &mark.after].map(encode_favorite_key);
+    format!("{}.{}", mark.line, texts.join("."))
+}
+
+fn decode_line_mark(value: &str) -> Option<(String, LineMark)> {
+    let mut parts = value.split('.');
+    let line = parts.next()?.parse().ok()?;
+    let mut text = || decode_favorite_key(parts.next()?);
+    let path = text().filter(|p| !p.is_empty())?;
+    let mark = LineMark { line, text: text()?, before: text()?, after: text()? };
+    parts.next().is_none().then_some((path, mark))
+}
+
 impl Settings {
     /// Reads the settings in `file`; missing or unreadable values keep their defaults.
     pub fn load(file: &Path) -> Settings {
@@ -912,6 +937,7 @@ impl Settings {
                 "removed" => s.removed.push(PathBuf::from(v)),
                 "inactive" => s.inactive.push(PathBuf::from(v)),
                 "seenTip" => s.seen_tips.push(v.to_string()),
+                "pullOtherwise" => s.pulls_otherwise.push(v.to_string()),
                 "recentAction" => s.recent_actions.push(v.to_string()),
                 "terminalTabsSaved" => {
                     s.terminal_tabs.get_or_insert_with(Vec::new);
@@ -968,6 +994,11 @@ impl Settings {
                 _ if k.starts_with("mark.") => {
                     if let (Some(project), Some(path)) = (decode_favorite_key(&k[5..]), decode_favorite_key(v).filter(|p| !p.is_empty())) {
                         s.file_marks.entry(project).or_default().insert(path);
+                    }
+                }
+                _ if k.starts_with("lineMark.") => {
+                    if let Some((project, (path, mark))) = decode_favorite_key(&k[9..]).zip(decode_line_mark(v)) {
+                        s.line_marks.entry(project).or_default().entry(path).or_default().push(mark);
                     }
                 }
                 _ if k.starts_with("groupName.") => {
@@ -1034,6 +1065,7 @@ impl Settings {
             None => crate::app::change_tree::Grouping::Directory,
         };
         s.files_apart = b("testsApart").unwrap_or(false);
+        s.new_files_among = b("newFilesAmong").unwrap_or(false);
         s.filters_by_pattern = b("filtersByPattern").unwrap_or(false);
         for key in SizeKey::ALL {
             if let Some(v) = f(key.name()) {
@@ -1208,6 +1240,7 @@ impl Settings {
             crate::app::change_tree::Grouping::Directory => "directory",
         }.to_string());
         put("testsApart", self.files_apart.to_string());
+        put("newFilesAmong", self.new_files_among.to_string());
         put("filtersByPattern", self.filters_by_pattern.to_string());
         put("layout", self.layout.key().to_string());
         for key in SizeKey::ALL {
@@ -1258,6 +1291,11 @@ impl Settings {
         for (project, paths) in &self.file_marks {
             for path in paths {
                 put(&format!("mark.{}", encode_favorite_key(project)), encode_favorite_key(path));
+            }
+        }
+        for (project, files) in &self.line_marks {
+            for (path, mark) in files.iter().flat_map(|(path, marks)| marks.iter().map(move |mark| (path, mark))) {
+                put(&format!("lineMark.{}", encode_favorite_key(project)), encode_line_mark(path, mark));
             }
         }
         for (group, name) in &self.group_names {
@@ -1383,6 +1421,9 @@ impl Settings {
         }
         put("authorAvatars", self.author_avatars.key().into());
         put("branchDoubleClick", self.branch_double_click.key().into());
+        for kind in &self.pulls_otherwise {
+            put("pullOtherwise", kind.clone());
+        }
         for tip in &self.seen_tips {
             put("seenTip", tip.clone());
         }

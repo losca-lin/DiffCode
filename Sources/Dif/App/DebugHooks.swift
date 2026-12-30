@@ -1264,6 +1264,8 @@ enum DebugHooks {
             }
         case "goto": store.present(.goToLine)
         case "outline": store.present(.outline)
+        case "marks": store.present(.marks)
+        case "markline": if let line = Int(argument) { store.toggleLineMark(line - 1) }
         case "key": postKey(argument, window: store.window)
         case "shift2":
             // Two quick taps of Shift, as the hardware would report them.

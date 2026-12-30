@@ -235,7 +235,7 @@ impl App {
         };
         let mut items = vec![MenuItem::new(title, move |app| app.set_marked(!marked, &files))];
         if let Some((id, all)) = all {
-            items.push(MenuItem::new(lf!("Unflag All {all} Files of This Project", "取消这个项目的全部标记（{all} 个）"), move |app| app.clear_marks(id)));
+            items.push(MenuItem::new(lf!("Unflag All {all} Files of This Project", "取消这个项目的全部文件标记（{all} 个）"), move |app| app.clear_marks(id)));
         }
         items
     }
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(titles(&app, &["readme.md", "docs/guide.md"]), [l("Flag 2 Files", "标记 2 个文件")], "until all of them are");
         mark(&mut app, true, 1, &["docs/guide.md"]);
         assert_eq!(titles(&app, &["readme.md", "docs/guide.md"]), [l("Unflag 2 Files", "取消标记 2 个文件")]);
-        assert_eq!(titles(&app, &["readme.md"]), [l("Unflag", "取消标记"), l("Unflag All 2 Files of This Project", "取消这个项目的全部标记（2 个）")]);
+        assert_eq!(titles(&app, &["readme.md"]), [l("Unflag", "取消标记"), l("Unflag All 2 Files of This Project", "取消这个项目的全部文件标记（2 个）")]);
         // Both halves of a file in the staging-area mode are one file.
         let halves = vec![(1, vec![changes()[5].clone(), changes()[5].clone()])];
         assert_eq!(app.mark_items_of(&halves)[0].title, l("Unflag", "取消标记"));

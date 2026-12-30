@@ -288,6 +288,10 @@ fn row_menu(app: &mut App, folder: &Path, row: &ChangeRow) -> Vec<MenuItem> {
     let (f, g) = (folder.to_path_buf(), folder.to_path_buf());
     items.push(MenuItem::new(l("Collapse All", "全部折叠"), move |app| app.fold_or_open_in_group(&f, FoldAll::Fold)));
     items.push(MenuItem::new(l("Expand All", "全部展开"), move |app| app.expand_all_in_group(&g)));
+    if let Some(item) = split(&row.id).and_then(|(_, own)| own).and_then(|own| app.new_files_item(own)) {
+        items.push(MenuItem::separator());
+        items.push(item);
+    }
     if let (RowKind::Repository { .. }, Some(id)) = (&row.kind, project) {
         items.push(MenuItem::separator());
         items.push(MenuItem::new(l("Show in Its Own List", "在它自己的列表中查看"), move |app| app.select(id)));

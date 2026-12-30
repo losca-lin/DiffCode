@@ -138,7 +138,7 @@ extension AppStore {
         // One project's, and only where the item above leaves some.
         guard marked, files.count == 1, let project = files.first?.project, project.marks.count > count else { return }
         let all = project.marks.count
-        menu.addItem(ClosureMenuItem(L("Unflag All \(all) Files of This Project", "取消这个项目的全部标记（\(all) 个）")) { [weak self] in self?.clearMarks(in: project) })
+        menu.addItem(ClosureMenuItem(L("Unflag All \(all) Files of This Project", "取消这个项目的全部文件标记（\(all) 个）")) { [weak self] in self?.clearMarks(in: project) })
     }
 
     func addMarkItems(to menu: NSMenu, _ paths: [String], in project: Project) { addMarkItems(to: menu, [(project, paths)]) }

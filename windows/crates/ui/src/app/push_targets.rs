@@ -7,6 +7,7 @@ use super::branch_actions::{commit_items, is_cancelled};
 use super::dialog::{DialogOption, DialogRequest, DialogStyle, DialogTarget};
 use super::project::ProjectId;
 use super::push_review::{pushed_files, PushedCommits};
+use super::pull_ways::AfterPull;
 use super::search::QuickOpenMode;
 use super::App;
 use crate::core::git::{Commit, FileChange};
@@ -117,7 +118,7 @@ impl App {
                     return;
                 }
                 if !plan.incoming.is_empty() {
-                    app.offer_to_pull_first(&plan.incoming, &local, is_head, target, id);
+                    app.offer_to_pull_first(&plan.incoming, !plan.commits.is_empty(), &local, is_head, target, id);
                     return;
                 }
                 let name = target.name();
@@ -155,7 +156,7 @@ impl App {
 
     /// The remote's branch has commits the local one lacks, so git would turn the push away. There is no force here: that
     /// is offered only for the branch it follows.
-    fn offer_to_pull_first(&mut self, incoming: &[Commit], local: &str, is_head: bool, target: RemoteBranch, id: ProjectId) {
+    fn offer_to_pull_first(&mut self, incoming: &[Commit], has_own: bool, local: &str, is_head: bool, target: RemoteBranch, id: ProjectId) {
         let name = target.name();
         let message = if is_head {
             lf!(
@@ -172,6 +173,10 @@ impl App {
         let mut request = DialogRequest::new(DialogStyle::Caution, Icon::Branch, title, if is_head { l("Pull", "拉取") } else { l("OK", "好") }).message(message);
         request.target = Some(App::push_target(&name, local, id));
         (request.items, request.hidden_count) = commit_items(incoming, 5, Icon::Circle);
+        // Commits to push too: they follow by themselves (#223). Without, the branch only moves forward.
+        if is_head && has_own {
+            return self.ask_how_to_pull(request, local.to_string(), Some(target), name, false, AfterPull::Push, id);
+        }
         self.ask(if is_head {
             request.confirm(move |app| app.pull_project_from(id, PullMode::Configured, false, Some(target)))
         } else {
@@ -180,6 +185,11 @@ impl App {
     }
 
     fn perform_push_to(&mut self, local: String, target: RemoteBranch, set_upstream: bool, is_head: bool, id: ProjectId) {
+        self.send_push_to(local, target, set_upstream, is_head, false, id);
+    }
+
+    /// `pulled`: it follows a pull, which the message says too.
+    pub(super) fn send_push_to(&mut self, local: String, target: RemoteBranch, set_upstream: bool, is_head: bool, pulled: bool, id: ProjectId) {
         let (branch, to) = (local.clone(), target.clone());
         self.run_activity(
             lf!("Pushing {local}…", "正在推送 {local}…"),
@@ -194,11 +204,12 @@ impl App {
                 let name = target.name();
                 let e = match result {
                     Ok(()) => {
-                        app.show_toast(if set_upstream {
+                        let done = if set_upstream {
                             lf!("Pushed {local} to {name}, which it follows now", "已把 {local} 推送到 {name}，以后跟踪它")
                         } else {
                             lf!("Pushed {local} to {name}", "已把 {local} 推送到 {name}")
-                        });
+                        };
+                        app.show_toast(if pulled { l("Pulled · ", "已拉取 · ") + &done } else { done });
                         return;
                     }
                     Err(e) if is_cancelled(&e) => return,
@@ -214,12 +225,8 @@ impl App {
                     );
                     app.show_failure(failed, &e, Some(note));
                 } else {
-                    let title = lf!("Push rejected: {name} has commits you don't have", "推送被拒绝：{name} 有你本地没有的提交");
-                    let mut request = DialogRequest::new(DialogStyle::Caution, Icon::ArrowDownload, title, l("Pull", "拉取"))
-                        .message(l("Pull them first, then push again.", "请先拉取，再推送。"))
-                        .confirm(move |app| app.pull_project_from(id, PullMode::Configured, false, Some(target)));
-                    request.output = Some(e.message());
-                    app.ask(request);
+                    let then = if set_upstream { AfterPull::PushAndFollow } else { AfterPull::Push };
+                    app.ask_how_to_pull(App::rejected_push(&name, e.message()), local, Some(target), name, false, then, id);
                 }
             },
         );
@@ -412,9 +419,44 @@ mod tests {
                 git(&self.root, &["clone", "-q", "origin.git", "other"]);
                 identify(&other);
             }
+            git(&other, &["fetch", "-q"]);
             git(&other, &["switch", "-q", branch]);
+            git(&other, &["merge", "-q", "--ff-only", &format!("origin/{branch}")]);
             commit(&other, file, subject);
             git(&other, &["push", "-q", "origin", branch]);
+        }
+
+        /// `theirs` is on the remote's main and `mine` here; both are known here unless `fetched` is false (#223).
+        fn part(&mut self, theirs: &str, mine: &str, file: &str, fetched: bool) {
+            self.commit_elsewhere("theirs.txt", theirs, "main");
+            if fetched {
+                git(&self.shop, &["fetch", "-q"]);
+            }
+            commit(&self.shop, file, mine);
+            self.read();
+            (self.app.toast, self.app.dialog) = (None, None);
+        }
+
+        /// Merge or rebase, for a pull.
+        fn asked_how(&mut self) {
+            self.wait("how to pull", |a| a.dialog.as_ref().is_some_and(|d| !d.choices.is_empty()) && a.projects[0].activity.is_none());
+        }
+
+        fn answer(&mut self, way: PullMode) {
+            self.app.dialog.as_mut().unwrap().choice = usize::from(way == PullMode::Rebase);
+            self.app.answer_dialog(true);
+        }
+
+        fn toast(&self) -> String {
+            self.app.toast.as_ref().unwrap().text.clone()
+        }
+
+        fn there(&self, branch: &str) -> String {
+            git(&self.root.join("origin.git"), &["rev-parse", branch])
+        }
+
+        fn pushed(&self) -> Vec<String> {
+            git(&self.root.join("origin.git"), &["log", "--topo-order", "--format=%s", "main"]).lines().map(str::to_string).collect()
         }
 
         /// The other remote, by a path from the clone: Windows' `\\?\C:\…` for the whole path is no address to git.
@@ -624,11 +666,204 @@ mod tests {
         s.asked("origin/release");
         assert_eq!(s.items(), ["Theirs"]);
         assert!(s.app.dialog.as_ref().unwrap().alternate_title.is_none(), "no force push here");
+        assert_eq!(s.app.dialog.as_ref().unwrap().confirm_title, l("Pull and Push", "拉取并推送"));
         s.app.answer_dialog(true);
         s.told("origin/release");
         assert!(s.shop.join("theirs.txt").exists());
-        assert_eq!(s.app.toast.as_ref().unwrap().text, l("Pulled 1 commit from origin/release", "已从 origin/release 拉取 1 个提交"));
+        assert_eq!(s.toast(), l("Pulled · Pushed main to origin/release", "已拉取 · 已把 main 推送到 origin/release"));
+        assert_eq!(s.there("release"), git(&s.shop, &["rev-parse", "HEAD"]));
         assert_eq!(s.upstream(), "origin/main");
+
+        // Nothing of its own to push there: a plain pull, which only moves the branch forward.
+        s.commit_elsewhere("more.txt", "More", "release");
+        git(&s.shop, &["fetch", "-q"]);
+        (s.app.toast, s.app.dialog) = (None, None);
+        s.app.push_to("main".into(), RemoteBranch::new("origin", "release"), 1);
+        s.asked("origin/release");
+        let dialog = s.app.dialog.as_ref().unwrap();
+        assert!(dialog.choices.is_empty() && dialog.confirm_title == l("Pull", "拉取"));
+        s.app.answer_dialog(true);
+        s.told("origin/release");
+        assert_eq!(s.toast(), l("Pulled 1 commit from origin/release", "已从 origin/release 拉取 1 个提交"));
+    }
+
+    // MARK: Both sides have commits (#223)
+
+    #[test]
+    fn a_push_onto_new_commits_pulls_the_way_picked_and_goes_on() {
+        let mut s = shop();
+        s.part("Theirs", "Mine", "mine.txt", true);
+        s.app.push_project(1);
+        s.asked_how();
+        assert_eq!(s.items(), ["Theirs"]);
+        let dialog = s.app.dialog.as_ref().unwrap();
+        assert_eq!(dialog.confirm_title, l("Pull and Push", "拉取并推送"));
+        assert_eq!(dialog.choices.iter().map(|c| c.title.clone()).collect::<Vec<_>>(), [l("Merge", "合并"), l("Rebase", "变基")]);
+        assert_eq!(dialog.choice, 0, "git's own way");
+        s.answer(PullMode::Rebase);
+        s.told("origin/main");
+        assert_eq!(s.toast(), l("Pulled · Pushed 1 commit to origin/main", "已拉取 · 已推送 1 个提交到 origin/main"));
+        assert_eq!(s.pushed(), ["Mine", "Theirs", "Start"]);
+        assert_eq!(s.there("main"), git(&s.shop, &["rev-parse", "HEAD"]));
+        assert_eq!(Settings::load(&s.root.join("settings.ini")).pulls_otherwise, ["none"], "kept");
+
+        s.part("Theirs 2", "Mine 2", "mine.txt", true);
+        s.app.push_project(1);
+        s.asked_how();
+        assert_eq!(s.app.dialog.as_ref().unwrap().choice, 1, "as the last time");
+        s.answer(PullMode::Merge);
+        s.told("origin/main");
+        assert_eq!(s.toast(), l("Pulled · Pushed 2 commits to origin/main", "已拉取 · 已推送 2 个提交到 origin/main"));
+        assert_eq!(git(&s.root.join("origin.git"), &["rev-list", "--merges", "--count", "main"]), "1");
+        assert!(s.app.settings.pulls_otherwise.is_empty());
+    }
+
+    /// Someone switched branches in a terminal while the question stood there.
+    #[test]
+    fn nothing_is_pulled_into_another_branch_than_the_one_asked_about() {
+        let mut s = shop();
+        s.part("Theirs", "Mine", "mine.txt", true);
+        for elsewhere in [false, true] {
+            if elsewhere {
+                s.app.push_to("main".into(), RemoteBranch::new("origin", "main"), 1);
+            } else {
+                s.app.push_project(1);
+            }
+            s.asked_how();
+            git(&s.shop, &["switch", "-q", "-C", "topic", "--track", "origin/release"]);
+            s.read();
+            let head = git(&s.shop, &["rev-parse", "HEAD"]);
+            s.app.toast = None;
+            s.answer(PullMode::Rebase);
+            assert_eq!(s.toast(), l("main is no longer checked out · nothing was pulled", "已经不在 main 分支上 · 没有拉取"));
+            assert!(s.app.projects[0].activity.is_none());
+            assert_eq!(git(&s.shop, &["rev-parse", "HEAD"]), head);
+            git(&s.shop, &["switch", "-q", "main"]);
+            s.read();
+        }
+    }
+
+    #[test]
+    fn a_pull_that_stops_at_conflicts_pushes_nothing() {
+        let mut s = shop();
+        s.part("Theirs", "Mine", "theirs.txt", true);
+        let there = s.there("main");
+        for (way, command) in [(PullMode::Merge, "merge"), (PullMode::Rebase, "rebase")] {
+            s.app.dialog = None;
+            s.app.push_project(1);
+            s.asked_how();
+            s.answer(way);
+            s.wait("stopped", |a| a.dialog.is_some() && a.projects[0].activity.is_none());
+            let dialog = s.app.dialog.as_ref().unwrap();
+            assert_eq!(dialog.title, l("The pull stopped at conflicts", "拉取在冲突处停下了"));
+            assert!(dialog.message.contains(&l("Nothing was pushed yet", "还没有推送")), "{}", dialog.message);
+            assert_eq!(s.there("main"), there);
+            git(&s.shop, &[command, "--abort"]);
+            s.read();
+        }
+    }
+
+    #[test]
+    fn a_push_turned_away_goes_on_after_the_pull() {
+        let mut s = shop();
+        // Not fetched: the push finds out.
+        s.part("Theirs", "Mine", "mine.txt", false);
+        s.app.push_project(1);
+        s.asked("origin/main");
+        assert!(s.app.dialog.as_ref().unwrap().choices.is_empty());
+        s.app.answer_dialog(true);
+        s.asked_how();
+        assert!(s.app.dialog.as_ref().unwrap().output.is_some());
+        s.answer(PullMode::Rebase);
+        s.told("origin/main");
+        assert_eq!(s.pushed(), ["Mine", "Theirs", "Start"]);
+
+        // To a new branch's name that someone took meanwhile, and which this one was to follow.
+        commit(&s.shop, "mine.txt", "Mine 2");
+        git(&s.root.join("other"), &["push", "-q", "origin", "HEAD:refs/heads/topic"]);
+        s.commit_elsewhere("else.txt", "Else", "topic");
+        (s.app.toast, s.app.dialog) = (None, None);
+        s.app.push_to("main".into(), RemoteBranch::new("origin", "topic"), 1);
+        s.asked("origin/topic");
+        s.app.dialog.as_mut().unwrap().option.as_mut().unwrap().is_on = true;
+        s.app.answer_dialog(true);
+        s.asked_how();
+        assert_eq!(s.app.dialog.as_ref().unwrap().choice, 1);
+        s.app.answer_dialog(true);
+        s.told("origin/topic");
+        assert_eq!(s.there("topic"), git(&s.shop, &["rev-parse", "HEAD"]));
+        assert_eq!(s.upstream(), "origin/topic");
+    }
+
+    #[test]
+    fn local_changes_in_the_way_are_asked_about_and_the_push_goes_on() {
+        let mut s = shop();
+        s.part("Theirs", "Mine", "mine.txt", true);
+        std::fs::write(s.shop.join("a.txt"), "changed here\n").unwrap();
+        s.read();
+        s.app.push_project(1);
+        s.asked_how();
+        s.answer(PullMode::Rebase);
+        s.wait("in the way", |a| a.dialog.as_ref().is_some_and(|d| d.output.is_some()) && a.projects[0].activity.is_none());
+        s.app.answer_dialog(true);
+        s.told("origin/main");
+        assert_eq!(s.pushed(), ["Mine", "Theirs", "Start"]);
+        assert_eq!(git(&s.shop, &["diff", "--name-only"]), "a.txt");
+    }
+
+    #[test]
+    fn a_pull_asks_the_same_and_pushes_nothing() {
+        let mut s = shop();
+        s.part("Theirs", "Mine", "mine.txt", true);
+        for forward_only in [false, true] {
+            if forward_only {
+                git(&s.shop, &["config", "pull.ff", "only"]);
+            }
+            s.app.dialog = None;
+            s.app.pull_project(1, PullMode::Configured, false);
+            s.asked_how();
+            let dialog = s.app.dialog.as_ref().unwrap();
+            assert_eq!((dialog.choices.len(), dialog.confirm_title.clone()), (2, l("Pull", "拉取")));
+        }
+        let there = s.there("main");
+        s.answer(PullMode::Merge);
+        s.told("origin/main");
+        assert_eq!(s.toast(), l("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"));
+        assert_eq!(s.there("main"), there);
+    }
+
+    #[test]
+    fn gits_settings_say_which_way_until_one_is_picked() {
+        let mut s = shop();
+        let read = |s: &Shop| remote::configured_pull("main", &s.shop);
+        git(&s.shop, &["config", "pull.rebase", "false"]);
+        assert_eq!(read(&s), Some(PullMode::Merge));
+        git(&s.shop, &["config", "branch.main.rebase", "merges"]);
+        assert_eq!(read(&s), Some(PullMode::Rebase), "the branch's own first");
+
+        let ways = |s: &Shop| [None, Some(PullMode::Merge), Some(PullMode::Rebase)].map(|c| s.app.settings.pull_way(c));
+        let (merge, rebase) = (PullMode::Merge, PullMode::Rebase);
+        assert_eq!(ways(&s), [merge, merge, rebase]);
+        s.app.settings.keep_pull_way(rebase, Some(merge));
+        assert_eq!(ways(&s), [merge, rebase, rebase], "only where git's settings say the same");
+        s.app.settings.keep_pull_way(rebase, Some(rebase));
+        s.app.settings.keep_pull_way(rebase, Some(merge));
+        assert_eq!(s.app.settings.pulls_otherwise, ["merge"]);
+        s.app.settings.keep_pull_way(merge, Some(merge));
+        assert_eq!(ways(&s), [merge, merge, rebase]);
+
+        // "merges" keeps a merge of one's own, which a plain rebase would flatten.
+        git(&s.shop, &["switch", "-q", "-c", "side"]);
+        commit(&s.shop, "side.txt", "Side");
+        git(&s.shop, &["switch", "-q", "main"]);
+        git(&s.shop, &["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
+        s.part("Theirs", "Mine", "mine.txt", true);
+        s.app.push_project(1);
+        s.asked_how();
+        assert_eq!(s.app.dialog.as_ref().unwrap().choice, 1);
+        s.app.answer_dialog(true);
+        s.told("origin/main");
+        assert_eq!(git(&s.root.join("origin.git"), &["log", "--merges", "--format=%s", "main"]), "Merge side");
     }
 
     #[test]

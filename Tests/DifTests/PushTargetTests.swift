@@ -34,7 +34,10 @@ final class PushTargetTests: XCTestCase {
     }
 
     @discardableResult
-    private func git(_ dir: URL, _ arguments: String...) throws -> String {
+    private func git(_ dir: URL, _ arguments: String...) throws -> String { try git(dir, arguments) }
+
+    @discardableResult
+    private func git(_ dir: URL, _ arguments: [String]) throws -> String {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: Git.executable)
         process.arguments = arguments
@@ -63,7 +66,9 @@ final class PushTargetTests: XCTestCase {
             try git(other, "config", "user.email", "test@example.com")
             try git(other, "config", "commit.gpgsign", "false")
         }
+        try git(other, "fetch", "-q")
         try git(other, "switch", "-q", branch)
+        try git(other, "merge", "-q", "--ff-only", "origin/" + branch)
         try commit(file, subject, in: other)
         try git(other, "push", "-q", "origin", branch)
     }
@@ -221,11 +226,227 @@ final class PushTargetTests: XCTestCase {
         XCTAssertEqual(store.dialog?.items.map(\.title), ["Theirs"])
         XCTAssertNil(store.dialog?.alternateTitle, "no force push here")
         XCTAssertEqual(store.dialog?.target?.title, "origin/release")
+        XCTAssertEqual(store.dialog?.confirmTitle, L("Pull and Push", "拉取并推送"))
+        store.answerDialog(confirmed: true)
+        try await wait("pushed") { store.toast != nil && project.activity == nil }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project.url.appendingPathComponent("theirs.txt").path))
+        XCTAssertEqual(store.toast, L("Pulled · Pushed main to origin/release", "已拉取 · 已把 main 推送到 origin/release"))
+        XCTAssertEqual(try git(origin, "rev-parse", "release"), try git(project.url, "rev-parse", "HEAD"))
+        XCTAssertEqual(try git(project.url, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+
+        // Nothing of its own to push there: a plain pull, which only moves the branch forward.
+        try commitElsewhere("more.txt", "More", on: "release")
+        try git(project.url, "fetch", "-q")
+        (store.toast, store.dialog) = (nil, nil)
+        store.push("main", to: .init(remote: "origin", branch: "release"), in: project)
+        try await wait("told again") { store.dialog != nil }
+        XCTAssertEqual(store.dialog?.choices.count, 0)
+        XCTAssertEqual(store.dialog?.confirmTitle, L("Pull", "拉取"))
         store.answerDialog(confirmed: true)
         try await wait("pulled") { store.toast != nil && project.activity == nil }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: project.url.appendingPathComponent("theirs.txt").path))
         XCTAssertEqual(store.toast, L("Pulled 1 commit from origin/release", "已从 origin/release 拉取 1 个提交"))
-        XCTAssertEqual(try git(project.url, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+    }
+
+    // MARK: Both sides have commits (#223)
+
+    /// Theirs is on the remote's main and `mine` here; both are known here unless `fetched` is false.
+    private func part(_ theirs: String, _ mine: String, in file: String = "mine.txt", fetched: Bool = true) async throws {
+        try commitElsewhere("theirs.txt", theirs, on: "main")
+        if fetched { try git(project.url, "fetch", "-q") }
+        try commit(file, mine, in: project.url)
+        try await read()
+        (store.toast, store.dialog) = (nil, nil)
+    }
+
+    private func subjects(_ dir: URL, _ arguments: String...) throws -> [String] {
+        try git(dir, ["log", "--format=%s", "--topo-order"] + arguments).split(separator: "\n").map(String.init)
+    }
+
+    private func answer(_ way: PullMode) {
+        store.pickDialogChoice(way == .rebase ? 1 : 0)
+        store.answerDialog(confirmed: true)
+    }
+
+    private func keepingPullWays() -> () -> Void {
+        let settings = store.settings, before = settings.pullsOtherwise
+        settings.pullsOtherwise = []
+        return { settings.pullsOtherwise = before; settings.save() }
+    }
+
+    func testAPushOntoNewCommitsPullsTheWayPickedAndGoesOn() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        try await part("Theirs", "Mine")
+        store.push(in: project)
+        try await wait("asked") { store.dialog != nil }
+        XCTAssertEqual(store.dialog?.items.map(\.title), ["Theirs"])
+        XCTAssertEqual(store.dialog?.confirmTitle, L("Pull and Push", "拉取并推送"))
+        XCTAssertEqual(store.dialog?.choices.map(\.title), [L("Merge", "合并"), L("Rebase", "变基")])
+        XCTAssertEqual(store.dialog?.choice, 0, "git's own way")
+        answer(.rebase)
+        try await wait("pushed") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(store.toast, L("Pulled · Pushed 1 commit to origin/main", "已拉取 · 已推送 1 个提交到 origin/main"))
+        XCTAssertEqual(try subjects(origin, "main"), ["Mine", "Theirs", "Start"])
+        XCTAssertEqual(try git(origin, "rev-parse", "main"), try git(project.url, "rev-parse", "HEAD"))
+        XCTAssertEqual(store.settings.pullsOtherwise, ["none"])
+
+        try await part("Theirs 2", "Mine 2")
+        store.push(in: project)
+        try await wait("asked again") { store.dialog != nil }
+        XCTAssertEqual(store.dialog?.choice, 1, "as the last time")
+        answer(.merge)
+        try await wait("pushed again") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(store.toast, L("Pulled · Pushed 2 commits to origin/main", "已拉取 · 已推送 2 个提交到 origin/main"))
+        XCTAssertEqual(try git(origin, "rev-list", "--merges", "--count", "main"), "1")
+        XCTAssertEqual(store.settings.pullsOtherwise, [])
+    }
+
+    /// Someone switched branches in a terminal while the question stood there.
+    func testNothingIsPulledIntoAnotherBranchThanTheOneAskedAbout() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        try await part("Theirs", "Mine")
+        for target in [nil, Git.RemoteBranch(remote: "origin", branch: "main")] {
+            if let target { store.push("main", to: target, in: project) } else { store.push(in: project) }
+            try await wait("asked") { store.dialog?.choices.isEmpty == false }
+            try git(project.url, "switch", "-q", "-C", "topic", "--track", "origin/release")
+            try await read()
+            let head = try git(project.url, "rev-parse", "HEAD")
+            store.toast = nil
+            answer(.rebase)
+            XCTAssertEqual(store.toast, L("main is no longer checked out · nothing was pulled", "已经不在 main 分支上 · 没有拉取"))
+            XCTAssertNil(project.activity)
+            XCTAssertEqual(try git(project.url, "rev-parse", "HEAD"), head)
+            try git(project.url, "switch", "-q", "main")
+            try await read()
+        }
+    }
+
+    func testAPullThatStopsAtConflictsPushesNothing() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        try await part("Theirs", "Mine", in: "theirs.txt")
+        let there = try git(origin, "rev-parse", "main")
+        for way in [PullMode.merge, .rebase] {
+            store.dialog = nil
+            store.push(in: project)
+            try await wait("asked") { store.dialog?.choices.isEmpty == false }
+            answer(way)
+            try await wait("stopped") { store.dialog != nil && project.activity == nil }
+            XCTAssertEqual(store.dialog?.title, L("The pull stopped at conflicts", "拉取在冲突处停下了"))
+            XCTAssertTrue(store.dialog?.message.contains(L("Nothing was pushed yet", "还没有推送")) == true)
+            XCTAssertEqual(try git(origin, "rev-parse", "main"), there)
+            try git(project.url, way == .merge ? "merge" : "rebase", "--abort")
+            try await read()
+        }
+    }
+
+    func testAPushTurnedAwayGoesOnAfterThePull() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        // Not fetched: the push finds out.
+        try await part("Theirs", "Mine", fetched: false)
+        store.push(in: project)
+        try await wait("asked to push") { store.dialog?.confirmTitle == L("Push", "推送") }
+        store.answerDialog(confirmed: true)
+        try await wait("turned away") { store.dialog?.choices.isEmpty == false && project.activity == nil }
+        XCTAssertNotNil(store.dialog?.output)
+        answer(.rebase)
+        try await wait("pushed") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(try subjects(origin, "main"), ["Mine", "Theirs", "Start"])
+
+        // To a new branch's name that someone took meanwhile, and which this one was to follow.
+        try commit("mine.txt", "Mine 2", in: project.url)
+        try git(folder.appendingPathComponent("other"), "push", "-q", "origin", "HEAD:refs/heads/topic")
+        try commitElsewhere("else.txt", "Else", on: "topic")
+        (store.toast, store.dialog) = (nil, nil)
+        store.push("main", to: .init(remote: "origin", branch: "topic"), in: project)
+        try await wait("asked about the branch") { store.dialog?.option != nil }
+        store.toggleDialogOption()
+        store.answerDialog(confirmed: true)
+        try await wait("turned away again") { store.dialog?.choices.isEmpty == false && project.activity == nil }
+        XCTAssertEqual(store.dialog?.choice, 1)
+        store.answerDialog(confirmed: true)
+        try await wait("pushed there") { store.toast?.contains("origin/topic") == true && project.activity == nil }
+        XCTAssertEqual(try git(origin, "rev-parse", "topic"), try git(project.url, "rev-parse", "HEAD"))
+        XCTAssertEqual(try git(project.url, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/topic")
+    }
+
+    func testLocalChangesInTheWayAreAskedAboutAndThePushGoesOn() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        try await part("Theirs", "Mine")
+        try Data("changed here\n".utf8).write(to: project.url.appendingPathComponent("a.txt"))
+        try await read()
+        store.push(in: project)
+        try await wait("asked") { store.dialog?.choices.isEmpty == false }
+        answer(.rebase)
+        try await wait("in the way") { store.dialog?.output != nil && project.activity == nil }
+        store.answerDialog(confirmed: true)
+        try await wait("pushed") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(try subjects(origin, "main"), ["Mine", "Theirs", "Start"])
+        XCTAssertEqual(try git(project.url, "diff", "--name-only"), "a.txt")
+    }
+
+    func testAPullAsksTheSameAndPushesNothing() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        try await part("Theirs", "Mine")
+        for fastForwardOnly in [false, true] {
+            if fastForwardOnly { try git(project.url, "config", "pull.ff", "only") }
+            store.dialog = nil
+            store.pull(in: project)
+            try await wait("asked") { store.dialog != nil && project.activity == nil }
+            XCTAssertEqual(store.dialog?.choices.count, 2)
+            XCTAssertEqual(store.dialog?.confirmTitle, L("Pull", "拉取"))
+        }
+        let there = try git(origin, "rev-parse", "main")
+        answer(.merge)
+        try await wait("pulled") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(store.toast, L("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"))
+        XCTAssertEqual(try git(origin, "rev-parse", "main"), there)
+    }
+
+    func testGitsSettingsSayWhichWayUntilOneIsPicked() async throws {
+        let restore = keepingPullWays()
+        defer { restore() }
+        let settings = store.settings
+        func read() async -> PullMode? { await Git.configuredPull(into: "main", in: project.url) }
+        var configured = await read()
+        XCTAssertNil(configured)
+        try git(project.url, "config", "pull.rebase", "false")
+        configured = await read()
+        XCTAssertEqual(configured, .merge)
+        try git(project.url, "config", "branch.main.rebase", "merges")
+        configured = await read()
+        XCTAssertEqual(configured, .rebase, "the branch's own first")
+
+        func ways() -> [PullMode] { [nil, .merge, .rebase].map { settings.pullWay(configured: $0) } }
+        XCTAssertEqual(ways(), [.merge, .merge, .rebase])
+        settings.keepPullWay(.rebase, configured: .merge)
+        XCTAssertEqual(ways(), [.merge, .rebase, .rebase], "only where git's settings say the same")
+        settings.keepPullWay(.rebase, configured: .rebase)
+        settings.keepPullWay(.rebase, configured: .merge)
+        XCTAssertEqual(settings.pullsOtherwise, ["merge"])
+        settings.keepPullWay(.merge, configured: .merge)
+        XCTAssertEqual(ways(), [.merge, .merge, .rebase])
+
+        let defaults = ownDefaults(), kept = Settings(defaults: defaults)
+        kept.keepPullWay(.rebase, configured: nil)
+        XCTAssertEqual(Settings(defaults: defaults).pullsOtherwise, ["none"], "and after a restart")
+
+        // "merges" keeps a merge of one's own, which a plain rebase would flatten.
+        try git(project.url, "switch", "-q", "-c", "side")
+        try commit("side.txt", "Side", in: project.url)
+        try git(project.url, "switch", "-q", "main")
+        try git(project.url, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+        try await part("Theirs", "Mine")
+        store.push(in: project)
+        try await wait("asked") { store.dialog != nil }
+        XCTAssertEqual(store.dialog?.choice, 1)
+        store.answerDialog(confirmed: true)
+        try await wait("pushed") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(try git(origin, "log", "--merges", "--format=%s", "main"), "Merge side")
     }
 
     func testPullAsksWhereFromAndCanPullAnotherBranch() async throws {

@@ -190,6 +190,8 @@ final class Settings {
     /// The tests and the images of a list of files under headers of their own (`FilesApart`). Saved as "testsApart": it was
     /// for the tests alone at first.
     var filesApart: Bool
+    /// Untracked files are listed among the changes instead of under a header of their own (#222).
+    var newFilesAmong: Bool
     /// The features pointed out already, or in use without that (`FeatureTip`).
     var seenTips: Set<String>
     var sidebarWidth: Double
@@ -282,6 +284,8 @@ final class Settings {
     var confirmCommitPush: Bool
     /// The commit button pushes after the commit, and says so (#121): the way last picked in its menu.
     var commitThenPush: Bool
+    /// What git's settings said about pulls ("none", "merge", "rebase") when the other way was picked last (`pullWay`).
+    var pullsOtherwise: [String]
     /// The code view's scroll bar drawn wide and strong, as VS Code draws it, so it is easy to find and to grab.
     var prominentScrollbars: Bool
     /// The file in miniature beside the code (#126).
@@ -334,6 +338,8 @@ final class Settings {
     var projectFolders: [String: String] = [:]
     /// The files the user marked (#221), by the project's key.
     var fileMarks: [String: Set<String>] = [:]
+    /// The lines of files the user marked (#221), by the project's key and the file's path, from the top of each file down.
+    var lineMarks: [String: [String: [LineMark]]] = [:]
     /// How often, in minutes, the remotes of every project are fetched while a window shows (#51); 0 never.
     var autoFetchMinutes: Int
     static let autoFetchChoices = [0, 5, 10, 30, 60]
@@ -383,6 +389,7 @@ final class Settings {
             ?? (flatNow ? .flat : .directory)
         filtersByPattern = defaults.bool(forKey: "filtersByPattern")
         filesApart = defaults.bool(forKey: "testsApart")
+        newFilesAmong = defaults.bool(forKey: "newFilesAmong")
         seenTips = Set(defaults.stringArray(forKey: "seenTips") ?? [])
         let sidebar = defaults.object(forKey: "sidebarWidth") as? Double ?? 240
         sidebarWidth = min(Self.sidebarRange.upperBound, max(Self.sidebarRange.lowerBound, sidebar))
@@ -414,6 +421,7 @@ final class Settings {
         useStagingArea = defaults.bool(forKey: "useStagingArea")
         confirmCommitPush = defaults.object(forKey: "confirmCommitPush") as? Bool ?? true
         commitThenPush = defaults.bool(forKey: "commitThenPush")
+        pullsOtherwise = defaults.stringArray(forKey: "pullsOtherwise") ?? []
         prominentScrollbars = defaults.bool(forKey: "prominentScrollbars")
         showMinimap = defaults.bool(forKey: "showMinimap")
         let autoFetch = defaults.object(forKey: "autoFetchMinutes") as? Int ?? 10
@@ -457,6 +465,9 @@ final class Settings {
         globalScripts = (defaults.array(forKey: "globalScripts") as? [[String: String]] ?? []).compactMap(ProjectScript.init(plist:))
         projectNames = (defaults.dictionary(forKey: "projectNames") as? [String: String] ?? [:]).filter { !$0.value.isEmpty }
         projectFolders = (defaults.dictionary(forKey: "projectFolders") as? [String: String] ?? [:]).filter { !$0.value.isEmpty }
+        lineMarks = (defaults.dictionary(forKey: "lineMarks") as? [String: [String: [[String]]]] ?? [:]).mapValues { files in
+            files.mapValues { $0.compactMap(LineMark.init(stored:)) }.filter { !$0.value.isEmpty }
+        }.filter { !$0.value.isEmpty }
         fileMarks = (defaults.dictionary(forKey: "fileMarks") as? [String: [String]] ?? [:]).mapValues { Set($0) }.filter { !$0.value.isEmpty }
         branchFavorites = defaults.dictionary(forKey: "branchFavorites") as? [String: [String: Bool]] ?? [:]
         branchFolds = defaults.dictionary(forKey: "branchFolds") as? [String: [String]] ?? [:]
@@ -488,6 +499,7 @@ final class Settings {
         defaults.set(grouping.rawValue, forKey: "grouping")
         defaults.set(filtersByPattern, forKey: "filtersByPattern")
         defaults.set(filesApart, forKey: "testsApart")
+        defaults.set(newFilesAmong, forKey: "newFilesAmong")
         defaults.set(seenTips.sorted(), forKey: "seenTips")
         defaults.set(sidebarWidth, forKey: "sidebarWidth")
         defaults.set(listWidth, forKey: "listWidth")
@@ -519,6 +531,7 @@ final class Settings {
         defaults.set(useStagingArea, forKey: "useStagingArea")
         defaults.set(confirmCommitPush, forKey: "confirmCommitPush")
         defaults.set(commitThenPush, forKey: "commitThenPush")
+        defaults.set(pullsOtherwise, forKey: "pullsOtherwise")
         defaults.set(prominentScrollbars, forKey: "prominentScrollbars")
         defaults.set(showMinimap, forKey: "showMinimap")
         defaults.set(autoFetchMinutes, forKey: "autoFetchMinutes")
@@ -563,6 +576,7 @@ final class Settings {
         defaults.set(projectNames, forKey: "projectNames")
         defaults.set(projectFolders, forKey: "projectFolders")
         defaults.set(fileMarks.mapValues { $0.sorted() }, forKey: "fileMarks")
+        defaults.set(lineMarks.mapValues { $0.mapValues { $0.map(\.stored) } }, forKey: "lineMarks")
         // Not the language: it is written when chosen, so that quitting never puts back a stale one over a
         // choice made since in System Settings.
     }

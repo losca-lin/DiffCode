@@ -234,6 +234,8 @@ struct CanvasTheme {
     let focusLine: CGColor
     let separator: CGColor
     let rulerThumb: CGColor
+    /// Behind the number of a marked line (#221), and its place on the ruler.
+    let lineMark: CGColor, lineMarkStrong: CGColor
     let accent: CGColor
     /// Text and icons on `accent` (a gutter button under the pointer).
     let onAccent: CGColor
@@ -267,6 +269,8 @@ struct CanvasTheme {
         focusLine = c(.currentLine)
         separator = c(.separator)
         rulerThumb = c(.rulerThumb)
+        lineMarkStrong = c(.warning)
+        lineMark = Self.with(c(.warning), dark ? 0.42 : 0.36)
         accent = c(.accent)
         onAccent = c(.onAccent)
     }

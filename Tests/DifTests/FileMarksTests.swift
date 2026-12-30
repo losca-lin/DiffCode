@@ -191,7 +191,7 @@ final class FileMarksTests: XCTestCase {
         XCTAssertEqual(menu(["readme.md", "docs/guide.md"]).items.map(\.title), [L("Flag 2 Files", "标记 2 个文件")], "until all of them are")
         store.setMarked(true, [(project, ["docs/guide.md"])])
         XCTAssertEqual(menu(["readme.md", "docs/guide.md"]).items.map(\.title), [L("Unflag 2 Files", "取消标记 2 个文件")])
-        XCTAssertEqual(menu(["readme.md"]).items.map(\.title), [L("Unflag", "取消标记"), L("Unflag All 2 Files of This Project", "取消这个项目的全部标记（2 个）")])
+        XCTAssertEqual(menu(["readme.md"]).items.map(\.title), [L("Unflag", "取消标记"), L("Unflag All 2 Files of This Project", "取消这个项目的全部文件标记（2 个）")])
         // The file's command, for a key of the user's own.
         XCTAssertNotNil(store.commands.first { $0.id == "file.mark" })
     }

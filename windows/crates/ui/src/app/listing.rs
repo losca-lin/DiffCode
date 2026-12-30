@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::change_tree::{self, ChangeRow};
+use super::change_tree::{self, ChangeRow, ListHeaders};
 use super::file_filter::FileFilter;
 use super::files_apart::FileList;
 use super::fold_all::FoldAll;
@@ -88,8 +88,7 @@ pub struct ListingPart {
     pub only_conflicts: bool,
     /// The marks, while the marked files alone are listed (#221).
     pub marked: Option<u64>,
-    /// The tests and the images are under headers of their own.
-    pub files_apart: bool,
+    pub headers: ListHeaders,
 }
 
 /// A list's rows, and which files are under each.
@@ -126,11 +125,11 @@ impl App {
             version,
             staging: p.staging(),
             title: String::new(),
+            headers: apart.headers(),
             collapsed: apart.collapsed,
             from: from.to_string(),
             only_conflicts: list == FileList::Changes && p.shows_only_conflicts(),
             marked: (list != FileList::Commit && p.shows_only_marked()).then(|| p.marks.version()),
-            files_apart: apart.is_on,
         };
         Some(self.key_of_one(part, p.filter_over(list)))
     }
@@ -138,8 +137,8 @@ impl App {
     pub fn files_listing(&self, id: ProjectId, list: FileList, key: &ListingKey) -> Listing {
         let part = &key.parts[0];
         let make = |changes: &[FileChange], split: bool| {
-            let rows = change_tree::rows_from(&part.from, changes, key.grouping, &part.collapsed, &key.filter, split, part.files_apart);
-            Listing::new(rows, vec![FilesByPlace::new(changes, &key.filter, split, &part.from, part.files_apart)])
+            let rows = change_tree::rows_from(&part.from, changes, key.grouping, &part.collapsed, &key.filter, split, part.headers);
+            Listing::new(rows, vec![FilesByPlace::new(changes, &key.filter, split, &part.from, part.headers)])
         };
         match (self.project(id), list) {
             (Some(p), FileList::Changes) => make(&p.shown(), true),
@@ -150,6 +149,11 @@ impl App {
     }
 
     // MARK: The files of the commit picked in the Git graph
+
+    /// `is_mixed`: the commit has files to set apart, among others.
+    pub(super) fn graph_headers(&self, is_mixed: bool) -> ListHeaders {
+        ListHeaders { files_apart: self.settings.files_apart && is_mixed, new_among: false }
+    }
 
     pub fn graph_files_key(&self) -> Option<ListingKey> {
         let g = &self.git_graph;
@@ -163,14 +167,14 @@ impl App {
             from: String::new(),
             only_conflicts: false,
             marked: None,
-            files_apart: self.settings.files_apart && details.is_mixed,
+            headers: self.graph_headers(details.is_mixed),
         };
         Some(self.key_of_one(part, FileFilter::default()))
     }
 
     pub fn graph_files_listing(&self, key: &ListingKey) -> Listing {
         let (part, files) = (&key.parts[0], self.git_graph.details.as_ref().map(|d| &d.files[..]).unwrap_or_default());
-        Listing::new(change_tree::rows_from("", files, key.grouping, &part.collapsed, &key.filter, false, part.files_apart), Vec::new())
+        Listing::new(change_tree::rows_from("", files, key.grouping, &part.collapsed, &key.filter, false, part.headers), Vec::new())
     }
 
     // MARK: Two folders
@@ -186,7 +190,7 @@ impl App {
             from: String::new(),
             only_conflicts: false,
             marked: None,
-            files_apart: false,
+            headers: ListHeaders::default(),
         };
         Some(self.key_of_one(part, folders.file_filter()))
     }
@@ -227,10 +231,10 @@ fn rank(group: &str) -> u8 {
 const RANKS_OF_LIST: u8 = ApartKind::ALL.len() as u8 + 1;
 
 impl FilesByPlace {
-    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `files_apart` too.
-    pub fn new(changes: &[FileChange], filter: &FileFilter, split: bool, from: &str, files_apart: bool) -> Self {
+    /// `split`: the list has its files under group headers, as `change_tree::rows_from` takes it, `from` and `headers` too.
+    pub fn new(changes: &[FileChange], filter: &FileFilter, split: bool, from: &str, headers: ListHeaders) -> Self {
         let finder = filter.finder();
-        let group = |c: &FileChange| match change_tree::group_in(c, files_apart) {
+        let group = |c: &FileChange| match change_tree::group_of(c, headers) {
             group if split || change_tree::apart_kind(group).is_some() => rank(group),
             _ => rank("c"),
         };
@@ -313,11 +317,11 @@ mod tests {
             for filter in ["", "mod", "nothing"] {
                 for split in [true, false] {
                     let rows = change_tree::rows(changes, false, &HashSet::new(), &filter.into(), split);
-                    let files = FilesByPlace::new(changes, &filter.into(), split, "", false);
+                    let files = FilesByPlace::new(changes, &filter.into(), split, "", ListHeaders::default());
                     let shown: Vec<FileChange> = changes.iter().filter(|c| c.path.contains(filter)).cloned().collect();
                     for row in rows.iter().filter(|r| r.file().is_none()) {
                         let mut found: Vec<FileChange> = files.under(Some(&row.id), changes).iter().map(|i| changes[*i as usize].clone()).collect();
-                        let mut wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, false);
+                        let mut wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, ListHeaders::default());
                         let by_place = |a: &FileChange, b: &FileChange| (&a.path, a.is_staged()).cmp(&(&b.path, b.is_staged()));
                         found.sort_by(by_place);
                         wanted.sort_by(by_place);
@@ -338,7 +342,7 @@ mod tests {
     #[test]
     fn a_folders_tick_says_whether_all_some_or_none_go_in() {
         let changes = [change("a/1", ChangeKind::Modified), change("a/2", ChangeKind::Modified), change("b/1", ChangeKind::Modified)];
-        let files = FilesByPlace::new(&changes, &"".into(), true, "", false);
+        let files = FilesByPlace::new(&changes, &"".into(), true, "", ListHeaders::default());
         let tick = |row: Option<&str>, on: &[&str], mixed: &[&str]| {
             files.inclusion(row, &changes, |c| match c.path.as_str() {
                 p if on.contains(&p) => Inclusion::On,

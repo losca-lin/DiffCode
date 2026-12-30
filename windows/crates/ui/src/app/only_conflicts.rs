@@ -167,7 +167,7 @@ mod tests {
     /// The paths of the rows, in their order, as the list has them.
     fn rows(app: &App) -> Vec<String> {
         let p = &app.projects[0];
-        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.grouping, &p.collapsed, &p.file_filter(), true, false);
+        let rows = change_tree::rows_from(p.listed_from(), &p.shown(), app.settings.grouping, &p.collapsed, &p.file_filter(), true, change_tree::ListHeaders::default());
         rows.iter().filter_map(|r| r.file().map(|c| c.path.clone())).collect()
     }
 

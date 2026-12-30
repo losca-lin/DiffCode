@@ -14,8 +14,7 @@ enum GroupChangeTree {
         var collapsed: Set<String>
         /// The folder its rows start at, "" for the repository's top.
         var from = ""
-        /// Its tests are under a header of their own.
-        var filesApart = false
+        var headers: ListHeaders = []
     }
 
     static func headerID(_ project: UUID) -> String { "r:" + project.uuidString }
@@ -39,7 +38,7 @@ enum GroupChangeTree {
             let staging = member.changes.contains { $0.stage != nil }
             let own = ChangeTree.rows(from: member.from, changes: member.changes, flat: flat,
                                       collapsed: staging ? member.collapsed : member.collapsed.subtracting(["g:changes"]),
-                                      filter: filter, splitUnversioned: true, filesApart: member.filesApart)
+                                      filter: filter, splitUnversioned: true, headers: member.headers)
             // Files, not rows: a file both staged and not (#35) counts once.
             let count = Set(visible(member, filter: filter).map(\.path)).count
             guard count > 0 else { continue }
@@ -73,7 +72,7 @@ enum GroupChangeTree {
         }
         return members.compactMap { member in
             let visible = visible(member, filter: filter)
-            let files = whole.contains(member.id) ? visible : ChangeTree.files(for: own[member.id] ?? [], in: visible, filesApart: member.filesApart)
+            let files = whole.contains(member.id) ? visible : ChangeTree.files(for: own[member.id] ?? [], in: visible, headers: member.headers)
             return files.isEmpty ? nil : (member.id, files)
         }
     }
@@ -83,8 +82,8 @@ enum GroupChangeTree {
         let picked = picked.flatMap(split)
         return members.flatMap { member in
             let files = ChangeTree.orderedFiles(from: member.from, changes: member.changes, flat: flat, filter: filter, splitUnversioned: true,
-                                                filesApart: member.filesApart)
-            return FilesApart(isOn: member.filesApart, collapsed: member.collapsed)
+                                                headers: member.headers)
+            return FilesApart(isOn: member.headers.contains(.filesApart), newAmong: member.headers.contains(.newAmong), collapsed: member.collapsed)
                 .reached(files, picked: picked?.project == member.id ? picked?.row : nil).map { (member.id, $0) }
         }
     }
@@ -132,7 +131,7 @@ extension AppStore {
             let apart = $0.changesApart(filter: filter), marks = filter.onlyMarked ? $0.marks : []
             return GroupChangeTree.Member(id: $0.id, title: groupHeading($0, in: folder), branch: $0.status.branch,
                                           changes: filter.onlyMarked ? $0.listed.filter { marks.contains($0.path) } : $0.listed,
-                                          collapsed: apart.collapsed, from: $0.listedFrom, filesApart: apart.isOn)
+                                          collapsed: apart.collapsed, from: $0.listedFrom, headers: apart.headers)
         }
     }
 
@@ -149,7 +148,7 @@ extension AppStore {
 
     func groupListing(_ members: [GroupChangeTree.Member]) -> ChangeListing {
         ChangeListing(rows: GroupChangeTree.rows(members: members, flat: settings.flatList, folded: groupFolded, filter: groupFileFilter),
-                      files: members.map { FilesByPlace(changes: $0.changes, filter: groupFileFilter, split: true, from: $0.from, filesApart: $0.filesApart) })
+                      files: members.map { FilesByPlace(changes: $0.changes, filter: groupFileFilter, split: true, from: $0.from, headers: $0.headers) })
     }
 
     /// A row's tick: a file's own, or whether all, some or none of the files under a header or folder go in. `members`

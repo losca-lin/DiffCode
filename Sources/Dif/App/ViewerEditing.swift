@@ -125,6 +125,7 @@ extension ViewerModel {
 
     func canvasDidEdit(_ canvas: CodeCanvasView) {
         if texts == nil { onEdit?() }
+        lineMarksFollowed(on: canvas)
         textDidChange()
     }
 

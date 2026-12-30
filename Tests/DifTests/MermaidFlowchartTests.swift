@@ -150,12 +150,7 @@ final class MermaidFlowchartTests: XCTestCase {
     func testABigFlowchartLaysOutInTheInterfaceFaceQuickly() throws {
         let source = try String(contentsOf: MermaidCases.folder.appendingPathComponent("gallery/flow-big.mmd"), encoding: .utf8)
         let size = MermaidRender.fontSize(body: 16)
-        _ = try Mermaid.layout(source, fontSize: size, measure: MermaidRender.measure)
-        let started = Date()
-        let d = try Mermaid.layout(source, fontSize: size, measure: MermaidRender.measure)
-        let elapsed = Date().timeIntervalSince(started)
-        MermaidTests.check("flow-big", d)
-        XCTAssertLessThan(elapsed, 0.02, String(format: "%.1f ms", elapsed * 1000))
+        try MermaidTests.checkIsQuick("flow-big") { try Mermaid.layout(source, fontSize: size, measure: MermaidRender.measure) }
     }
 }
 

@@ -251,6 +251,8 @@ final class Project: Identifiable {
     var foldedInSearch: Set<String> = []
     /// The tests and the images are listed under headers of their own (the setting).
     var setsFilesApart = false
+    /// The setting too: untracked files among the changes (#222).
+    var listsNewAmong = false
     @ObservationIgnored var apartMixes = ApartMixes()
 
     // Commit
@@ -580,18 +582,18 @@ final class Project: Identifiable {
     func changesPart(filter: FileFilter) -> ListingKey.Part {
         let apart = changesApart(filter: filter)
         return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: apart.collapsed, from: listedFrom,
-                               onlyConflicts: showsOnlyConflicts, marked: filter.onlyMarked ? marks : [], filesApart: apart.isOn)
+                               onlyConflicts: showsOnlyConflicts, marked: filter.onlyMarked ? marks : [], headers: apart.headers)
     }
 
     var comparePart: ListingKey.Part {
         let apart = comparedApart
         return ListingKey.Part(project: id, version: comparedVersion, collapsed: apart.collapsed, from: comparedFrom,
-                               marked: showsOnlyMarked ? marks : [], filesApart: apart.isOn)
+                               marked: showsOnlyMarked ? marks : [], headers: apart.headers)
     }
 
     var commitPart: ListingKey.Part {
         let apart = commitApart
-        return ListingKey.Part(project: id, version: commitFilesVersion, collapsed: apart.collapsed, from: commitFilesFrom, filesApart: apart.isOn)
+        return ListingKey.Part(project: id, version: commitFilesVersion, collapsed: apart.collapsed, from: commitFilesFrom, headers: apart.headers)
     }
 
     /// What `treeRows` is made from.
@@ -640,7 +642,7 @@ final class Project: Identifiable {
 
     /// The files of a row among a commit's that are on disk, to drag out: as they are now, not as the commit left them.
     func commitURLs(of row: String) -> [URL] {
-        existingURLs(ChangeTree.files(for: [row], in: commitFiles, filesApart: commitApart.isOn))
+        existingURLs(ChangeTree.files(for: [row], in: commitFiles, headers: commitApart.headers))
     }
 
     /// Ticks or unticks whole files: lines picked in them before are forgotten.

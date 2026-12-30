@@ -14,10 +14,12 @@ final class FilesApartTests: XCTestCase {
     ]
     private var wasOn = false
 
-    override func setUp() async throws { wasOn = Settings.shared.filesApart }
+    private var wasAmong = false
+
+    override func setUp() async throws { (wasOn, wasAmong) = (Settings.shared.filesApart, Settings.shared.newFilesAmong) }
 
     override func tearDown() async throws {
-        Settings.shared.filesApart = wasOn
+        (Settings.shared.filesApart, Settings.shared.newFilesAmong) = (wasOn, wasAmong)
         Settings.shared.save()
     }
 
@@ -52,7 +54,7 @@ final class FilesApartTests: XCTestCase {
     private func rows(_ project: Project) -> [String] {
         let part = project.changesPart
         return describe(ChangeTree.rows(changes: project.shown, flat: false, collapsed: part.collapsed, filter: project.fileFilter, splitUnversioned: true,
-                                        filesApart: part.filesApart))
+                                        headers: part.headers))
     }
 
     private func path(_ id: String?) -> String? { id.map(ChangeRow.path(ofFileID:)) }
@@ -115,13 +117,13 @@ final class FilesApartTests: XCTestCase {
         let list = [staged("a.swift", .staged), staged("aTests.swift", .staged), staged("bTests.swift", .staged), staged("b.swift", .unstaged),
                     staged("bTests.swift", .unstaged), staged("cTests.swift", .unstaged, .untracked)]
         func shown(_ folded: Set<String>) -> [String] {
-            describe(ChangeTree.rows(changes: list, flat: true, collapsed: folded, filter: "", splitUnversioned: true, filesApart: true))
+            describe(ChangeTree.rows(changes: list, flat: true, collapsed: folded, filter: "", splitUnversioned: true, headers: .filesApart))
         }
         XCTAssertEqual(shown(ChangeTree.apartHeaders), ["v Staged 3", "  a.swift (staged)", "  > Tests 2", "v Unstaged 2", "  b.swift", "  > Tests 1",
                                                        "v Unversioned Files 1", "  > Tests 1"])
         XCTAssertEqual(Array(shown([]).prefix(5)), ["v Staged 3", "  a.swift (staged)", "  v Tests 2", "    aTests.swift (staged)", "    bTests.swift (staged)"])
         func files(_ row: String) -> [String] {
-            ChangeTree.files(for: [row], in: list, filesApart: true).map { ($0.stage == .staged ? "+" : "") + $0.path }
+            ChangeTree.files(for: [row], in: list, headers: .filesApart).map { ($0.stage == .staged ? "+" : "") + $0.path }
         }
         XCTAssertEqual(files("g:staged"), ["+a.swift", "+aTests.swift", "+bTests.swift"], "with its tests: they are staged too")
         XCTAssertEqual(files("g:staged.tests"), ["+aTests.swift", "+bTests.swift"])
@@ -129,27 +131,30 @@ final class FilesApartTests: XCTestCase {
         XCTAssertEqual(files("g:unversioned.tests"), ["cTests.swift"])
 
         let images = [staged("a.swift", .staged), staged("a.png", .staged), staged("aTests.swift", .staged), staged("a.png", .unstaged)]
-        XCTAssertEqual(describe(ChangeTree.rows(changes: images, flat: true, collapsed: [], filter: "", splitUnversioned: true, filesApart: true)),
+        XCTAssertEqual(describe(ChangeTree.rows(changes: images, flat: true, collapsed: [], filter: "", splitUnversioned: true, headers: .filesApart)),
                        ["v Staged 3", "  a.swift (staged)", "  v Tests 1", "    aTests.swift (staged)", "  v Images 1", "    a.png (staged)",
                         "v Unstaged 1", "  v Images 1", "    a.png"])
-        XCTAssertEqual(ChangeTree.files(for: ["g:staged"], in: images, filesApart: true).count, 3)
-        XCTAssertEqual(ChangeTree.files(for: ["g:staged.images"], in: images, filesApart: true).map(\.path), ["a.png"])
+        XCTAssertEqual(ChangeTree.files(for: ["g:staged"], in: images, headers: .filesApart).count, 3)
+        XCTAssertEqual(ChangeTree.files(for: ["g:staged.images"], in: images, headers: .filesApart).map(\.path), ["a.png"])
     }
 
     /// What is under each header and folder is found the same way for its tick as for the commands.
     func testTheTickOfEveryRowIsOfTheFilesTheCommandsTake() {
         var list = changes + [FileChange(path: "docs/order.png", kind: .modified), FileChange(path: "docs/new/cart.png", kind: .untracked)]
         func check(line: UInt = #line) {
+            for headers in [.filesApart, .newAmong, [.filesApart, .newAmong]] as [ListHeaders] { check(headers, line: line) }
+        }
+        func check(_ headers: ListHeaders, line: UInt) {
             // Only the list of changes has halves, and it is split.
             for (filter, split) in [("", true), ("order", true), ("", false), ("order", false)] as [(FileFilter, Bool)] where split || list[0].stage == nil {
-                let rows = ChangeTree.rows(changes: list, flat: false, collapsed: [], filter: filter, splitUnversioned: split, filesApart: true)
-                let places = FilesByPlace(changes: list, filter: filter, split: split, filesApart: true)
+                let rows = ChangeTree.rows(changes: list, flat: false, collapsed: [], filter: filter, splitUnversioned: split, headers: headers)
+                let places = FilesByPlace(changes: list, filter: filter, split: split, headers: headers)
                 let shown = ChangeTree.passing(list, filter)
                 XCTAssertEqual(rows.compactMap(\.file).count, shown.count, line: line)
                 XCTAssertEqual(places.files(under: nil).count, shown.count, line: line)
                 for row in rows where row.file == nil {
                     let found = places.files(under: row.id).map { ChangeRow.fileID($0) }.sorted()
-                    XCTAssertEqual(found, ChangeTree.files(for: [row.id], in: shown, filesApart: true).map { ChangeRow.fileID($0) }.sorted(),
+                    XCTAssertEqual(found, ChangeTree.files(for: [row.id], in: shown, headers: headers).map { ChangeRow.fileID($0) }.sorted(),
                                    "\(row.id) with “\(filter.text)”", line: line)
                     guard case .group(_, let count) = row.kind else { continue }
                     XCTAssertEqual(found.count, count, "\(row.id) with “\(filter.text)”", line: line)
@@ -169,14 +174,14 @@ final class FilesApartTests: XCTestCase {
         project.tab = .log
         project.commitFiles = [changes[0], changes[1]]
         let part = project.commitPart
-        XCTAssertTrue(part.filesApart)
+        XCTAssertEqual(part.headers, .filesApart)
         XCTAssertEqual(describe(ChangeTree.rows(changes: project.commitFiles, flat: true, collapsed: part.collapsed, filter: "", splitUnversioned: false,
-                                                filesApart: true)), ["src/Order.swift", "> Tests 1"])
+                                                headers: .filesApart)), ["src/Order.swift", "> Tests 1"])
         XCTAssertTrue(project.showsMixedFiles)
         XCTAssertEqual(project.commitFilesInOrder(flat: true).map(\.path), ["src/Order.swift"])
         // A folder of the program's files has none of the tests, though a test is in a folder of the same name.
-        XCTAssertEqual(ChangeTree.files(for: ["d:c:Tests"], in: changes, filesApart: true), [])
-        XCTAssertEqual(ChangeTree.files(for: ["d:tests:Tests"], in: changes, filesApart: true).count, 2)
+        XCTAssertEqual(ChangeTree.files(for: ["d:c:Tests"], in: changes, headers: .filesApart), [])
+        XCTAssertEqual(ChangeTree.files(for: ["d:tests:Tests"], in: changes, headers: .filesApart).count, 2)
     }
 
     // MARK: Going through the files
@@ -249,21 +254,85 @@ final class FilesApartTests: XCTestCase {
         XCTAssertEqual(rows(project).first, "v Changes 3")
     }
 
+    // MARK: New files among the changes
+
+    func testNewFilesAreAmongTheChangesInTheOrderOfThePaths() {
+        let project = makeProject(on: false)
+        project.listsNewAmong = true
+        XCTAssertEqual(rows(project), ["v Changes 5", "  src/ 2", "    src/Cart.swift", "    src/Order.swift", "  Tests/ 2", "    Helpers/ 1",
+                                       "      Tests/Helpers/Shop.swift", "    Tests/OrderTests.swift", "  notes.txt"])
+        XCTAssertEqual(project.changesInOrder(flat: true).map(\.name), ["Cart.swift", "notes.txt", "Order.swift", "OrderTests.swift", "Shop.swift"])
+        project.setsFilesApart = true
+        XCTAssertEqual(rows(project), ["v Changes 3", "  src/ 2", "    src/Cart.swift", "    src/Order.swift", "  notes.txt", "> Tests 2"])
+        let store = makeStore([project])
+        project.comparison = Comparison(target: "main", title: "main", forkPoint: false, base: "0000000")
+        project.compareChanges = [changes[0], changes[4]]
+        XCTAssertEqual(describe(store.comparedRows(project, folded: [])), ["v Changes 2", "  src/ 1", "    src/Order.swift", "  notes.txt"])
+    }
+
+    func testNewFilesAreAmongTheUnstagedOnes() {
+        var list = [changes[0], changes[0], changes[4]]
+        (list[0].stage, list[1].stage, list[2].stage) = (.staged, .unstaged, .unstaged)
+        XCTAssertEqual(describe(ChangeTree.rows(changes: list, flat: true, collapsed: [], filter: "", splitUnversioned: true, headers: .newAmong)),
+                       ["v Staged 1", "  src/Order.swift (staged)", "v Unstaged 2", "  notes.txt", "  src/Order.swift"])
+    }
+
+    func testAGroupsListHasNoHeaderForThem() {
+        let member = GroupChangeTree.Member(id: UUID(), title: "shop", branch: nil, changes: changes, collapsed: ["g:unversioned"], headers: .newAmong)
+        XCTAssertEqual(describe(GroupChangeTree.rows(members: [member], flat: true, folded: [], filter: "")),
+                       ["@ shop 5", "  src/Cart.swift", "  notes.txt", "  src/Order.swift", "  Tests/OrderTests.swift", "  Tests/Helpers/Shop.swift"])
+
+        // With a staging area and the tests apart, a new test is under the unstaged ones', and folded with them.
+        var list = [changes[0], FileChange(path: "Tests/New.swift", kind: .untracked)]
+        for index in list.indices { list[index].stage = .unstaged }
+        let staging = GroupChangeTree.Member(id: UUID(), title: "shop", branch: nil, changes: list, collapsed: ["g:changes.tests"],
+                                             headers: [.filesApart, .newAmong])
+        XCTAssertEqual(GroupChangeTree.orderedFiles(members: [staging], flat: true, filter: "").map(\.change.path), ["src/Order.swift"])
+    }
+
+    func testAFolderOfNewFilesAloneCanBeIgnored() {
+        let project = makeProject(on: false), store = makeStore([project])
+        func ignored(_ folder: String) -> [String] {
+            store.ignoreTargets(for: ChangeRow(id: folder, depth: 0, kind: .directory(name: "", count: 0)), in: project).map(\.path)
+        }
+        XCTAssertEqual(ignored("d:unversioned:Tests/Helpers"), ["Tests/Helpers"])
+        XCTAssertEqual(ignored("d:changes:Tests"), [])
+        project.listsNewAmong = true
+        XCTAssertEqual(ignored("d:changes:Tests/Helpers"), ["Tests/Helpers"])
+        XCTAssertEqual(ignored("d:changes:Tests"), [], "one of its files is git's")
+    }
+
+    func testTheSettingIsOfEveryListAndKept() {
+        Settings.shared.newFilesAmong = false
+        let project = makeProject(on: false), store = makeStore([project])
+        XCTAssertNil(store.newFilesItem(for: "g:changes"))
+        XCTAssertEqual(store.newFilesItem(for: "g:unversioned")?.title, "List among the Changes")
+        let key = project.changesPart
+        store.setNewFilesAmong(true)
+        XCTAssertNotEqual(project.changesPart, key, "the list is made again")
+        XCTAssertEqual(rows(project).first, "v Changes 5")
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "newFilesAmong"))
+        XCTAssertEqual(store.newFilesItem(for: "g:changes")?.title, "List Unversioned Files Separately")
+        XCTAssertNil(store.newFilesItem(for: "g:staged"))
+        store.setNewFilesAmong(false)
+        XCTAssertEqual(rows(project).first, "v Changes 3")
+    }
+
     // MARK: Several repositories
 
     func testAGroupsListHasThemUnderEachRepository() {
         let id = UUID(), other = UUID(), third = UUID()
         let members: [GroupChangeTree.Member] = [
-            .init(id: id, title: "shop", branch: nil, changes: changes, collapsed: ChangeTree.apartHeaders, filesApart: true),
+            .init(id: id, title: "shop", branch: nil, changes: changes, collapsed: ChangeTree.apartHeaders, headers: .filesApart),
             .init(id: other, title: "docs", branch: nil, changes: [changes[1]], collapsed: ChangeTree.apartHeaders),
-            .init(id: third, title: "site", branch: nil, changes: [changes[0], changes[1]], collapsed: ChangeTree.apartHeaders, filesApart: true),
+            .init(id: third, title: "site", branch: nil, changes: [changes[0], changes[1]], collapsed: ChangeTree.apartHeaders, headers: .filesApart),
         ]
         XCTAssertEqual(describe(GroupChangeTree.rows(members: members, flat: true, folded: [], filter: "")),
                        ["@ shop 5", "  src/Cart.swift", "  src/Order.swift", "  v Unversioned Files 1", "    notes.txt", "  > Tests 2",
                         "@ docs 1", "  Tests/OrderTests.swift", "@ site 2", "  src/Order.swift", "  > Tests 1"])
         // The images alone set apart have a header no less deep.
         let icon = FileChange(path: "icon.png", kind: .modified)
-        XCTAssertEqual(describe(GroupChangeTree.rows(members: [.init(id: id, title: "shop", branch: nil, changes: [changes[0], icon], collapsed: [], filesApart: true)],
+        XCTAssertEqual(describe(GroupChangeTree.rows(members: [.init(id: id, title: "shop", branch: nil, changes: [changes[0], icon], collapsed: [], headers: .filesApart)],
                                                      flat: true, folded: [], filter: "")),
                        ["@ shop 2", "  src/Order.swift", "  v Images 1", "    icon.png"])
         let files = GroupChangeTree.files(for: [GroupChangeTree.id(id, "g:tests")], in: members, filter: "")

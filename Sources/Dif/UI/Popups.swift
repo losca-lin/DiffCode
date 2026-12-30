@@ -37,6 +37,7 @@ struct PopupLayer: View {
                     case .findInPath: FindInPathView().frame(maxWidth: UI.s(900), maxHeight: 640)
                     case .goToLine: GoToLineView().frame(maxWidth: UI.s(320))
                     case .outline: OutlineView().frame(maxWidth: UI.s(480))
+                    case .marks: MarksView().frame(maxWidth: UI.s(680))
                     case .keymap: KeymapView().frame(maxWidth: UI.s(720))
                     case .settings: SettingsView().frame(maxWidth: UI.s(660))
                     case .gitGraph, .dialog: EmptyView()
@@ -280,7 +281,7 @@ private struct ScopeTab: View {
     }
 }
 
-private struct Hint: View {
+struct Hint: View {
     var keys: String
     var text: String
 
@@ -1348,6 +1349,15 @@ struct SettingsView: View {
                     .foregroundStyle(Color.difText3)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            row(L("Unversioned files", "未跟踪文件")) {
+                Picker("", selection: Binding(get: { settings.newFilesAmong }, set: { store.setNewFilesAmong($0) })) {
+                    Text(L("Listed separately", "单独分组")).tag(false)
+                    Text(L("Among the changes", "和变更排在一起")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: UI.s(240), alignment: .trailing)
             }
             VStack(alignment: .trailing, spacing: 6) {
                 row(L("Commit and Push", "提交并推送")) {

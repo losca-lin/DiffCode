@@ -67,17 +67,24 @@ final class MermaidTests: XCTestCase {
         let source = try String(contentsOf: MermaidCases.folder.appendingPathComponent("gallery/flow-big.mmd"), encoding: .utf8)
         let chart = try Mermaid.Flowchart.parse(Mermaid.Source(source))
         XCTAssertGreaterThanOrEqual(chart.nodes.count, 50)
-        _ = try Mermaid.layout(source, fontSize: 13, measure: MermaidFixed())
-        let started = Date()
-        let rounds = 5
-        var d: MermaidDiagram?
-        for _ in 0..<rounds {
-            d = try Mermaid.layout(source, fontSize: 13, measure: MermaidFixed())
+        try Self.checkIsQuick("flow-big") { try Mermaid.layout(source, fontSize: 13, measure: MermaidFixed()) }
+    }
+
+    /// That a diagram is laid out within 20 ms, unoptimised as tests are built: the quickest of some rounds, as the computer
+    /// may be busy with other tests. Under Rosetta or the thread checker everything takes longer.
+    static func checkIsQuick(_ name: String, file: StaticString = #filePath, line: UInt = #line, _ layout: () throws -> MermaidDiagram) throws {
+        var translated: Int32 = 0, size = MemoryLayout<Int32>.size
+        sysctlbyname("sysctl.proc_translated", &translated, &size, nil, 0)
+        let isChecked = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__tsan_init") != nil
+        let limit = 0.02 * (isChecked ? 10 : translated == 1 ? 3 : 1)
+        var quickest = Double.infinity
+        for _ in 0..<20 where quickest >= limit {
+            let started = Date()
+            let d = try layout()
+            quickest = min(quickest, Date().timeIntervalSince(started))
+            check(name, d)
         }
-        let each = Date().timeIntervalSince(started) / Double(rounds)
-        Self.check("flow-big", try XCTUnwrap(d))
-        // Unoptimised, as tests are built.
-        XCTAssertLessThan(each, 0.02, String(format: "%.1f ms", each * 1000))
+        XCTAssertLessThan(quickest, limit, String(format: "%.1f ms", quickest * 1000), file: file, line: line)
     }
 
     /// With the face the page draws in: every gallery diagram lays out, quickly, and text measures as CoreText sets it.

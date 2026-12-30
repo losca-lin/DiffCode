@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::change_tree::{self, ChangeRow};
 use super::dialog::{DialogItem, DialogRequest, DialogStyle};
 use super::file_tree::{TreeMove, TreeRow};
-use super::project::{ProjectId, ProjectTab};
+use super::project::{Project, ProjectId, ProjectTab};
 use super::file_filter::Finder;
 use super::files_apart::FileList;
 use super::{ids, App, UndoItem, UndoPart};
@@ -124,13 +124,13 @@ impl App {
         if let Some(primary) = &p.selected_change_id {
             ids.insert(primary.clone());
         }
-        change_tree::files_for(&ids, self.visible_changes(id), p.apart_in(FileList::Changes).is_on)
+        change_tree::files_for(&ids, self.visible_changes(id), p.apart_in(FileList::Changes).headers())
     }
 
     /// Whether Rollback has anything to act on in the selection: asked at every frame, for its button.
     pub fn can_rollback_selection(&self, id: ProjectId) -> bool {
         let Some(p) = self.project(id) else { return false };
-        let rows = change_tree::RowSet::new(p.selected_change_ids.iter().chain(&p.selected_change_id), p.apart_in(FileList::Changes).is_on);
+        let rows = change_tree::RowSet::new(p.selected_change_ids.iter().chain(&p.selected_change_id), p.apart_in(FileList::Changes).headers());
         self.visible_changes(id).any(|c| can_rollback(c) && rows.holds(c))
     }
 
@@ -155,7 +155,7 @@ impl App {
     pub fn drag_commit_changes(&mut self, row_id: &str, id: ProjectId) {
         let files = {
             let Some(p) = self.project(id) else { return };
-            change_tree::files_for(&HashSet::from([row_id.to_string()]), p.commit_files.iter(), p.apart_in(FileList::Commit).is_on)
+            change_tree::files_for(&HashSet::from([row_id.to_string()]), p.commit_files.iter(), p.apart_in(FileList::Commit).headers())
         };
         self.drag_out(id, files.into_iter().filter(|c| c.kind != ChangeKind::Deleted).map(|c| c.path).collect());
     }
@@ -164,7 +164,7 @@ impl App {
     pub fn drag_graph_commit_changes(&mut self, row_id: &str, id: ProjectId, commit: &str) {
         let files = {
             let Some(details) = self.git_graph.details.as_ref().filter(|d| d.hash == commit) else { return };
-            change_tree::files_for(&HashSet::from([row_id.to_string()]), details.files.iter(), self.settings.files_apart && details.is_mixed)
+            change_tree::files_for(&HashSet::from([row_id.to_string()]), details.files.iter(), self.graph_headers(details.is_mixed))
         };
         self.drag_out(id, files.into_iter().filter(|c| c.kind != ChangeKind::Deleted).map(|c| c.path).collect());
     }
@@ -175,7 +175,7 @@ impl App {
         if p.selected_change_ids.len() > 1 && p.selected_change_ids.contains(row_id) {
             return self.selected_changes(id);
         }
-        change_tree::files_for(&[row_id.to_string()].into_iter().collect(), self.visible_changes(id), p.apart_in(FileList::Changes).is_on)
+        change_tree::files_for(&[row_id.to_string()].into_iter().collect(), self.visible_changes(id), p.apart_in(FileList::Changes).headers())
     }
 
     /// The files a keyboard command should act on, going by where the keyboard is.
@@ -654,6 +654,7 @@ impl App {
                 })
             };
             app.move_marks(id, moved);
+            app.move_line_marks(id, moved);
             let Some(p) = app.project_mut(id) else { return };
             p.tree_expanded = p.tree_expanded.iter().map(|e| moved(e).unwrap_or_else(|| e.clone())).collect::<HashSet<_>>().into();
             for m in &moves {
@@ -1098,8 +1099,8 @@ impl App {
         ]
     }
 
-    /// What a right-click in the Changes list would ignore: untracked files, and folders under Unversioned Files — the
-    /// selection if the row is in it, else the row. A file inside a folder that is ignored too is left to the folder.
+    /// What a right-click in the Changes list would ignore: untracked files, and folders under Unversioned Files or, with
+    /// these among the changes, folders that have nothing else to list — the selection if the row is in it, else the row. A file inside a folder that is ignored too is left to the folder.
     pub fn ignore_targets(&self, row_id: &str, id: ProjectId) -> Vec<(String, bool)> {
         let Some(p) = self.project(id) else { return Vec::new() };
         let ids: Vec<&str> = if p.selected_change_ids.len() > 1 && p.selected_change_ids.contains(row_id) {
@@ -1113,8 +1114,10 @@ impl App {
         for row in ids {
             if untracked.contains(row) {
                 files.push(ChangeRow::path_of(row).to_string());
-            } else if let Some(folder) = row.strip_prefix("d:unversioned:") {
-                folders.push(folder.to_string());
+            } else if let Some((group, folder)) = change_tree::directory_id(row) {
+                if group == "unversioned" || group == "changes" && has_only_new_files(p, row) {
+                    folders.push(folder.to_string());
+                }
             }
         }
         let inside = |path: &str, folder: &str| path.len() > folder.len() + 1 && path.starts_with(folder) && path.as_bytes()[folder.len()] == b'/';
@@ -1127,10 +1130,15 @@ impl App {
     }
 }
 
+fn has_only_new_files(p: &Project, folder: &str) -> bool {
+    let headers = p.apart_in(FileList::Changes).headers();
+    let files = || change_tree::files_for(&HashSet::from([folder.to_string()]), p.listed().iter(), headers);
+    headers.new_among && files().iter().all(|c| c.kind == ChangeKind::Untracked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::project::Project;
     use crate::app::settings::Settings;
     use crate::core::submodule::Obstacle;
 

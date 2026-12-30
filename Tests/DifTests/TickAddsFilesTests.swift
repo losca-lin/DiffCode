@@ -76,7 +76,7 @@ final class TickAddsFilesTests: XCTestCase {
         try await settle(project, ["added docs/plan.md", "modified app.txt", "untracked docs/spec.md"])
         XCTAssertTrue(project.isIncluded(try change("docs/plan.md", in: project)))
         XCTAssertEqual(project.commitOverrides, [:], "the file's state holds the tick now")
-        XCTAssertEqual(ChangeTree.group(of: try change("docs/plan.md", in: project)), "changes", "it moved up among the changes")
+        XCTAssertEqual(ChangeTree.group(of: try change("docs/plan.md", in: project), []), "changes", "it moved up among the changes")
 
         // Unticking a modified file stays a tick of the commit only.
         project.setIncluded(false, [try change("app.txt", in: project)])

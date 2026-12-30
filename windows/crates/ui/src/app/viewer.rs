@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::jobs::Jobs;
 use crate::canvas::{CanvasAction, CodeCanvas, InitialPosition, Mode, SearchMatch};
 use crate::core::annotations::{AnnotationEntry, LineAnnotations};
+use crate::core::line_mark::LineMark;
 use crate::core::diff::{self, Content, DiffDocument, DiffRequest, Hunk, Side, Source};
 use crate::core::editor_session::{EditorSession, History, Selection, Unsaved};
 use crate::core::git::ChangeKind;
@@ -77,6 +78,8 @@ pub enum ViewerEvent {
     OpenLinkedFile(PathBuf),
     /// The text on screen was typed in (#120).
     Edited,
+    /// The file was opened for a marked line (#221) that is not in it any more.
+    MarkGone(AskedMark),
     /// Another file replaced this one, which was scrolled to the place (#120).
     Left(DiffRequest, ViewerPlace),
 }
@@ -93,6 +96,14 @@ pub struct ViewerPlace {
     pub is_scrolled: bool,
     /// The caret, or what was selected.
     pub caret: Option<Selection>,
+}
+
+/// A marked line (#221) the file being opened is to show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskedMark {
+    pub root: PathBuf,
+    pub path: String,
+    pub mark: LineMark,
 }
 
 struct UnsavedText {
@@ -144,6 +155,7 @@ pub struct Viewer {
 
     load_generation: u64,
     pending_line: Option<usize>,
+    pub asked_mark: Option<AskedMark>,
     /// Where the next document goes back to, rather than its first change: a tab coming back (#120).
     pending_place: Option<ViewerPlace>,
     pub land_on_last_hunk: bool,
@@ -232,6 +244,7 @@ impl Default for Viewer {
             find_focus_request: false,
             load_generation: 0,
             pending_line: None,
+            asked_mark: None,
             pending_place: None,
             land_on_last_hunk: false,
             steps_in: false,
@@ -660,6 +673,7 @@ impl Viewer {
         self.unread_at = None;
         self.request = Some(request.clone());
         self.pending_line = line;
+        self.asked_mark.take_if(|asked| asked.root != request.root || asked.path != request.path);
         self.load_generation += 1;
         let generation = self.load_generation;
         self.is_loading = true;
@@ -685,6 +699,7 @@ impl Viewer {
                     viewer.signature = None;
                     viewer.is_loading = false;
                     viewer.pending_line = None;
+                    viewer.asked_mark = None;
                     return;
                 }
                 viewer.signature = Some(signature);
@@ -766,6 +781,7 @@ impl Viewer {
                 self.canvas.focused_hunk = Some(focus);
             }
             if let Some(line) = self.pending_line.take() {
+                let line = self.line_of_asked_mark().unwrap_or(line);
                 self.reveal(line);
             }
         } else {
@@ -773,6 +789,7 @@ impl Viewer {
             let last = std::mem::take(&mut self.land_on_last_hunk);
             match (self.pending_line.take(), self.pending_place.take()) {
                 (Some(line), _) => {
+                    let line = self.line_of_asked_mark().unwrap_or(line);
                     let line = self.shown_line(line);
                     self.canvas.position_when_laid_out(InitialPosition::Line(line));
                     self.show_in_page(PagePlace::Line(line.saturating_sub(1)));
@@ -787,6 +804,29 @@ impl Viewer {
             self.run_find(false);
         }
         self.events.push(ViewerEvent::DocumentChanged);
+    }
+
+    /// Whether lines can be marked here (#221): those of the right side, whichever version of a project's file it is.
+    pub fn marks_lines(&self) -> bool {
+        let (Some(request), Some(doc)) = (&self.request, self.document()) else { return false };
+        // In three panes (#178) the result's lines are not those of the file, and a turn of Codex (#206) knows only some.
+        if self.is_loading || self.loose || self.texts.is_some() || !matches!(doc.content, Content::Text) || doc.is_submodule || doc.three_way.is_some() {
+            return false;
+        }
+        let is_there = doc.right.numbers().is_none() && !doc.right.is_empty() && request.kind != Some(ChangeKind::Deleted);
+        is_there && !matches!(request.source, Source::Folders { .. } | Source::Turn(_))
+    }
+
+    /// The 1-based line of the mark the file was opened for, once. None without one, and when its line is gone.
+    pub fn line_of_asked_mark(&mut self) -> Option<usize> {
+        let asked = self.asked_mark.take()?;
+        let shows = self.marks_lines() && self.request.as_ref().is_some_and(|r| r.root == asked.root && r.path == asked.path);
+        let doc = self.document().filter(|_| shows)?;
+        let line = asked.mark.place(doc.right.lines());
+        if line.is_none() {
+            self.events.push(ViewerEvent::MarkGone(asked));
+        }
+        line.map(|line| line + 1)
     }
 
     // MARK: Markdown (#42)

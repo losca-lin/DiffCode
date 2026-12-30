@@ -4,30 +4,37 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 
-use super::change_tree::{self, ChangeRow};
+use super::change_tree::{self, ChangeRow, ListHeaders};
 use super::file_filter::FileFilter;
 use super::project::{Project, ProjectTab};
-use super::App;
+use super::{App, MenuItem};
 use crate::core::apart_kind::{ApartKind, ApartMix};
 use crate::core::git::FileChange;
+use crate::core::lang::l;
 
 /// How one list has the files that may be set apart.
 #[derive(Clone, Debug, Default)]
 pub struct FilesApart {
     /// Whether they are under headers of their own: with the setting on, in a list that has other files too.
     pub is_on: bool,
+    /// Untracked files are among the changes.
+    pub new_among: bool,
     /// The rows folded in the list, those headers among them unless they were opened.
     pub collapsed: HashSet<String>,
 }
 
 impl FilesApart {
+    pub fn headers(&self) -> ListHeaders {
+        ListHeaders { files_apart: self.is_on, new_among: self.new_among }
+    }
+
     pub fn kind(&self, change: &FileChange) -> Option<ApartKind> {
         self.is_on.then(|| ApartKind::of(change)).flatten()
     }
 
     /// Whether a file is set apart and folded away: Next File and a list's first pick pass it by.
     pub fn hides(&self, change: &FileChange) -> bool {
-        self.kind(change).is_some() && self.collapsed.contains(&format!("g:{}", change_tree::group_in(change, true)))
+        self.kind(change).is_some() && self.collapsed.contains(&format!("g:{}", change_tree::group_of(change, self.headers())))
     }
 
     /// The files to go through, of all those in a list: without the ones folded away, but for the one picked.
@@ -100,7 +107,7 @@ impl Project {
             FileList::Commit => (&self.commit_collapsed, self.commit_mix()),
         };
         let collapsed = if filter.is_empty() { collapsed } else { &self.folded_in_search };
-        FilesApart { is_on: self.sets_files_apart && mix.is_mixed(), collapsed: collapsed.clone() }
+        FilesApart { is_on: self.sets_files_apart && mix.is_mixed(), new_among: self.lists_new_among, collapsed: collapsed.clone() }
     }
 
     /// Whether the list on screen has files to set apart, and so the button for it.
@@ -123,14 +130,14 @@ impl Project {
         let filter = &self.filter_over(list);
         let (files, picked) = match list {
             FileList::Changes => {
-                (change_tree::ordered_files_from(self.listed_from(), &self.shown(), flat, filter, true, apart.is_on), &self.selected_change_id)
+                (change_tree::ordered_files_from(self.listed_from(), &self.shown(), flat, filter, true, apart.headers()), &self.selected_change_id)
             }
             FileList::Compared => (
-                change_tree::ordered_files_from(self.compared_from(), &self.compared_shown(), flat, filter, true, apart.is_on),
+                change_tree::ordered_files_from(self.compared_from(), &self.compared_shown(), flat, filter, true, apart.headers()),
                 &self.compare_selected_id,
             ),
             FileList::Commit => (
-                change_tree::ordered_files_from(self.commit_files_from(), &self.commit_files, flat, filter, false, apart.is_on),
+                change_tree::ordered_files_from(self.commit_files_from(), &self.commit_files, flat, filter, false, apart.headers()),
                 &self.selected_commit_file_id,
             ),
         };
@@ -213,6 +220,29 @@ impl App {
         }
         self.git_graph.folded = change_tree::apart_headers();
     }
+
+    /// Untracked files among the changes, in the order of the paths, or under a header of their own again (#222).
+    pub fn set_new_files_among(&mut self, on: bool) {
+        if self.settings.new_files_among == on {
+            return;
+        }
+        self.settings.new_files_among = on;
+        self.settings.save();
+        for p in &mut self.projects {
+            p.lists_new_among = on;
+        }
+    }
+
+    /// The menu item on a header that brings the untracked files among the changes, or sets them apart again.
+    pub fn new_files_item(&self, row: &str) -> Option<MenuItem> {
+        match row {
+            "g:unversioned" => Some(MenuItem::new(l("List among the Changes", "和变更排在一起"), |app| app.set_new_files_among(true))),
+            "g:changes" if self.settings.new_files_among => {
+                Some(MenuItem::new(l("List Unversioned Files Separately", "未跟踪文件单独分组"), |app| app.set_new_files_among(false)))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The same cases as in `FilesApartTests.swift`.
@@ -228,6 +258,9 @@ mod tests {
     use crate::app::project::{Comparison, ProjectId};
     use crate::app::settings::Settings;
     use crate::core::git::{ChangeKind, RepoStatus, Stage};
+
+    const APART: ListHeaders = ListHeaders { files_apart: true, new_among: false };
+    const AMONG: ListHeaders = ListHeaders { files_apart: false, new_among: true };
 
     fn fc(path: &str, kind: ChangeKind) -> FileChange {
         FileChange::new(path, None, kind)
@@ -275,7 +308,7 @@ mod tests {
 
     fn rows(p: &Project) -> Vec<String> {
         let apart = p.apart_in(FileList::Changes);
-        describe(&change_tree::rows_from("", &p.shown(), change_tree::of_flat(false), &apart.collapsed, &p.file_filter(), true, apart.is_on))
+        describe(&change_tree::rows_from("", &p.shown(), change_tree::of_flat(false), &apart.collapsed, &p.file_filter(), true, apart.headers()))
     }
 
     fn paths(files: &[FileChange]) -> Vec<&str> {
@@ -350,7 +383,7 @@ mod tests {
             staged("bTests.swift", Stage::Unstaged, ChangeKind::Modified),
             staged("cTests.swift", Stage::Unstaged, ChangeKind::Untracked),
         ];
-        let shown = |folded: &HashSet<String>| describe(&change_tree::rows_from("", &list, change_tree::of_flat(true), folded, &"".into(), true, true));
+        let shown = |folded: &HashSet<String>| describe(&change_tree::rows_from("", &list, change_tree::of_flat(true), folded, &"".into(), true, APART));
         let folded = [
             "v staged 3",
             "  a.swift (staged)",
@@ -365,7 +398,7 @@ mod tests {
         let open = ["v staged 3", "  a.swift (staged)", "  v staged.tests 2", "    aTests.swift (staged)", "    bTests.swift (staged)"];
         assert_eq!(shown(&HashSet::new())[..5], open);
         let files = |row: &str| -> Vec<String> {
-            let found = change_tree::files_for(&HashSet::from([row.to_string()]), &list, true);
+            let found = change_tree::files_for(&HashSet::from([row.to_string()]), &list, APART);
             found.iter().map(|c| format!("{}{}", if c.is_staged() { "+" } else { "" }, c.path)).collect()
         };
         assert_eq!(files("g:staged"), ["+a.swift", "+aTests.swift", "+bTests.swift"], "with its tests: they are staged too");
@@ -386,8 +419,8 @@ mod tests {
             "  v changes.images 1",
             "    a.png",
         ];
-        assert_eq!(describe(&change_tree::rows_from("", &images, change_tree::of_flat(true), &HashSet::new(), &"".into(), true, true)), wanted);
-        let under = |row: &str| change_tree::files_for(&HashSet::from([row.to_string()]), &images, true).len();
+        assert_eq!(describe(&change_tree::rows_from("", &images, change_tree::of_flat(true), &HashSet::new(), &"".into(), true, APART)), wanted);
+        let under = |row: &str| change_tree::files_for(&HashSet::from([row.to_string()]), &images, APART).len();
         assert_eq!((under("g:staged"), under("g:staged.images")), (3, 1));
     }
 
@@ -396,14 +429,15 @@ mod tests {
     fn the_tick_of_every_row_is_of_the_files_the_commands_take() {
         use crate::canvas::Inclusion;
         let check = |list: &[FileChange], splits: &[bool]| {
-            for filter in ["", "order"] {
+            let every = [APART, AMONG, ListHeaders { files_apart: true, new_among: true }];
+            for (filter, headers) in ["", "order"].into_iter().flat_map(|filter| every.map(|headers| (filter, headers))) {
                 for &split in splits {
-                    let rows = change_tree::rows_from("", list, change_tree::of_flat(false), &HashSet::new(), &filter.into(), split, true);
-                    let places = FilesByPlace::new(list, &filter.into(), split, "", true);
+                    let rows = change_tree::rows_from("", list, change_tree::of_flat(false), &HashSet::new(), &filter.into(), split, headers);
+                    let places = FilesByPlace::new(list, &filter.into(), split, "", headers);
                     let shown: Vec<FileChange> = change_tree::passing(list, &filter.into(), "").into_iter().cloned().collect();
                     assert_eq!(rows.iter().filter(|r| r.file().is_some()).count(), shown.len());
                     for row in rows.iter().filter(|r| r.file().is_none()) {
-                        let wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, true);
+                        let wanted = change_tree::files_for(&HashSet::from([row.id.clone()]), &shown, headers);
                         assert!(!wanted.is_empty());
                         let taken = |c: &FileChange| wanted.contains(c);
                         let inside = places.inclusion(Some(&row.id), list, |c| if taken(c) { Inclusion::On } else { Inclusion::Off });
@@ -437,11 +471,11 @@ mod tests {
         p.commit_files = all[..2].to_vec().into();
         let apart = p.apart_in(FileList::Commit);
         assert!(apart.is_on);
-        assert_eq!(describe(&change_tree::rows_from("", &p.commit_files, change_tree::of_flat(true), &apart.collapsed, &"".into(), false, true)), ["src/Order.swift", "> tests 1"]);
+        assert_eq!(describe(&change_tree::rows_from("", &p.commit_files, change_tree::of_flat(true), &apart.collapsed, &"".into(), false, APART)), ["src/Order.swift", "> tests 1"]);
         assert!(p.shows_mixed_files());
         assert_eq!(paths(&p.in_order(FileList::Commit, true)), ["src/Order.swift"]);
         // A folder of the program's files has none of the tests, though a test is in a folder of the same name.
-        let under = |row: &str| change_tree::files_for(&HashSet::from([row.to_string()]), &all, true).len();
+        let under = |row: &str| change_tree::files_for(&HashSet::from([row.to_string()]), &all, APART).len();
         assert_eq!((under("d:c:Tests"), under("d:tests:Tests")), (0, 2));
     }
 
@@ -523,20 +557,107 @@ mod tests {
     }
 
     #[test]
+    fn new_files_are_among_the_changes_in_the_order_of_the_paths() {
+        let mut p = project_with(changes(), false);
+        p.lists_new_among = true;
+        let wanted = [
+            "v changes 5",
+            "  src/ 2",
+            "    src/Cart.swift",
+            "    src/Order.swift",
+            "  Tests/ 2",
+            "    Helpers/ 1",
+            "      Tests/Helpers/Shop.swift",
+            "    Tests/OrderTests.swift",
+            "  notes.txt",
+        ];
+        assert_eq!(rows(&p), wanted);
+        let flat = p.in_order(FileList::Changes, true);
+        assert_eq!(flat.iter().map(|c| c.name()).collect::<Vec<_>>(), ["Cart.swift", "notes.txt", "Order.swift", "OrderTests.swift", "Shop.swift"]);
+        p.sets_files_apart = true;
+        assert_eq!(rows(&p), ["v changes 3", "  src/ 2", "    src/Cart.swift", "    src/Order.swift", "  notes.txt", "> tests 2"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, id) = app_with(dir.path(), p);
+        app.projects[0].comparison =
+            Some(Comparison { target: "main".into(), title: "main".into(), fork_point: false, base: "0000000".into(), other: None, stash: None });
+        app.projects[0].compare_changes = vec![changes()[0].clone(), changes()[4].clone()].into();
+        let key = app.files_key(id, FileList::Compared).unwrap();
+        assert_eq!(describe(&app.files_listing(id, FileList::Compared, &key).rows), ["v changes 2", "  src/ 1", "    src/Order.swift", "  notes.txt"]);
+    }
+
+    #[test]
+    fn new_files_are_among_the_unstaged_ones() {
+        let all = changes();
+        let list = [(0, Stage::Staged), (0, Stage::Unstaged), (4, Stage::Unstaged)];
+        let list = list.map(|(i, stage): (usize, Stage)| FileChange { stage: Some(stage), ..all[i].clone() });
+        let wanted = ["v staged 1", "  src/Order.swift (staged)", "v changes 2", "  notes.txt", "  src/Order.swift"];
+        assert_eq!(describe(&change_tree::rows_from("", &list, change_tree::of_flat(true), &HashSet::new(), &"".into(), true, AMONG)), wanted);
+    }
+
+    #[test]
+    fn a_groups_list_has_no_header_for_them() {
+        let member = |changes: Vec<FileChange>, folded: &str, headers| Member {
+            id: 1,
+            title: "shop".into(),
+            branch: None,
+            changes: Cow::Owned(changes),
+            collapsed: Cow::Owned(HashSet::from([folded.to_string()])),
+            from: "",
+            headers,
+        };
+        let wanted = ["@ shop 5", "  src/Cart.swift", "  notes.txt", "  src/Order.swift", "  Tests/OrderTests.swift", "  Tests/Helpers/Shop.swift"];
+        assert_eq!(describe(&group_changes::rows(&[member(changes(), "g:unversioned", AMONG)], true, &HashSet::new(), &"".into())), wanted);
+
+        // With a staging area and the tests apart, a new test is under the unstaged ones', and folded with them.
+        let both = ListHeaders { files_apart: true, new_among: true };
+        let list = [&changes()[0], &fc("Tests/New.swift", ChangeKind::Untracked)].map(|c| FileChange { stage: Some(Stage::Unstaged), ..c.clone() });
+        let next = group_changes::ordered_files(&[member(list.to_vec(), "g:changes.tests", both)], true, &"".into(), None);
+        assert_eq!(next.iter().map(|(_, c)| c.path.as_str()).collect::<Vec<_>>(), ["src/Order.swift"]);
+    }
+
+    #[test]
+    fn a_folder_of_new_files_alone_can_be_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, id) = app_with(dir.path(), project_with(changes(), false));
+        let helpers = [("Tests/Helpers".to_string(), true)];
+        assert_eq!(app.ignore_targets("d:unversioned:Tests/Helpers", id), helpers);
+        assert_eq!(app.ignore_targets("d:changes:Tests", id), []);
+        app.projects[0].lists_new_among = true;
+        assert_eq!(app.ignore_targets("d:changes:Tests/Helpers", id), helpers);
+        assert_eq!(app.ignore_targets("d:changes:Tests", id), [], "one of its files is git's");
+    }
+
+    #[test]
+    fn the_setting_is_of_every_list_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, id) = app_with(dir.path(), project_with(changes(), false));
+        assert!(app.new_files_item("g:changes").is_none() && app.new_files_item("g:unversioned").is_some());
+        let key = app.files_key(id, FileList::Changes);
+        app.set_new_files_among(true);
+        assert!(app.files_key(id, FileList::Changes) != key, "the list is made again");
+        assert_eq!(rows(&app.projects[0])[0], "v changes 5");
+        assert!(Settings::load(&dir.path().join("settings.ini")).new_files_among);
+        assert!(app.new_files_item("g:changes").is_some() && app.new_files_item("g:staged").is_none());
+        app.set_new_files_among(false);
+        assert_eq!(rows(&app.projects[0])[0], "v changes 3");
+    }
+
+    #[test]
     fn a_groups_list_has_them_under_each_repository() {
         let (all, folded) = (changes(), change_tree::apart_headers());
         let docs = [all[1].clone()];
         let site = [all[0].clone(), all[1].clone()];
-        let member = |id: ProjectId, title: &str, changes, files_apart| Member {
+        let member = |id: ProjectId, title: &str, changes, headers| Member {
             id,
             title: title.into(),
             branch: None,
             changes: Cow::Borrowed(changes),
             collapsed: Cow::Borrowed(&folded),
             from: "",
-            files_apart,
+            headers,
         };
-        let members = [member(1, "shop", &all[..], true), member(2, "docs", &docs[..], false), member(3, "site", &site[..], true)];
+        let members = [member(1, "shop", &all[..], APART), member(2, "docs", &docs[..], ListHeaders::default()), member(3, "site", &site[..], APART)];
         let wanted = [
             "@ shop 5",
             "  src/Cart.swift",

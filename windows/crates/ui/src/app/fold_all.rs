@@ -244,7 +244,7 @@ mod tests {
         let all = |folded: &[&str], flat: bool| {
             let folded = folded.iter().map(|id| id.to_string()).collect();
             let grouping = if flat { change_tree::Grouping::Flat } else { change_tree::Grouping::Directory };
-            FoldAll::of(&change_tree::rows_from("", &changes(), grouping, &folded, &"".into(), true, false))
+            FoldAll::of(&change_tree::rows_from("", &changes(), grouping, &folded, &"".into(), true, change_tree::ListHeaders::default()))
         };
         assert_eq!(all(&[], false), Some(FoldAll::Fold));
         assert_eq!(all(&["d:changes:docs", "d:changes:Tests/Helpers", "d:unversioned:tools"], false), Some(FoldAll::Fold), "src is still open");

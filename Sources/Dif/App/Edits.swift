@@ -49,7 +49,7 @@ extension AppStore {
     func selectedChanges(in project: Project) -> [FileChange] {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
-        return ChangeTree.files(for: ids, in: visibleChanges(in: project), filesApart: project.changesApart.isOn)
+        return ChangeTree.files(for: ids, in: visibleChanges(in: project), headers: project.changesApart.headers)
     }
 
     /// Whether Rollback has anything to act on in the selection: asked each time its button is drawn.
@@ -57,7 +57,7 @@ extension AppStore {
         var ids = project.selectedChangeIDs
         if let primary = project.selectedChangeID { ids.insert(primary) }
         guard !ids.isEmpty else { return false }
-        let rows = ChangeTree.RowSet(ids, filesApart: project.changesApart.isOn)
+        let rows = ChangeTree.RowSet(ids, headers: project.changesApart.headers)
         return visibleChanges(in: project).contains { Self.canRollback($0) && rows.holds($0) }
     }
 
@@ -66,7 +66,7 @@ extension AppStore {
         if project.selectedChangeIDs.count > 1, project.selectedChangeIDs.contains(row.id) {
             return selectedChanges(in: project)
         }
-        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project), filesApart: project.changesApart.isOn)
+        return ChangeTree.files(for: [row.id], in: visibleChanges(in: project), headers: project.changesApart.headers)
     }
 
     /// The local change the viewer is showing, if that is what it shows.
@@ -547,8 +547,8 @@ extension AppStore {
         })
     }
 
-    /// What a right-click in the Changes list would ignore: untracked files, and folders under Unversioned Files — the
-    /// selection if the row is in it, else the row. A file inside a folder that is ignored too is left to the folder.
+    /// What a right-click in the Changes list would ignore: untracked files, and folders under Unversioned Files or, with
+    /// these among the changes, folders that have nothing else to list — the selection if the row is in it, else the row. A file inside a folder that is ignored too is left to the folder.
     func ignoreTargets(for row: ChangeRow, in project: Project) -> [(path: String, isDirectory: Bool)] {
         let ids = project.selectedChangeIDs.count > 1 && project.selectedChangeIDs.contains(row.id) ? project.selectedChangeIDs : [row.id]
         var folders: [String] = []
@@ -557,13 +557,18 @@ extension AppStore {
         for id in ids {
             if untracked.contains(id) {
                 files.append(ChangeRow.path(ofFileID: id))
-            } else if id.hasPrefix("d:unversioned:") {
-                folders.append(String(id.dropFirst("d:unversioned:".count)))
+            } else if let (group, folder) = ChangeTree.directory(ofID: id), group == "unversioned" || group == "changes" && hasOnlyNewFiles(id, in: project) {
+                folders.append(folder)
             }
         }
         folders = folders.filter { folder in !folders.contains { $0 != folder && folder.hasPrefix($0 + "/") } }
         files = files.filter { file in !folders.contains { file.hasPrefix($0 + "/") } }
         return folders.sorted().map { ($0, true) } + files.sorted().map { ($0, false) }
+    }
+
+    private func hasOnlyNewFiles(_ folder: String, in project: Project) -> Bool {
+        let headers = project.changesApart.headers
+        return headers.contains(.newAmong) && ChangeTree.files(for: [folder], in: project.listed, headers: headers).allSatisfy { $0.kind == .untracked }
     }
 
     func pushUndo(_ item: UndoItem) {
@@ -706,6 +711,7 @@ extension AppStore {
             // The tabs of what moved follow it (#120), and the marks (#221).
             project.moveTabs(moved)
             self.moveMarks(in: project, moved)
+            self.moveLineMarks(in: project, moved)
             if project.followsList, let path = project.browsedPath ?? shown, let now = moved(path) {
                 self.browse(now, in: project, line: nil)
             } else if !project.followsList, project.id == self.selectedProjectID {

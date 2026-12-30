@@ -153,12 +153,12 @@ impl App {
         let gone: HashSet<String> = leaving.iter().map(ChangeRow::change_id).collect();
         // A folder's row goes with the last file under it.
         let apart = p.apart_in(FileList::Changes);
-        let own = change_tree::files_for(&HashSet::from([current]), self.visible_changes(id), apart.is_on);
+        let own = change_tree::files_for(&HashSet::from([current]), self.visible_changes(id), apart.headers());
         if own.is_empty() || !own.iter().all(|c| gone.contains(&ChangeRow::change_id(c))) {
             return;
         }
         let listed = |folded: &HashSet<String>| -> Vec<String> {
-            let rows = change_tree::rows_from(p.listed_from(), &p.shown(), self.settings.grouping, folded, &p.file_filter(), true, apart.is_on);
+            let rows = change_tree::rows_from(p.listed_from(), &p.shown(), self.settings.grouping, folded, &p.file_filter(), true, apart.headers());
             let files = rows.iter().filter_map(ChangeRow::file).filter(|c| c.stage == stage && (!apart.hides(c) || gone.contains(&ChangeRow::change_id(c))));
             files.map(ChangeRow::change_id).collect()
         };

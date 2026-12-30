@@ -310,6 +310,18 @@ pub enum BranchUpdate {
     Diverged { ahead: usize, behind: usize },
 }
 
+/// How git's settings have a pull into `branch` join the two sides once both have commits; None when they say nothing.
+pub fn configured_pull(branch: &str, dir: &Path) -> Option<PullMode> {
+    [format!("branch.{branch}.rebase"), "pull.rebase".into()].into_iter().find_map(|key| {
+        let value = run_string(dir, ["config".to_string(), "--get".into(), key]).unwrap_or_default().trim().to_lowercase();
+        match value.as_str() {
+            "" => None,
+            "false" | "no" | "off" | "0" => Some(PullMode::Merge),
+            _ => Some(PullMode::Rebase),
+        }
+    })
+}
+
 /// The remote (a name, a URL, or "." for this repository) and the branch there that `branch` follows, as its
 /// settings say; None when it follows nothing, or nothing a plain fetch of one branch can bring in.
 pub fn fetch_source(branch: &str, dir: &Path) -> Option<(String, String)> {

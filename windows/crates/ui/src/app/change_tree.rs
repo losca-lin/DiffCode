@@ -93,21 +93,31 @@ impl ChangeRow {
 
 const STAGED_MARK: char = '\u{1}';
 
-/// Which group of the list a change is under: "staged" (#35), "unversioned" or "changes".
-pub fn group_of(change: &FileChange) -> &'static str {
+/// The headers a list of changes has besides the usual ones, or does without.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ListHeaders {
+    /// The tests and the images under headers of their own.
+    pub files_apart: bool,
+    /// Untracked files among the changes, under no header of their own (#222).
+    pub new_among: bool,
+}
+
+/// Which part of the list a change is in: "staged" (#35), "unversioned" or "changes".
+pub fn list_of(change: &FileChange, headers: ListHeaders) -> &'static str {
     if change.is_staged() {
         "staged"
-    } else if change.kind == ChangeKind::Untracked {
+    } else if change.kind == ChangeKind::Untracked && !headers.new_among {
         "unversioned"
     } else {
         "changes"
     }
 }
 
-/// `group_of`, in a list that may set files apart: "tests", or in the staging-area mode "staged.tests" and the like.
-pub fn group_in(change: &FileChange, files_apart: bool) -> &'static str {
-    let group = group_of(change);
-    match files_apart.then(|| ApartKind::of(change)).flatten() {
+/// The header a change is under: its part of the list or, for a file set apart, "tests", in the staging-area mode
+/// "staged.tests" and the like.
+pub fn group_of(change: &FileChange, headers: ListHeaders) -> &'static str {
+    let group = list_of(change, headers);
+    match headers.files_apart.then(|| ApartKind::of(change)).flatten() {
         Some(kind) => apart_group(if change.stage.is_some() { group } else { "" }, kind),
         None => group,
     }
@@ -178,14 +188,15 @@ pub fn passes(change: &FileChange, filter: &Finder, from: &str) -> bool {
 
 /// `rows_from` the repository's top.
 pub fn rows(changes: &[FileChange], flat: bool, collapsed: &HashSet<String>, filter: &FileFilter, split_unversioned: bool) -> Vec<ChangeRow> {
-    rows_from("", changes, of_flat(flat), collapsed, filter, split_unversioned, false)
+    rows_from("", changes, of_flat(flat), collapsed, filter, split_unversioned, ListHeaders::default())
 }
 
 /// The rows of a list of changes, whose tree starts at the folder `from`: the way there, the same for every file, is not
 /// drawn. What is elsewhere follows by its whole path.
 /// `split_unversioned`: untracked files under their own "Unversioned Files" header.
-/// `files_apart`: the tests and the images come last, each under a header of their own (`FilesApart`). In the staging-area
-/// mode each of its lists has them at its own end, as what a commit takes is what is under "Staged".
+/// `headers`: with `files_apart` the tests and the images come last, each under a header of their own (`FilesApart`). In the
+/// staging-area mode each of its lists has them at its own end, as what a commit takes is what is under "Staged". With
+/// `new_among` untracked files are among the changes after all (#222).
 pub fn rows_from(
     from: &str,
     changes: &[FileChange],
@@ -193,8 +204,9 @@ pub fn rows_from(
     collapsed: &HashSet<String>,
     filter: &FileFilter,
     split_unversioned: bool,
-    files_apart: bool,
+    headers: ListHeaders,
 ) -> Vec<ChangeRow> {
+    let files_apart = headers.files_apart;
     let visible = passing(changes, filter, from);
     // The files of a list that stay in it, then those set apart.
     let divided = |files: &[&FileChange], key: &str, list: &str, depth: usize| {
@@ -222,11 +234,11 @@ pub fn rows_from(
         if files_apart {
             groups.extend(ApartKind::ALL.map(|kind| (apart_group("", kind), title_of(kind))));
         }
-        return grouped(&visible, groups, grouping, collapsed, from, |c| group_in(c, files_apart));
+        return grouped(&visible, groups, grouping, collapsed, from, |c| group_of(c, headers));
     }
     let mut out = Vec::new();
     for (key, title) in groups {
-        let list: Vec<&FileChange> = visible.iter().copied().filter(|c| group_of(c) == key).collect();
+        let list: Vec<&FileChange> = visible.iter().copied().filter(|c| list_of(c, headers) == key).collect();
         out.extend(section(key, title, &list, 0, collapsed, || divided(&list, key, key, 1)));
     }
     out
@@ -259,7 +271,7 @@ fn side_of(change: &FileChange) -> &'static str {
 
 /// `files_for`, of the rows of `side_rows`: what the filter leaves out is not under them.
 pub fn side_files_for(ids: &HashSet<String>, changes: &[FileChange], filter: &FileFilter) -> Vec<FileChange> {
-    let rows = RowSet::new(ids, false);
+    let rows = RowSet::new(ids, ListHeaders::default());
     passing(changes, filter, "").into_iter().filter(|c| rows.holds_in(c, side_of(c))).cloned().collect()
 }
 
@@ -440,18 +452,18 @@ fn emit(node: &Node, path: &str, group: &str, depth: usize, collapsed: &HashSet<
 
 /// Files in display order, ignoring what is collapsed.
 pub fn ordered_files(changes: &[FileChange], flat: bool, filter: &FileFilter, split_unversioned: bool) -> Vec<FileChange> {
-    ordered_files_from("", changes, flat, filter, split_unversioned, false)
+    ordered_files_from("", changes, flat, filter, split_unversioned, ListHeaders::default())
 }
 
 /// The same, of a list that starts at the folder `from`.
-pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &FileFilter, split_unversioned: bool, files_apart: bool) -> Vec<FileChange> {
-    rows_from(from, changes, of_flat(flat), &HashSet::new(), filter, split_unversioned, files_apart).into_iter().filter_map(|r| r.file().cloned()).collect()
+pub fn ordered_files_from(from: &str, changes: &[FileChange], flat: bool, filter: &FileFilter, split_unversioned: bool, headers: ListHeaders) -> Vec<FileChange> {
+    rows_from(from, changes, of_flat(flat), &HashSet::new(), filter, split_unversioned, headers).into_iter().filter_map(|r| r.file().cloned()).collect()
 }
 
 /// The files a set of rows stands for (file rows, and everything under folder and group rows), in the order of
 /// `changes`, each once.
-pub fn files_for<'a>(ids: &HashSet<String>, changes: impl IntoIterator<Item = &'a FileChange>, files_apart: bool) -> Vec<FileChange> {
-    let rows = RowSet::new(ids, files_apart);
+pub fn files_for<'a>(ids: &HashSet<String>, changes: impl IntoIterator<Item = &'a FileChange>, headers: ListHeaders) -> Vec<FileChange> {
+    let rows = RowSet::new(ids, headers);
     changes.into_iter().filter(|c| rows.holds(c)).cloned().collect()
 }
 
@@ -463,12 +475,12 @@ pub struct RowSet<'a> {
     folders: Vec<(&'a str, String)>,
     /// A module's header: the section it is in, and the module (its first folder, "" for a file at the root).
     modules: Vec<(&'a str, &'a str)>,
-    files_apart: bool,
+    headers: ListHeaders,
 }
 
 impl<'a> RowSet<'a> {
-    pub fn new(ids: impl IntoIterator<Item = &'a String>, files_apart: bool) -> Self {
-        let mut set = RowSet { files: HashSet::new(), groups: HashSet::new(), folders: Vec::new(), modules: Vec::new(), files_apart };
+    pub fn new(ids: impl IntoIterator<Item = &'a String>, headers: ListHeaders) -> Self {
+        let mut set = RowSet { files: HashSet::new(), groups: HashSet::new(), folders: Vec::new(), modules: Vec::new(), headers };
         for id in ids {
             if let Some(rest) = id.strip_prefix("f:") {
                 set.files.insert((rest.starts_with(STAGED_MARK), ChangeRow::path_of(id)));
@@ -488,7 +500,7 @@ impl<'a> RowSet<'a> {
         if self.groups.is_empty() && self.folders.is_empty() && self.modules.is_empty() {
             return self.is_picked(change);
         }
-        self.holds_in(change, group_in(change, self.files_apart))
+        self.holds_in(change, group_of(change, self.headers))
     }
 
     fn is_picked(&self, change: &FileChange) -> bool {
@@ -500,7 +512,7 @@ impl<'a> RowSet<'a> {
         if self.is_picked(change) || self.groups.contains(group) {
             return true;
         }
-        let is_apart = self.files_apart && apart_kind(group).is_some();
+        let is_apart = self.headers.files_apart && apart_kind(group).is_some();
         // The staging-area mode's lists hold what is set apart at their ends too.
         let in_list = || is_apart && group.split_once('.').is_some_and(|(list, _)| self.groups.contains(list));
         // "c" is the single group of a commit's file list.
@@ -558,15 +570,15 @@ mod tests {
             fc("root.md", ChangeKind::Modified),
         ];
         let ids: HashSet<String> = ["changes.m:linksight-ws-sql".to_string()].into_iter().collect();
-        let files: Vec<String> = files_for(&ids, &changes, false).into_iter().map(|c| c.path).collect();
+        let files: Vec<String> = files_for(&ids, &changes, ListHeaders::default()).into_iter().map(|c| c.path).collect();
         assert_eq!(files, ["linksight-ws-sql/A.java", "linksight-ws-sql/B.java"]);
         // The repository's own header holds what has no folder at all.
         let root: HashSet<String> = ["changes.m:".to_string()].into_iter().collect();
-        let files: Vec<String> = files_for(&root, &changes, false).into_iter().map(|c| c.path).collect();
+        let files: Vec<String> = files_for(&root, &changes, ListHeaders::default()).into_iter().map(|c| c.path).collect();
         assert_eq!(files, ["root.md"]);
         // And a section's own header still holds all of them.
         let section: HashSet<String> = ["g:changes".to_string()].into_iter().collect();
-        assert_eq!(files_for(&section, &changes, false).len(), 4);
+        assert_eq!(files_for(&section, &changes, ListHeaders::default()).len(), 4);
     }
 
     fn fc(path: &str, kind: ChangeKind) -> FileChange {
@@ -591,7 +603,7 @@ mod tests {
             }
             _ => panic!(),
         }
-        let picked = files_for(&["d:changes:app/src/main".to_string()].into_iter().collect(), &changes, false);
+        let picked = files_for(&["d:changes:app/src/main".to_string()].into_iter().collect(), &changes, ListHeaders::default());
         assert_eq!(picked.len(), 2);
         let hidden = ancestors("app/src/main/A.kt", &["d:changes:app/src/main".to_string()].into_iter().collect(), None);
         assert_eq!(hidden.len(), 1);
@@ -615,7 +627,7 @@ mod tests {
         assert_eq!(ids, ["g:staged", staged_id.as_str(), "g:changes", "f:a.txt", "g:unversioned", "f:new.txt"]);
         assert_ne!(staged_id, "f:a.txt");
         assert_eq!(ChangeRow::path_of(&staged_id), "a.txt");
-        let only = |id: &str| files_for(&HashSet::from([id.to_string()]), &changes, false).into_iter().map(|c| c.stage).collect::<Vec<_>>();
+        let only = |id: &str| files_for(&HashSet::from([id.to_string()]), &changes, ListHeaders::default()).into_iter().map(|c| c.stage).collect::<Vec<_>>();
         assert_eq!(only("g:staged"), [Some(Stage::Staged)]);
         assert_eq!(only("f:a.txt"), [Some(Stage::Unstaged)]);
     }

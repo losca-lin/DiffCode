@@ -700,7 +700,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     }
     let list_id = ids::list();
     let from = p.listed_from().to_string();
-    let files_apart = p.apart_in(FileList::Changes).is_on;
+    let headers = p.apart_in(FileList::Changes).headers();
     let shown = p.shown();
     let Some(listing) = kept_files(app, vs, id, FileList::Changes) else { return };
     let rows = &listing.rows;
@@ -740,7 +740,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     }
     if let Some(i) = clicks.tick {
         // A partly ticked file or folder becomes wholly ticked, as a mixed checkbox does.
-        let files = change_tree::files_for(&HashSet::from([rows[i].id.clone()]), app.visible_changes(id), files_apart);
+        let files = change_tree::files_for(&HashSet::from([rows[i].id.clone()]), app.visible_changes(id), headers);
         if let Some(p) = app.project(id) {
             if !files.is_empty() {
                 let all_on = files.iter().all(|f| p.inclusion(f) == Inclusion::On);
@@ -1006,6 +1006,10 @@ fn change_menu(app: &mut App, id: ProjectId, row: &ChangeRow) -> Vec<MenuItem> {
                 p.unfold_all(FileList::Changes);
             }
         }));
+        if let Some(item) = app.new_files_item(&row.id) {
+            items.push(MenuItem::separator());
+            items.push(item);
+        }
         if let Some(only) = row.folder().and_then(|folder| app.only_folder_item(id, folder)) {
             items.push(MenuItem::separator());
             items.push(only);

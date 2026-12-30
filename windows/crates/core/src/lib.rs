@@ -12,6 +12,7 @@ pub mod change_digest;
 pub mod util;
 pub mod text_codec;
 pub mod json;
+pub mod line_mark;
 pub mod record_lines;
 pub mod patched_file;
 pub mod codex_records;

@@ -63,11 +63,11 @@ extension AppStore {
         let gone = Set(leaving.map { ChangeRow.fileID($0) })
         // A folder's row goes with the last file under it.
         let apart = project.changesApart
-        let own = ChangeTree.files(for: [current], in: visibleChanges(in: project), filesApart: apart.isOn)
+        let own = ChangeTree.files(for: [current], in: visibleChanges(in: project), headers: apart.headers)
         guard !own.isEmpty, own.allSatisfy({ gone.contains(ChangeRow.fileID($0)) }) else { return }
         func listed(folded: Set<String>) -> [FileChange] {
             ChangeTree.rows(from: project.listedFrom, changes: project.shown, flat: settings.flatList, collapsed: folded,
-                            filter: project.fileFilter, splitUnversioned: true, filesApart: apart.isOn)
+                            filter: project.fileFilter, splitUnversioned: true, headers: apart.headers)
                 .compactMap(\.file).filter { $0.stage == stage }
         }
         let all = listed(folded: []).filter { !apart.hides($0) || gone.contains(ChangeRow.fileID($0)) }.map { ChangeRow.fileID($0) }

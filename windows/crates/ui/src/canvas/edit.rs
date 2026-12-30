@@ -9,6 +9,7 @@ use std::time::Instant;
 use super::{CanvasAction, CodeCanvas, Mode, TextSel};
 use crate::core::diff::{DiffDocument, Hunk, Side};
 use crate::core::editor_session::{EditKind, EditorSession, Outcome, Selection};
+use crate::core::line_mark::LineMark;
 use crate::core::text_editing::{self, TextPosition};
 use crate::input::{EditCommand, Event, Key, Modifiers};
 use crate::text_field::Clipboard;
@@ -630,6 +631,10 @@ impl CodeCanvas {
             for outcome in outcomes {
                 a.apply(outcome.change);
             }
+        }
+        if let Some(doc) = self.doc.as_ref().filter(|_| side == Side::Right && !self.line_marks.is_empty()) {
+            let edits: Vec<_> = outcomes.iter().map(|o| o.change).collect();
+            self.line_marks = LineMark::follow(&self.line_marks, &edits, doc.right.lines());
         }
         if self.wraps_lines() {
             let edits: Vec<_> = outcomes.iter().map(|o| o.raw).collect();

@@ -67,7 +67,7 @@ extension AppStore {
             let from = "refs/heads/" + local
             let exists = await Git.resolveCommit(target.ref, in: root) != nil
             let incoming = exists ? await Git.commits("\(from)..\(target.ref)", in: root, limit: 50) : []
-            guard incoming.isEmpty else { return self.offerToPullFirst(incoming, local: local, isHead: isHead, target: target, in: project) }
+            guard incoming.isEmpty else { return await self.offerToPullFirst(incoming, local: local, isHead: isHead, target: target, in: project) }
             let commits = exists ? await Git.commits("\(target.ref)..\(from)", in: root, limit: 50)
                                  : await Git.commits(from, "--not", "--remotes=" + target.remote, in: root, limit: 50)
             guard !exists || !commits.isEmpty else {
@@ -110,7 +110,7 @@ extension AppStore {
 
     /// The remote's branch has commits the local one lacks, so git would turn the push away. There is no force here:
     /// that is offered only for the branch it follows.
-    private func offerToPullFirst(_ incoming: [Commit], local: String, isHead: Bool, target: Git.RemoteBranch, in project: Project) {
+    private func offerToPullFirst(_ incoming: [Commit], local: String, isHead: Bool, target: Git.RemoteBranch, in project: Project) async {
         var request = DialogRequest(style: .caution, symbol: "arrow.triangle.branch",
                                     title: L("\(target.name) has commits \(local) does not", "\(target.name) 有 \(local) 没有的提交"),
                                     message: isHead
@@ -123,39 +123,43 @@ extension AppStore {
         request.target = pushTarget(target.name, from: local, in: project)
         request.items = incoming.prefix(5).map { DialogRequest.Item(title: $0.subject, detail: $0.shortHash, symbol: "smallcircle.filled.circle") }
         request.hiddenCount = max(0, incoming.count - 5)
+        // Commits to push too: they follow by themselves (#223). Without, the branch only moves forward.
+        if isHead, await !Git.commits("\(target.ref)..refs/heads/\(local)", in: project.url, limit: 1).isEmpty {
+            return await askHowToPull(request, into: local, from: target, named: target.name, then: .push, in: project)
+        }
         if isHead { request.onConfirm = { [weak self] in self?.pull(in: project, from: target) } }
         ask(request)
     }
 
     private func performPush(_ local: String, to target: Git.RemoteBranch, setUpstream: Bool, isHead: Bool, in project: Project) {
         runActivity(L("Pushing \(local)…", "正在推送 \(local)…"), cancellable: true, in: project) { [weak self] in
-            do {
-                try await Git.pushBranch(local, to: target.remote, as: target.branch, setUpstream: setUpstream, in: project.url)
-                self?.endPushedCommits(in: project)
-                self?.afterBranchesChanged(project)
-                self?.showToast(setUpstream ? L("Pushed \(local) to \(target.name), which it follows now", "已把 \(local) 推送到 \(target.name)，以后跟踪它")
-                                            : L("Pushed \(local) to \(target.name)", "已把 \(local) 推送到 \(target.name)"))
-            } catch is CancellationError {
-                self?.afterBranchesChanged(project)
-            } catch {
-                guard let self else { return }
-                self.afterBranchesChanged(project)
-                guard let failure = error as? Git.Failure, Git.isRejectedAsBehind(failure.message) else {
-                    return self.showFailure(L("Push failed", "推送失败"), error, note: self.remoteNote(error))
-                }
-                guard isHead else {
-                    return self.showFailure(L("Push failed", "推送失败"), error,
-                                            note: L("\(target.name) has commits \(local) doesn't. Check out \(local) and pull them first, then push again.",
-                                                    "\(target.name) 有 \(local) 没有的提交。请先检出 \(local) 并拉取它们，再推送。"))
-                }
-                var request = DialogRequest(style: .caution, symbol: "arrow.down.circle",
-                                            title: L("Push rejected: \(target.name) has commits you don't have", "推送被拒绝：\(target.name) 有你本地没有的提交"),
-                                            message: L("Pull them first, then push again.", "请先拉取，再推送。"),
-                                            confirmTitle: L("Pull", "拉取"))
-                request.output = failure.message
-                request.onConfirm = { [weak self] in self?.pull(in: project, from: target) }
-                self.ask(request)
+            await self?.sendPush(local, to: target, setUpstream: setUpstream, isHead: isHead, pulled: false, in: project)
+        }
+    }
+
+    /// The push itself, as part of a running activity; `pulled` when it follows a pull.
+    func sendPush(_ local: String, to target: Git.RemoteBranch, setUpstream: Bool, isHead: Bool, pulled: Bool, in project: Project) async {
+        do {
+            try await Git.pushBranch(local, to: target.remote, as: target.branch, setUpstream: setUpstream, in: project.url)
+            endPushedCommits(in: project)
+            afterBranchesChanged(project)
+            let done = setUpstream ? L("Pushed \(local) to \(target.name), which it follows now", "已把 \(local) 推送到 \(target.name)，以后跟踪它")
+                                   : L("Pushed \(local) to \(target.name)", "已把 \(local) 推送到 \(target.name)")
+            showToast(pulled ? L("Pulled · ", "已拉取 · ") + done : done)
+        } catch is CancellationError {
+            afterBranchesChanged(project)
+        } catch {
+            afterBranchesChanged(project)
+            guard let failure = error as? Git.Failure, Git.isRejectedAsBehind(failure.message) else {
+                return showFailure(L("Push failed", "推送失败"), error, note: remoteNote(error))
             }
+            guard isHead else {
+                return showFailure(L("Push failed", "推送失败"), error,
+                                   note: L("\(target.name) has commits \(local) doesn't. Check out \(local) and pull them first, then push again.",
+                                           "\(target.name) 有 \(local) 没有的提交。请先检出 \(local) 并拉取它们，再推送。"))
+            }
+            await askHowToPull(rejectedPush(target.name, failure), into: local, from: target, named: target.name,
+                               then: setUpstream ? .pushAndFollow : .push, in: project)
         }
     }
 

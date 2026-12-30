@@ -1,20 +1,33 @@
-import Foundation
+import AppKit
 
 // The tests and the images of a list, each under a header of their own, folded: what is left is what the user reviews, and
 // they are still counted, ticked and committed. A setting, off at first, for the changes, a comparison and a commit's files.
+
+/// The headers a list of changes has besides the usual ones, or does without.
+struct ListHeaders: OptionSet {
+    let rawValue: Int
+    /// The tests and the images under headers of their own.
+    static let filesApart = ListHeaders(rawValue: 1)
+    /// Untracked files among the changes, under no header of their own (#222).
+    static let newAmong = ListHeaders(rawValue: 2)
+}
 
 /// How one list has the files that may be set apart.
 struct FilesApart {
     /// Whether they are under headers of their own: with the setting on, in a list that has other files too.
     var isOn = false
+    /// Untracked files are among the changes.
+    var newAmong = false
     /// The rows folded in the list, those headers among them unless they were opened.
     var collapsed: Set<String> = []
+
+    var headers: ListHeaders { (isOn ? ListHeaders.filesApart : []).union(newAmong ? .newAmong : []) }
 
     func kind(of change: FileChange) -> ApartKind? { isOn ? ApartKind.of(change) : nil }
 
     /// Whether a file is set apart and folded away: Next File and a list's first pick pass it by.
     func hides(_ change: FileChange) -> Bool {
-        kind(of: change) != nil && collapsed.contains("g:" + ChangeTree.group(of: change, filesApart: true))
+        kind(of: change) != nil && collapsed.contains("g:" + ChangeTree.group(of: change, headers))
     }
 
     /// The files to go through, of all those in a list: without the ones folded away, but for the one picked.
@@ -50,7 +63,7 @@ extension Project {
     var commitApart: FilesApart { apart(commitMix, commitCollapsed, filter: "") }
 
     private func apart(_ mix: ApartMix, _ collapsed: Set<String>, filter: FileFilter) -> FilesApart {
-        FilesApart(isOn: setsFilesApart && mix.isMixed, collapsed: filter.isEmpty ? collapsed : foldedInSearch)
+        FilesApart(isOn: setsFilesApart && mix.isMixed, newAmong: listsNewAmong, collapsed: filter.isEmpty ? collapsed : foldedInSearch)
     }
 
     /// Whether the list on screen has files to set apart, and so the button for it.
@@ -70,19 +83,19 @@ extension Project {
     func changesInOrder(flat: Bool) -> [FileChange] {
         let apart = changesApart
         return apart.reached(ChangeTree.orderedFiles(from: listedFrom, changes: shown, flat: flat, filter: fileFilter, splitUnversioned: true,
-                                                     filesApart: apart.isOn), picked: selectedChangeID)
+                                                     headers: apart.headers), picked: selectedChangeID)
     }
 
     func comparedInOrder(flat: Bool) -> [FileChange] {
         let apart = comparedApart
         return apart.reached(ChangeTree.orderedFiles(from: comparedFrom, changes: comparedShown, flat: flat, filter: fileFilter, splitUnversioned: true,
-                                                     filesApart: apart.isOn), picked: compareSelectedID)
+                                                     headers: apart.headers), picked: compareSelectedID)
     }
 
     func commitFilesInOrder(flat: Bool) -> [FileChange] {
         let apart = commitApart
         return apart.reached(ChangeTree.orderedFiles(from: commitFilesFrom, changes: commitFiles, flat: flat, filter: "", splitUnversioned: false,
-                                                     filesApart: apart.isOn), picked: selectedCommitFileID)
+                                                     headers: apart.headers), picked: selectedCommitFileID)
     }
 
     // MARK: Folding
@@ -127,5 +140,24 @@ extension AppStore {
             if settings.filesApart { project.foldApart() }
         }
         gitGraph.folded = ChangeTree.apartHeaders
+    }
+
+    /// Untracked files among the changes, in the order of the paths, or under a header of their own again (#222).
+    func setNewFilesAmong(_ on: Bool) {
+        guard settings.newFilesAmong != on else { return }
+        settings.newFilesAmong = on
+        settings.save()
+        for project in projects { project.listsNewAmong = on }
+    }
+
+    /// The menu item on a header that brings the untracked files among the changes, or sets them apart again.
+    func newFilesItem(for row: String) -> NSMenuItem? {
+        switch row {
+        case "g:unversioned":
+            ClosureMenuItem(L("List among the Changes", "和变更排在一起")) { [weak self] in self?.setNewFilesAmong(true) }
+        case "g:changes" where settings.newFilesAmong:
+            ClosureMenuItem(L("List Unversioned Files Separately", "未跟踪文件单独分组")) { [weak self] in self?.setNewFilesAmong(false) }
+        default: nil
+        }
     }
 }

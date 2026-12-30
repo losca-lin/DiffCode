@@ -278,6 +278,8 @@ pub struct Project {
     pub folded_in_search: HashSet<String>,
     /// The tests and the images are listed under headers of their own (the setting).
     pub sets_files_apart: bool,
+    /// The setting too: untracked files among the changes (#222).
+    pub lists_new_among: bool,
     /// What is typed over its lists is a regular expression: the setting, as it is.
     pub filters_by_pattern: bool,
     pub(super) apart_mixes: super::files_apart::ApartMixes,
@@ -511,6 +513,7 @@ impl Project {
             filter: Default::default(),
             folded_in_search: HashSet::new(),
             sets_files_apart: false,
+            lists_new_among: false,
             filters_by_pattern: false,
             apart_mixes: Default::default(),
             only_conflicts: false,

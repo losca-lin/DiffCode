@@ -224,6 +224,8 @@ private final class Pane {
     let openArrows = CAShapeLayer()
     let shutArrows = CAShapeLayer()
     let hotArrow = CAShapeLayer()
+    /// Behind the numbers of marked lines (#221).
+    let lineMarks: RectGroup
     /// ▶ beside a script's first line (#121), over the square that lights up under the pointer.
     let runLight = StillShapeLayer()
     let runMark = StillShapeLayer()
@@ -245,6 +247,7 @@ private final class Pane {
         hoveredFoldBar = RectGroup(host: band, z: 0.3)
         changeBars = (0..<3).map { _ in RectGroup(host: band, z: 0.25) }
         marks = looks.map { _ in RectGroup(host: band, z: 1) }
+        lineMarks = RectGroup(host: band, z: 1.5)
         bars = (0..<2).map { _ in RectGroup(host: band, z: 6) }
         words = looks.map { _ in RectGroup(host: text, z: 0) }
         hits = RectGroup(host: text, z: 1)
@@ -290,7 +293,7 @@ private final class Pane {
     }
 
     func clearDecor() {
-        (lines + marks + bars + words + changeBars + [excluded, hits, currentHit, selection, foldBars, hoveredFoldBar]).forEach { $0.clear() }
+        (lines + marks + bars + words + changeBars + [excluded, hits, currentHit, selection, foldBars, hoveredFoldBar, lineMarks]).forEach { $0.clear() }
         [openArrows, shutArrows, hotArrow, runLight, runMark].forEach { $0.path = nil }
         focus.isHidden = true
         decorRows = 0..<0
@@ -581,6 +584,22 @@ final class CodeCanvasView: NSView {
         didSet { invalidate(.decor) }
     }
 
+    /// The file's marked lines (#221) where they are on the right side, nil for one that is not in this version. They go along
+    /// with what is typed.
+    var lineMarks: [LineMark?] = [] {
+        didSet {
+            guard lineMarks != oldValue else { return }
+            let lines = Set(lineMarks.compactMap { $0?.line })
+            // Their numbers are drawn stronger.
+            if lines != markedLines { panes[1].dropGutterTiles() }
+            markedLines = lines
+            invalidate([.decor, .scroll])
+        }
+    }
+    private var markedLines: Set<Int> = []
+    /// The line of the right side a context menu was opened on, that of an unchanged line on the left too (0-based).
+    private(set) var contextMarkLine: Int?
+
     /// Gives every change a small button that puts it back the way the left side has it.
     var showsRevertButtons = false {
         didSet {
@@ -747,6 +766,8 @@ final class CodeCanvasView: NSView {
     /// system's overlay scroller came only while scrolling.
     private let sidewaysThumb = StillLayer()
     private var rulerMarks: [StillShapeLayer] = []
+    /// Where the marked lines are (#221), beside the changes.
+    private let rulerLineMarks = StillShapeLayer()
     private var revertLayers: [StillLayer] = []
     /// Where the visible revert buttons are, for clicks and hovering.
     private var revertHits: [(rect: CGRect, hunk: Int)] = []
@@ -838,6 +859,8 @@ final class CodeCanvasView: NSView {
             ruler.addSublayer(mark)
             rulerMarks.append(mark)
         }
+        rulerLineMarks.strokeColor = nil
+        ruler.addSublayer(rulerLineMarks)
         root.addSublayer(ruler)
         minimap.anchorPoint = .zero
         minimap.contentsGravity = .topLeft
@@ -903,6 +926,7 @@ final class CodeCanvasView: NSView {
         hoveredArrow = nil
         document = doc
         merge = threeWay.map { MergePart(text: $0, side: .theirs) } ?? doc?.threeWay.map { MergePart(text: $0, side: .ours) }
+        lineMarks = []
         hoveredMerge = nil
         hoveredRun = false
         updateRunMark()
@@ -1635,13 +1659,14 @@ final class CodeCanvasView: NSView {
         return CTLineCreateWithAttributedString(attributed)
     }
 
-    private func numberLine(_ number: Int) -> CTLine {
-        if let line = numberCache[number] { return line }
+    private func numberLine(_ number: Int, isMarked: Bool) -> CTLine {
+        let key = isMarked ? -number : number
+        if let line = numberCache[key] { return line }
         if numberCache.count > 1500 { numberCache.removeAll(keepingCapacity: true) }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(number), attributes: [
-            .font: codeFont.font, Self.colorKey: theme.gutterText,
+            .font: codeFont.font, Self.colorKey: isMarked ? theme.text : theme.gutterText,
         ]))
-        numberCache[number] = line
+        numberCache[key] = line
         return line
     }
 
@@ -1680,8 +1705,8 @@ final class CodeCanvasView: NSView {
         mode == .sideBySide && pane == .left ? gutterWidth - 10 : shift + numbersWidth - 10
     }
 
-    private func drawNumber(_ ctx: CGContext, _ number: Int, rightEdge: CGFloat, y: CGFloat) {
-        let line = numberLine(number)
+    private func drawNumber(_ ctx: CGContext, _ number: Int, rightEdge: CGFloat, y: CGFloat, isMarked: Bool = false) {
+        let line = numberLine(number, isMarked: isMarked)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         ctx.textPosition = CGPoint(x: rightEdge - width, y: y + codeFont.baseline)
         CTLineDraw(line, ctx)
@@ -1723,7 +1748,7 @@ final class CodeCanvasView: NSView {
                     let r = doc.unifiedRows[row]
                     let y = CGFloat(row - firstRow) * lh
                     if r.left >= 0, let number = doc.left.number(Int(r.left)) { drawNumber(ctx, number, rightEdge: shift + numberWidth - 4, y: y) }
-                    if r.right >= 0, let number = doc.right.number(Int(r.right)) { drawNumber(ctx, number, rightEdge: shift + numberWidth * 2 - 4, y: y) }
+                    if r.right >= 0, let number = doc.right.number(Int(r.right)) { drawNumber(ctx, number, rightEdge: shift + numberWidth * 2 - 4, y: y, isMarked: markedLines.contains(Int(r.right))) }
                     if r.kind != .context {
                         ctx.textPosition = CGPoint(x: shift + numberWidth * 2 + 4, y: y + codeFont.baseline)
                         CTLineDraw(signLine(added: r.kind == .added), ctx)
@@ -1734,7 +1759,7 @@ final class CodeCanvasView: NSView {
                 let rightEdge = numberEdge(tile.pane, shift: shift)
                 for row in firstRow...lastRow {
                     guard let number = doc.buffer(mode == .single ? .right : tile.pane).number(row) else { continue }
-                    drawNumber(ctx, number, rightEdge: rightEdge, y: CGFloat(row - firstRow) * lh)
+                    drawNumber(ctx, number, rightEdge: rightEdge, y: CGFloat(row - firstRow) * lh, isMarked: tile.pane == .right && markedLines.contains(row))
                 }
             }
         }
@@ -1807,13 +1832,13 @@ final class CodeCanvasView: NSView {
                 if mode == .unified {
                     let r = doc.unifiedRows[row]
                     if r.left >= 0, let number = doc.left.number(Int(r.left)) { drawNumber(ctx, number, rightEdge: shift + numberWidth - 4, y: y) }
-                    if r.right >= 0, let number = doc.right.number(Int(r.right)) { drawNumber(ctx, number, rightEdge: shift + numberWidth * 2 - 4, y: y) }
+                    if r.right >= 0, let number = doc.right.number(Int(r.right)) { drawNumber(ctx, number, rightEdge: shift + numberWidth * 2 - 4, y: y, isMarked: markedLines.contains(Int(r.right))) }
                     if r.kind != .context {
                         ctx.textPosition = CGPoint(x: shift + numberWidth * 2 + 4, y: y + codeFont.baseline)
                         CTLineDraw(signLine(added: r.kind == .added), ctx)
                     }
                 } else if let number = doc.buffer(mode == .single ? .right : pane).number(row) {
-                    drawNumber(ctx, number, rightEdge: numberEdge(pane, shift: shift), y: y)
+                    drawNumber(ctx, number, rightEdge: numberEdge(pane, shift: shift), y: y, isMarked: pane == .right && markedLines.contains(row))
                 }
             }
         }
@@ -2518,6 +2543,7 @@ final class CodeCanvasView: NSView {
             for outcome in outcomes { mapped.apply(outcome.change) }
             annotations = mapped
         }
+        if side == .right, !lineMarks.isEmpty { lineMarks = LineMark.follow(lineMarks, outcomes.map(\.change), in: doc.right.lines) }
         editCount += 1
         rebuildHunkRows()
         invalidate([.decor, .selection, .scroll])
@@ -2880,6 +2906,21 @@ final class CodeCanvasView: NSView {
         for k in 0..<3 { pane.changeBars[k].set(changeBars[k], color: theme.line(Self.kinds[k])) }
         updateArrows(pane, rows: rows, layout: layout)
         updateRunMark(pane, layout: layout)
+        updateLineMarks(pane, rows: rows, layout: layout)
+    }
+
+    /// The numbers of marked lines stand on a patch in the marks' colour (#221).
+    private func updateLineMarks(_ pane: Pane, rows: Range<Int>, layout: WrapLayout?) {
+        guard pane.side == .right, !lineMarks.isEmpty else { return pane.lineMarks.clear() }
+        let width = mode == .unified ? unifiedNumberWidth : numbersWidth - 8
+        let x = annotationWidth + (mode == .unified ? unifiedNumberWidth + 1 : 2)
+        let patches: [CGRect] = lineMarks.compactMap { mark in
+            guard let mark else { return nil }
+            let row = editRow(forLine: mark.line)
+            guard rows.contains(row), layout?.isFolded(.right, row: row) != true else { return nil }
+            return CGRect(x: x, y: rowY(.right, row) + 1, width: width, height: codeFont.lineHeight - 2)
+        }
+        pane.lineMarks.set(patches, color: theme.lineMark, radius: 3)
     }
 
     /// The runs of `rows` a pane shows lines of: all of them, less those folded away (bars and all).
@@ -3753,6 +3794,7 @@ final class CodeCanvasView: NSView {
         }
         contextHunk = hunkIndex(at: point)
         contextEditorLocation = editorLocation(at: point)
+        contextMarkLine = markLine(at: point)
         contextInAnnotations = annotationWidth > 0 && point.x >= annotationX && point.x < annotationX + annotationWidth
         contextAnnotationLine = contextInAnnotations ? rightLine(row: rowAt(.right, y: point.y + resolveScroll().right)) : nil
         // The menu takes the place of the commit's card.
@@ -3763,6 +3805,7 @@ final class CodeCanvasView: NSView {
     func noteContextHunk(_ index: Int?) {
         contextHunk = index
         contextEditorLocation = nil
+        contextMarkLine = nil
         contextInAnnotations = false
         contextAnnotationLine = nil
     }
@@ -3771,6 +3814,7 @@ final class CodeCanvasView: NSView {
     func noteContextAnnotation(line: Int?) {
         contextHunk = nil
         contextEditorLocation = nil
+        contextMarkLine = nil
         contextInAnnotations = true
         contextAnnotationLine = line
     }
@@ -3781,6 +3825,16 @@ final class CodeCanvasView: NSView {
         let side = pane(at: point)
         guard let position = position(at: point, pane: side), let src = source(pane: side, row: position.row) else { return nil }
         return fileLocation(src, column: position.column, doc)
+    }
+
+    /// The line of the right side under `point`, nil for one that only the left side has.
+    func markLine(at point: CGPoint) -> Int? {
+        guard let doc = document, case .text = doc.content, merge == nil, point.x < bounds.width - edgeWidth, foldHit(at: point) == nil else { return nil }
+        let side = pane(at: point), row = rowAt(side, y: point.y + (side == .left ? resolveScroll().left : resolveScroll().right))
+        guard row >= 0, row < paneRowCount(side), let src = source(pane: side, row: row) else { return nil }
+        if src.side == .right { return src.line }
+        guard !doc.hunks.contains(where: { src.line >= $0.leftStart && src.line < $0.leftStart + $0.leftCount }) else { return nil }
+        return doc.rightLine(forLine: src.line, side: .left)
     }
 
     /// Where a line of either side is in the file, 1-based: one of the left side stands for its place on the right.
@@ -3957,6 +4011,15 @@ final class CodeCanvasView: NSView {
             rulerMarks[k].fillColor = merge == nil && k < Self.kinds.count ? theme.mark(Self.kinds[k]) : theme.mark(looks[k])
             rulerMarks[k].path = paths[k].isEmpty ? nil : paths[k]
         }
+        let marked = CGMutablePath()
+        for mark in lineMarks {
+            guard let mark else { continue }
+            let row = Double(self.row(forLine: mark.line, side: .right))
+            marked.addRect(CGRect(x: 0, y: CGFloat(wrap?.unit(forRow: row, doc) ?? row) * scale, width: rulerWidth, height: 2))
+        }
+        rulerLineMarks.contentsScale = backingScale
+        rulerLineMarks.fillColor = theme.lineMarkStrong
+        rulerLineMarks.path = marked.isEmpty ? nil : marked
     }
 
     // MARK: Minimap
@@ -4423,6 +4486,13 @@ final class CodeCanvasView: NSView {
         let row = max(0, rowAt(.right, y: scroll.right + bounds.height * 0.3))
         if let src = source(pane: .right, row: min(row, max(0, paneRowCount(.right) - 1))) { return src.line + 1 }
         return 1
+    }
+
+    /// The line of the right side the commands for marks (#221) start from, 0-based: the caret's, or the one gone to last in a
+    /// file without a caret, else one in view.
+    func lineForMarks() -> Int {
+        if selection == nil, let focusLine, focusLine.side == .right { return focusLine.line }
+        return editorLocation().line - 1
     }
 
     /// The same, as the file itself counts its lines: in three panes (#178) it has git's markers where the result still has

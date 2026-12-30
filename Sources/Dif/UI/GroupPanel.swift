@@ -189,6 +189,10 @@ struct GroupPanel: View {
         menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { store.toggleGroupRow(row) })
         menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAll(inGroup: folder, .fold) })
         menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { store.expandAllInGroup(folder) })
+        if let item = GroupChangeTree.split(row.id)?.row.flatMap(store.newFilesItem) {
+            menu.addItem(.separator())
+            menu.addItem(item)
+        }
         if case .repository = row.kind, let project = target {
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem(L("Show in Its Own List", "在它自己的列表中查看")) { store.select(project) })

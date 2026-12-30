@@ -243,6 +243,7 @@ impl CodeCanvas {
         self.actions.append(&mut canvas.actions);
         if r.secondary {
             self.context_location = canvas.context_location.take();
+            self.context_mark_line = None;
         }
         if std::mem::take(&mut canvas.three.is_active) {
             self.three.is_active = true;

@@ -342,6 +342,13 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("view.foldFolders", l("Collapse or Expand All Folders of the File List", "全部折叠 / 展开文件列表里的目录"),
                        Icon::ArrowCollapseAll, View, |a| a.fold_or_open_all_on_screen()),
         Command::new("view.testsApart", l("Group Tests and Images Separately", "测试和图片单独分组"), Icon::Beaker, View, |a| a.toggle_files_apart()),
+        Command::new(
+            "view.newAmong",
+            l("List Unversioned Files among the Changes or Separately", "未跟踪文件：和变更排在一起 / 单独分组"),
+            Icon::List,
+            View,
+            |a| a.set_new_files_among(!a.settings.new_files_among),
+        ),
         // The projects' list (#132), as its header's buttons do; during a search, what the search found.
         Command::new("projects.expandAll", l("Expand All Projects", "全部展开项目"), Icon::ArrowExpandAll, View, |a| a.expand_all_projects()),
         Command::new("projects.collapseAll", l("Collapse All Projects", "全部折叠项目"), Icon::ArrowCollapseAll, View, |a| a.collapse_all_projects()),
@@ -372,6 +379,13 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("nav.find", l("Find in File…", "在文件中查找…"), Icon::Search, Navigate, |a| a.show_find()).key(Char('f'), CTRL),
         Command::new("nav.findNext", l("Find Next", "查找下一个"), Icon::ArrowDown, Navigate, |a| a.step_find(1)).key(F(3), NONE),
         Command::new("nav.findPrevious", l("Find Previous", "查找上一个"), Icon::ArrowUp, Navigate, |a| a.step_find(-1)).key(F(3), SHIFT),
+        // #221. The IDE's keys for bookmarks.
+        Command::new("nav.markLine", l("Flag or Unflag Line", "标记 / 取消标记这一行"), Icon::Flag, Navigate, |a| a.toggle_mark_of_current_line())
+            .key(F(11), NONE)
+            .sep(),
+        Command::new("nav.nextMark", l("Next Flagged Line", "下一处标记"), Icon::ArrowDown, Navigate, |a| a.step_line_mark(1)).key(F(11), ALT),
+        Command::new("nav.prevMark", l("Previous Flagged Line", "上一处标记"), Icon::ArrowUp, Navigate, |a| a.step_line_mark(-1)).key(F(11), ALT_SHIFT),
+        Command::new("nav.marks", l("All Flags…", "所有标记…"), Icon::Flag, Navigate, |a| a.show_marks()).key(F(11), SHIFT),
         Command::new("nav.nextDiff", l("Next Difference", "下一处差异"), Icon::ArrowDown, Navigate, |a| a.viewer.step_difference(1))
             .key(F(7), NONE)
             .sep(),
@@ -630,6 +644,9 @@ fn ready(app: &App, id: &str) -> bool {
             let shown = app.file_window.is_some() || (app.shown_regions().contains(&crate::layout::Region::Viewer) && !app.terminals.maximized);
             shown && app.viewer.request.is_some()
         }
+        "nav.markLine" => app.can_mark_current_line(),
+        "nav.nextMark" | "nav.prevMark" => app.has_line_marks(),
+        "nav.marks" => app.has_marks(),
         "view.graph" => app.available_regions().contains(&crate::layout::Region::Graph),
         "projects.expandAll" => app.can_expand_all_projects(),
         "projects.collapseAll" => app.can_collapse_all_projects(),

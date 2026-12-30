@@ -7,6 +7,7 @@ use super::components::{self, ViewState};
 use super::{dialog, git_graph};
 use crate::app::commands::{commands, english_titles, Group, Shortcut};
 use crate::app::keymap;
+use crate::app::line_marks::MarkRow;
 use crate::app::push_targets::RemoteBranchUse;
 use crate::app::search::{QuickItem, QuickOpenMode};
 use crate::ai_api::KeyPlace;
@@ -55,6 +56,7 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                     Popup::FindInPath => 900.0,
                     Popup::GoToLine => 320.0,
                     Popup::Outline => 480.0,
+                    Popup::Marks => 600.0,
                     Popup::Keymap => 720.0,
                     Popup::Settings => 660.0,
                     _ => 460.0,
@@ -67,6 +69,7 @@ pub fn popups(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                     Popup::FindInPath => find_in_path(app, ui, platform, room),
                     Popup::GoToLine => go_to_line(app, ui, platform, room),
                     Popup::Outline => outline(app, ui, platform, room),
+                    Popup::Marks => marks(app, ui, platform, room),
                     Popup::Keymap => keymap(app, vs, ui, platform, room),
                     Popup::Settings => settings(app, vs, ui, platform, room),
                     _ => {}
@@ -840,6 +843,184 @@ fn go_to_line(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rec
     }
 }
 
+// MARK: - Marks
+
+/// Every marked file and line of the project, or of a group's (#221): typing narrows the list, Enter goes to the one picked,
+/// and × takes a mark off.
+fn marks(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rect) {
+    let t = ui.theme;
+    let header_h = t.s(48.0);
+    let footer_h = t.s(30.0);
+    let row_h = t.s(26.0);
+    let pad = t.s(6.0);
+    let rows = app.mark_rows(&app.marks.field.text);
+    let n = rows.len();
+    app.marks.selected = app.marks.selected.min(n.saturating_sub(1));
+    let list_h = if n == 0 { t.s(64.0) } else { (n as f32 * row_h + pad * 2.0).min(t.s(440.0)) };
+    let h = (header_h + 1.0 + list_h + 1.0 + footer_h).min(room.h);
+    let rect = Rect::new(room.x, room.y, room.w, h).snapped(ui.painter.scale());
+    panel(ui, rect);
+
+    // Keys the field leaves to the list.
+    if ui.has_focus(ids::popup_field()) {
+        if let Some((key, mods)) = ui.key() {
+            let step = match key {
+                Key::Down if mods.none() => Some(1),
+                Key::Up if mods.none() => Some(-1),
+                Key::PageDown if mods.none() => Some(10),
+                Key::PageUp if mods.none() => Some(-10),
+                _ => None,
+            };
+            if let Some(step) = step {
+                ui.consume();
+                app.marks.selected = app.marks.selected.saturating_add_signed(step).min(n.saturating_sub(1));
+                app.marks.reveal = true;
+            }
+        }
+    }
+
+    let header = Rect::new(rect.x, rect.y, rect.w, header_h);
+    let cy = header.center().y;
+    let icon = t.s(15.0);
+    ui.icon(Icon::Flag, Rect::new(header.x + t.s(16.0), cy - icon / 2.0, icon, icon), t.text2);
+    let fx = header.x + t.s(16.0) + icon + t.s(10.0);
+    let field = Rect::new(fx, cy - t.s(11.0), header.right() - t.s(16.0) - fx, t.s(22.0));
+    match header_field(ui, platform, &mut app.marks.field, field, &l("Go to a flagged file or line", "跳到标记的文件或代码行"), 15.0) {
+        FieldOutcome::Changed => {
+            app.marks.selected = app.mark_row_found(&app.marks.field.text);
+            app.marks.reveal = true;
+        }
+        FieldOutcome::Submit => {
+            if let Some(row) = rows.into_iter().nth(app.marks.selected) {
+                app.go_to_mark(row);
+            }
+            return;
+        }
+        FieldOutcome::Cancel => {
+            app.dismiss_popup(true);
+            return;
+        }
+        _ => {}
+    }
+    ui.hline(rect.x, header.bottom(), rect.w, t.hairline);
+
+    let list = Rect::new(rect.x, header.bottom() + 1.0, rect.w, h - header_h - footer_h - 2.0);
+    let has_marks = app.has_marks();
+    if n == 0 {
+        let text = if has_marks {
+            l("No flag matches", "没有匹配的标记")
+        } else {
+            l("Nothing flagged. Right-click a line or a file to flag it.", "还没有标记。右键一行代码或一个文件，就可以标记它。")
+        };
+        ui.label_with(list, &text, t.font(12.5), t.text3, Align::Center, Overflow::Ellipsis);
+    } else {
+        let content = n as f32 * row_h + pad * 2.0;
+        let m = &mut app.marks;
+        if std::mem::take(&mut m.reveal) {
+            m.scroll.reveal(m.selected as f32 * row_h, row_h + pad * 2.0, list.h);
+        }
+        scroll_area(ui, Id::new("marks-scroll"), list, content, &mut m.scroll);
+        let (offset, selected) = (m.scroll.offset, m.selected);
+        let several = rows.iter().any(|row| row.project != rows[0].project);
+        let digits = rows.iter().filter_map(|row| row.mark.as_ref()).map(|mark| (mark.line + 1).to_string().len()).max().unwrap_or(1);
+        let (mut go, mut remove) = (None, None);
+        ui.clipped(list, |ui| {
+            let first = ((offset - pad) / row_h).floor().max(0.0) as usize;
+            let last = (((offset + list.h - pad) / row_h).ceil().max(0.0) as usize).min(n);
+            for (i, item) in rows.iter().enumerate().take(last).skip(first) {
+                let row = Rect::new(list.x, list.y + pad + i as f32 * row_h - offset, list.w, row_h);
+                let hovered = row.intersect(&list).contains(ui.mouse());
+                let r = ui.interact(Id::new("marks-row").with(i), row);
+                if i == selected {
+                    ui.round(row.inset_xy(t.s(6.0), 0.0), t.s(7.0), t.selection);
+                } else if hovered {
+                    ui.round(row.inset_xy(t.s(6.0), 0.0), t.s(7.0), t.hover.alpha(0.6));
+                }
+                let mut right = row.right() - t.s(14.0);
+                if (item.mark.is_some() || item.is_flagged) && (hovered || i == selected) {
+                    let side = t.s(20.0);
+                    let button = Rect::new(row.right() - t.s(10.0) - side, row.center().y - side / 2.0, side, side);
+                    if icon_button(ui, Id::new("marks-remove").with(i), button, Icon::Dismiss, &l("Unflag", "取消标记"), true, false).clicked {
+                        remove = Some(i);
+                    }
+                    right = button.x - t.s(6.0);
+                }
+                let owner = app.project(item.project).filter(|_| several && item.mark.is_none()).map(|p| p.name.clone());
+                mark_row(ui, item, Rect::new(row.x + t.s(14.0), row.y, right - row.x - t.s(14.0), row.h), digits, owner.as_deref());
+                if r.clicked {
+                    go = Some(i);
+                }
+            }
+        });
+        if let Some(i) = remove {
+            app.remove_mark(&rows[i]);
+            app.focus_request = Some(ids::popup_field());
+            return;
+        }
+        if let Some(row) = go.and_then(|i| rows.into_iter().nth(i)) {
+            app.go_to_mark(row);
+            return;
+        }
+    }
+
+    let footer = Rect::new(rect.x, rect.bottom() - footer_h, rect.w, footer_h);
+    ui.hline(rect.x, footer.y - 1.0, rect.w, t.hairline);
+    let fcy = footer.center().y;
+    let x = hint(ui, footer.x + t.s(14.0), fcy, "↑↓", &l("Navigate", "选择"));
+    hint(ui, x, fcy, "Enter", &l("Go to", "跳转"));
+    if has_marks {
+        let (text, font) = (l("Unflag All", "全部取消"), t.font(11.0));
+        let w = ui.text_width(&text, font).ceil();
+        let label = Rect::new(footer.right() - t.s(14.0) - w, footer.y, w + 1.0, footer.h);
+        let r = ui.interact(Id::new("marks-clear"), label);
+        ui.label_with(label, &text, font, if r.hovered { t.text } else { t.text2 }, Align::Left, Overflow::Clip);
+        if r.clicked {
+            app.dismiss_popup(true);
+            app.clear_all_marks();
+        }
+    }
+}
+
+/// A file with its flag, folder and project, or below it a line: its number on the marks' patch, as beside the code.
+fn mark_row(ui: &mut Ui, row: &MarkRow, rect: Rect, digits: usize, owner: Option<&str>) {
+    let t = ui.theme;
+    let mut right = rect.right();
+    if let Some(mark) = &row.mark {
+        let font = t.code_font().size(11.5 * t.scale);
+        let number = (mark.line + 1).to_string();
+        let w = ui.text_width(&number, font).ceil();
+        let end = rect.x + t.s(20.0) + ui.text_width(&"0".repeat(digits), font).ceil() + t.s(8.0);
+        let patch = Rect::new(end - w - t.s(8.0), rect.y + t.s(4.0), w + t.s(8.0), rect.h - t.s(8.0));
+        ui.round(patch, t.s(3.0), t.warning.with_alpha(if t.dark { 0.42 } else { 0.36 }));
+        ui.label_with(patch, &number, font, t.text, Align::Center, Overflow::Clip);
+        let (text, color) = if mark.text.is_empty() { (l("(empty line)", "（空行）"), t.text3) } else { (mark.text.replace('\t', " "), t.text) };
+        let x = end + t.s(10.0);
+        ui.label_with(Rect::new(x, rect.y, (right - x).max(0.0), rect.h), &text, t.code_font().size(12.0 * t.scale), color, Align::Left, Overflow::Ellipsis);
+        return;
+    }
+    if let Some(name) = owner {
+        let font = t.font(10.5);
+        let w = ui.text_width(name, font).ceil().min(t.s(140.0));
+        ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), name, font, t.text3, Align::Left, Overflow::Ellipsis);
+        right -= w + t.s(6.0);
+    }
+    let slot = t.s(18.0);
+    components::file_icon(ui, Rect::new(rect.x, rect.y, slot, rect.h), &row.path, 13.0);
+    let name = file_name(&row.path);
+    let x = rect.x + slot + t.s(7.0);
+    let font = t.font(13.0);
+    let w = ui.text_width(name, font).ceil().min((right - x).max(0.0));
+    ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), name, font, t.text, Align::Left, Overflow::EllipsisMiddle);
+    let mut x = x + w + t.s(8.0);
+    if row.is_flagged {
+        x = super::project_panel::mark_flag(ui, x, rect.center().y, right) + t.s(3.0);
+    }
+    let directory = row.path.rfind('/').map_or("", |i| &row.path[..i]);
+    if !directory.is_empty() && right - x > t.s(20.0) {
+        ui.label_with(Rect::new(x, rect.y, right - x, rect.h), directory, t.font(11.5), t.text3, Align::Left, Overflow::EllipsisMiddle);
+    }
+}
+
 // MARK: - Outline
 
 /// The headings of the Markdown file on screen, indented by level: typing narrows the list, Enter goes to the one
@@ -1571,6 +1752,13 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
                 ui.label_with(line, &note, t.font(11.5), t.text3, Align::Right, Overflow::Ellipsis);
                 y += t.s(28.0);
 
+                let r = row(ui, &mut y, &l("Unversioned files", "未跟踪文件"));
+                let titles = vec![l("Listed separately", "单独分组"), l("Among the changes", "和变更排在一起")];
+                let current = usize::from(app.settings.new_files_among);
+                if let Some(i) = segmented(ui, Id::new("set-new-files"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &titles, current) {
+                    app.set_new_files_among(i == 1);
+                }
+
                 let r = row(ui, &mut y, &l("Commit and Push", "提交并推送"));
                 let titles = vec![l("Confirm the push", "先确认推送"), l("Push at once", "直接推送")];
                 let current = usize::from(!app.settings.confirm_commit_push);
@@ -1803,8 +1991,9 @@ fn settings_height(app: &App, ui: &Ui, section: SettingsSection, restart: bool, 
         SettingsSection::Viewer => (6, 1, 0.0),
         // The staging area's, Commit and Push's (#62), the automatic fetch's (#51), the author pictures' (#82), the
         // branch double-click's (#131), the proxy's (#66), the AI's (#35), the message format's (#123) and, with a
-        // terminal, its shell's (#92) and the notifications' (#134); the file tree double-click's row (#104) has none.
-        SettingsSection::Git => (10 + if app.has_terminal() { 2 } else { 0 }, 8 + if app.has_terminal() { 2 } else { 0 }, 0.0),
+        // terminal, its shell's (#92) and the notifications' (#134); the rows of the untracked files (#222)
+        // and of the file tree's double-click (#104) have none.
+        SettingsSection::Git => (11 + if app.has_terminal() { 2 } else { 0 }, 8 + if app.has_terminal() { 2 } else { 0 }, 0.0),
     };
     let rows = rows as f32;
     t.s(20.0) * 2.0 + rows * t.s(28.0) + (rows - 1.0) * t.s(16.0) + notes as f32 * t.s(28.0) + t.s(extra)

@@ -322,7 +322,7 @@ struct ChangesList: View {
     }
 
     private func toggleInclusion(_ row: ChangeRow) {
-        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project), filesApart: project.changesApart.isOn)
+        let files = ChangeTree.files(for: [row.id], in: store.visibleChanges(in: project), headers: project.changesApart.headers)
         guard !files.isEmpty else { return }
         // A partly ticked file or folder becomes wholly ticked, as a mixed checkbox does.
         project.setIncluded(!files.allSatisfy { project.inclusion($0) == .on }, files)
@@ -465,6 +465,10 @@ struct ChangesList: View {
             menu.addItem(ClosureMenuItem(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) })
             menu.addItem(ClosureMenuItem(L("Collapse All", "全部折叠")) { store.foldOrOpenAll(in: project, .fold) })
             menu.addItem(ClosureMenuItem(L("Expand All", "全部展开")) { project.unfoldAll(in: \.collapsed) })
+            if let item = store.newFilesItem(for: row.id) {
+                menu.addItem(.separator())
+                menu.addItem(item)
+            }
             if let folder = row.folder, let only = store.onlyFolderItem(folder, in: project) {
                 menu.addItem(.separator())
                 menu.addItem(only)

@@ -135,6 +135,11 @@ final class ViewerModel: CodeCanvasDelegate {
     /// line (#121).
     @ObservationIgnored var canRunFiles: ((URL) -> Bool)?
     @ObservationIgnored var onRunFile: ((_ root: URL, _ path: String, _ firstLine: String) -> Void)?
+    /// The marked lines of a file (#221), and where they are in the version of it on screen.
+    @ObservationIgnored var lineMarks: ((DiffRequest) -> [LineMark])?
+    @ObservationIgnored var onLineMarksPlaced: ((DiffRequest, [LineMark?], _ byTyping: Bool) -> Void)?
+    /// The mark the file being opened is to show, and what to do when its line is not in it any more.
+    @ObservationIgnored var askedMark: AskedMark?
     /// The rendered view's context menu asked for the outline.
     @ObservationIgnored var onShowOutline: (() -> Void)?
     /// Export as HTML or PDF was picked on the Markdown page (#42).
@@ -231,6 +236,7 @@ final class ViewerModel: CodeCanvasDelegate {
         container.canvas.editor = editor
         // Read before the view was there: what goes on the canvas with a file goes there now.
         if editor == nil, texts == nil, !isLoading, let document { beginEditing(document, caret: nil) }
+        placeLineMarks()
         refreshConflicts()
         if annotating { loadAnnotations() }
         editTexts(in: container.canvas)
@@ -441,6 +447,7 @@ final class ViewerModel: CodeCanvasDelegate {
         unreadTask?.cancel()
         self.request = request
         pendingLine = line
+        if let asked = askedMark, asked.root != request.root || asked.path != request.path { askedMark = nil }
         loadTask?.cancel()
         isLoading = true
         let stamp = baseStamp
@@ -511,6 +518,7 @@ final class ViewerModel: CodeCanvasDelegate {
         container?.show(doc, mode: canvasMode, preserveScroll: preserveScroll)
         container?.canvas.showsRevertButtons = canRevertHunks
         beginEditing(doc, caret: caret)
+        placeLineMarks()
         keepsTyping = false
         if !preserveScroll { pendingMarkdownPlace = nil }
         refreshMarkdown()
@@ -544,7 +552,7 @@ final class ViewerModel: CodeCanvasDelegate {
                 self.restoreMarkdown(place.page)
             } else if let line = self.pendingLine {
                 self.pendingLine = nil
-                self.reveal(line: line)
+                self.reveal(line: self.lineOfAskedMark() ?? line)
             } else if let threeWay = doc.threeWay {
                 // The first conflict still open, or the first change.
                 if let stop = self.landOnLastHunk ? threeWay.stops.last : threeWay.stops.first {

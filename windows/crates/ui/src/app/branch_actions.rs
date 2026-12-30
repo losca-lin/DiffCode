@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use super::dialog::{DialogItem, DialogRequest, DialogStyle};
 use super::project::{ProjectId, ProjectTab};
+use super::pull_ways::AfterPull;
 use super::push_targets::RemoteBranchUse;
 use super::{App, MenuItem, Popup};
 use crate::core::diff::{Content, DiffRequest};
@@ -429,6 +430,11 @@ impl App {
 
     /// `source`: the branch on a remote to pull (#143); None for the one the current branch follows.
     pub fn pull_project_from(&mut self, id: ProjectId, mode: PullMode, autostash: bool, source: Option<RemoteBranch>) {
+        self.pull_and(id, mode, autostash, source, AfterPull::Nothing);
+    }
+
+    /// `then`: whether the branch is pushed to the same place once that went through without a conflict (#223).
+    pub(super) fn pull_and(&mut self, id: ProjectId, mode: PullMode, autostash: bool, source: Option<RemoteBranch>, then: AfterPull) {
         let Some(p) = self.project(id) else { return };
         let Some(branch) = p.status.branch.clone() else {
             self.show_toast(l("No branch is checked out (detached HEAD) · nothing to pull into", "当前不在任何分支上（游离 HEAD）· 无法拉取"));
@@ -455,6 +461,7 @@ impl App {
             before: Option<String>,
             after: Option<String>,
             count: usize,
+            to_push: usize,
             clashes: bool,
         }
         let from = source.clone();
@@ -466,17 +473,13 @@ impl App {
                 let before = history::resolve_commit("HEAD", dir);
                 remote::pull(mode, autostash, from.as_ref(), dir, Some(token))?;
                 let after = history::resolve_commit("HEAD", dir);
-                let mut count = 0;
+                let there = if from.is_some() { "FETCH_HEAD" } else { "@{upstream}" };
+                let commits = |range: String| git::run_string(dir, ["rev-list".to_string(), "--count".into(), range]).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
                 // What came in from the upstream, not the merge commit or replayed commits of one's own.
-                if let (Some(b), Some(a)) = (&before, &after) {
-                    if b != a {
-                        if let Ok(out) = git::run_string(dir, ["rev-list".to_string(), "--count".into(), format!("{b}..{}", if from.is_some() { "FETCH_HEAD" } else { "@{upstream}" })]) {
-                            count = out.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
+                let count = before.as_ref().filter(|_| before != after).map_or(0, |b| commits(format!("{b}..{there}")));
+                let to_push = if then == AfterPull::Nothing { 0 } else { commits(format!("{there}..HEAD")) };
                 let clashes = git::run_string(dir, ["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-                Ok(Pulled { before, after, count, clashes: !clashes.trim().is_empty() })
+                Ok(Pulled { before, after, count, to_push, clashes: !clashes.trim().is_empty() })
             },
             move |app, result: git::Result<Pulled>| {
                 app.after_branches_changed(id);
@@ -484,10 +487,16 @@ impl App {
                     Ok(pulled) => {
                         if pulled.clashes {
                             // The pull went through, but putting the local changes back clashed with it.
+                            let stays = l("Your changes also stay in git's stash until you drop it.", "你的改动也仍保存在 git 的 stash 里，直到你删除它。");
                             app.show_conflicts_notice(
                                 l("Pulled · your local changes clash with what came in", "已拉取 · 本地改动与拉下来的内容冲突"),
-                                Some(l("Your changes also stay in git's stash until you drop it.", "你的改动也仍保存在 git 的 stash 里，直到你删除它。")),
+                                Some([Some(stays), then.not_pushed_note()].into_iter().flatten().collect::<Vec<_>>().join("\n\n")),
                             );
+                        } else if pulled.to_push > 0 {
+                            match source {
+                                Some(source) => app.send_push_to(branch, source, then == AfterPull::PushAndFollow, true, true, id),
+                                None => app.send_push(branch, None, upstream, pulled.to_push, true, id),
+                            }
                         } else if pulled.before == pulled.after {
                             app.show_toast(lf!("Already up to date · nothing new on {upstream}", "已是最新 · {upstream} 没有新提交"));
                         } else {
@@ -502,17 +511,19 @@ impl App {
                     Err(e) if is_cancelled(&e) => {}
                     Err(e) => {
                         let message = e.message();
-                        if message.contains("divergent branches") {
-                            app.ask_how_to_reconcile(branch, upstream, id, autostash, source);
+                        if message.contains("divergent branches") || message.contains("Not possible to fast-forward") {
+                            let title = lf!("{branch} and {upstream} both have new commits", "{branch} 与 {upstream} 各有新提交");
+                            let request = DialogRequest::new(DialogStyle::Info, Icon::Merge, title, "");
+                            app.ask_how_to_pull(request, branch, source, upstream, autostash, then, id);
                         } else if !autostash
                             && (message.contains("would be overwritten by merge")
                                 || message.contains("cannot pull with rebase")
                                 || message.contains("commit or stash them")
                                 || message.contains("commit your changes or stash them"))
                         {
-                            app.offer_autostash_pull(upstream, mode, id, message, source);
+                            app.offer_autostash_pull(upstream, mode, id, message, source, then);
                         } else if git_directory.as_deref().and_then(remote::operation).is_some() {
-                            app.show_conflicts_notice(l("The pull stopped at conflicts", "拉取在冲突处停下了"), None);
+                            app.show_conflicts_notice(l("The pull stopped at conflicts", "拉取在冲突处停下了"), then.not_pushed_note());
                         } else {
                             app.show_failure(l("Pull failed", "拉取失败"), &e, App::remote_note(&message));
                         }
@@ -573,25 +584,7 @@ impl App {
         self.ask(request);
     }
 
-    fn ask_how_to_reconcile(&mut self, branch: String, upstream: String, id: ProjectId, autostash: bool, source: Option<RemoteBranch>) {
-        let other = source.clone();
-        let mut request = DialogRequest::new(
-            DialogStyle::Info,
-            Icon::Merge,
-            lf!("{branch} and {upstream} both have new commits", "{branch} 与 {upstream} 各有新提交"),
-            l("Merge", "合并"),
-        )
-        .message(lf!(
-            "Merge joins them with a merge commit. Rebase replays your commits on top of {upstream}.",
-            "合并：用一个合并提交把两边连起来。变基：把你的提交重新接在 {upstream} 之后。"
-        ))
-        .confirm(move |app| app.pull_project_from(id, PullMode::Merge, autostash, source));
-        request.alternate_title = Some(l("Rebase", "变基"));
-        request.on_alternate = Some(Box::new(move |app| app.pull_project_from(id, PullMode::Rebase, autostash, other)));
-        self.ask(request);
-    }
-
-    fn offer_autostash_pull(&mut self, upstream: String, mode: PullMode, id: ProjectId, output: String, source: Option<RemoteBranch>) {
+    fn offer_autostash_pull(&mut self, upstream: String, mode: PullMode, id: ProjectId, output: String, source: Option<RemoteBranch>, then: AfterPull) {
         let mut request = DialogRequest::new(
             DialogStyle::Caution,
             Icon::Archive,
@@ -602,7 +595,7 @@ impl App {
             "Put them aside, pull from {upstream}, then put them back? Where they clash, the files show up as conflicts to resolve.",
             "先把它们放到一边，从 {upstream} 拉取，再放回来？有冲突的文件会显示为冲突，待你解决。"
         ))
-        .confirm(move |app| app.pull_project_from(id, mode, true, source));
+        .confirm(move |app| app.pull_and(id, mode, true, source, then));
         request.output = Some(output);
         self.ask(request);
     }
@@ -761,36 +754,36 @@ impl App {
         );
     }
 
-    /// The branch and its upstream have both moved on. Pulling is the way, unless the branch was rewritten on purpose
-    /// (amend, rebase, reset): then Force Push replaces the upstream's commits.
+    /// The branch and its upstream have both moved on. Pulling is the way, and the push follows by itself (#223), unless
+    /// the branch was rewritten on purpose (amend, rebase, reset): then Force Push replaces the upstream's commits.
     /// `force_to`: the upstream's commit a force push may replace; None where force is not offered (main, master).
     fn offer_reconcile(&mut self, branch: String, upstream: String, incoming: Vec<Commit>, force_to: Option<String>, id: ProjectId) {
         let message = if force_to.is_none() {
             lf!(
-                "{upstream} has the commits below, which {branch} does not. Pull them first, then push.",
-                "{upstream} 有下面这些 {branch} 没有的提交。请先拉取，再推送。"
+                "{upstream} has the commits below, which {branch} does not. They are pulled first, then yours are pushed.",
+                "{upstream} 有下面这些 {branch} 没有的提交。先把它们拉取进来，再推送你的提交。"
             )
         } else {
             lf!(
-                "{upstream} has the commits below, which {branch} does not. Pull them first, then push. If {branch} was rewritten on purpose (amend, rebase, reset), Force Push replaces them on the remote instead.",
-                "{upstream} 有下面这些 {branch} 没有的提交。请先拉取，再推送。如果 {branch} 是有意改写的（修改提交、变基、重置），可以用“强制推送”在远程替换掉它们。"
+                "{upstream} has the commits below, which {branch} does not. They are pulled first, then yours are pushed. If {branch} was rewritten on purpose (amend, rebase, reset), Force Push replaces them on the remote instead.",
+                "{upstream} 有下面这些 {branch} 没有的提交。先把它们拉取进来，再推送你的提交。如果 {branch} 是有意改写的（修改提交、变基、重置），可以用“强制推送”在远程替换掉它们。"
             )
         };
         let mut request = DialogRequest::new(
             DialogStyle::Caution,
             Icon::Branch,
             lf!("{branch} and {upstream} have both moved on", "{branch} 与 {upstream} 各自有了新提交"),
-            l("Pull", "拉取"),
+            "",
         )
-        .message(message)
-        .confirm(move |app| app.pull_project(id, PullMode::Configured, false));
+        .message(message);
         (request.items, request.hidden_count) = commit_items(&incoming, 5, Icon::Circle);
         request.target = Some(App::push_target(&upstream, &branch, id));
         if let Some(expected) = force_to {
+            let (branch, upstream) = (branch.clone(), upstream.clone());
             request.alternate_title = Some(l("Force Push…", "强制推送…"));
             request.on_alternate = Some(Box::new(move |app: &mut App| app.confirm_force_push(branch, upstream, incoming, expected, id)));
         }
-        self.ask(request);
+        self.ask_how_to_pull(request, branch, None, upstream, false, AfterPull::Push, id);
     }
 
     fn confirm_force_push(&mut self, branch: String, upstream: String, incoming: Vec<Commit>, expected: String, id: ProjectId) {
@@ -835,6 +828,11 @@ impl App {
     }
 
     fn perform_push(&mut self, branch: String, remote: Option<String>, target: String, count: usize, id: ProjectId) {
+        self.send_push(branch, remote, target, count, false, id);
+    }
+
+    /// `pulled`: it follows a pull, which the message says too.
+    fn send_push(&mut self, branch: String, remote: Option<String>, target: String, count: usize, pulled: bool, id: ProjectId) {
         let b = branch.clone();
         let r = remote.clone();
         self.run_activity(
@@ -846,28 +844,20 @@ impl App {
                 Ok(()) => {
                     app.end_pushed_commits(id);
                     app.after_branches_changed(id);
-                    app.show_toast(if count == 0 {
+                    let done = if count == 0 {
                         lf!("Pushed {branch} to {target}", "已推送 {branch} 到 {target}")
                     } else if count == 1 {
                         lf!("Pushed 1 commit to {target}", "已推送 1 个提交到 {target}")
                     } else {
                         lf!("Pushed {count} commits to {target}", "已推送 {count} 个提交到 {target}")
-                    });
+                    };
+                    app.show_toast(if pulled { l("Pulled · ", "已拉取 · ") + &done } else { done });
                 }
                 Err(e) if is_cancelled(&e) => app.after_branches_changed(id),
                 Err(e) => {
                     let message = e.message();
                     if remote::is_rejected_as_behind(&message) {
-                        let mut request = DialogRequest::new(
-                            DialogStyle::Caution,
-                            Icon::ArrowDownload,
-                            lf!("Push rejected: {target} has commits you don't have", "推送被拒绝：{target} 有你本地没有的提交"),
-                            l("Pull", "拉取"),
-                        )
-                        .message(l("Pull them first, then push again.", "请先拉取，再推送。"))
-                        .confirm(move |app| app.pull_project(id, PullMode::Configured, false));
-                        request.output = Some(message);
-                        app.ask(request);
+                        app.ask_how_to_pull(App::rejected_push(&target, message), branch, None, target, false, AfterPull::Push, id);
                     } else {
                         app.show_failure(l("Push failed", "推送失败"), &e, App::remote_note(&message));
                     }

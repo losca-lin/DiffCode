@@ -1,0 +1,400 @@
+# Where a marked line is found again (LineMark.swift, line_mark.rs). Under a name the text as it was, its marked line with ">",
+# then the text as it is now, with ">" at the line that has the mark. After "--" the file was changed elsewhere, after "~~" it was
+# edited in DiffCode. No ">" there: the mark is in no line.
+
+== nothing changed
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+--
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+
+== lines added above
+ import Shop
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+--
+ import Shop
+ import Till
+
+ // Reads the orders.
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+
+== moved to another place with nothing around it the same
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+--
+ func save() {
+     write(orders)
+ }
+ func open() {
+     check(name)
+>    let file = read()
+     return file
+ }
+
+== one of several like it, told by the lines around it
+ func first() {
+     guard ready else {
+         return nil
+     }
+ }
+ func second() {
+     guard known else {
+>        return nil
+     }
+ }
+--
+ func newest() {
+     guard asked else {
+         return nil
+     }
+ }
+ func first() {
+     guard ready else {
+         return nil
+     }
+ }
+ func second() {
+     guard known else {
+>        return nil
+     }
+ }
+
+== a bracket, told by the lines around it
+ func first() {
+     total += 1
+ }
+ func second() {
+     total += 2
+>}
+ func third() {
+ }
+--
+ let start = 0
+ let limit = 9
+ func first() {
+     total += 1
+ }
+ func second() {
+     total += 2
+>}
+ func third() {
+ }
+
+== rewritten where it was
+ func price() {
+     let sum = add(items)
+>    return sum
+ }
+ func other() {
+ }
+--
+ import Shop
+ func price() {
+     let sum = add(items)
+>    return sum * rate
+ }
+ func other() {
+ }
+
+== rewritten where it was, while others are as it used to be
+ func first() {
+     check(orders)
+     return nil
+ }
+ func price() {
+     let sum = add(items)
+>    return nil
+ }
+ func other() {
+ }
+--
+ func first() {
+     check(orders)
+     return nil
+ }
+ func price() {
+     let sum = add(items)
+>    return sum
+ }
+ func other() {
+ }
+
+== deleted
+ func price() {
+     let sum = add(items)
+>    report(sum)
+ }
+ func other() {
+ }
+--
+ func price() {
+     let sum = add(items)
+ }
+ func other() {
+ }
+
+== deleted, while others like it are left
+ func first() {
+     check(orders)
+     return nil
+ }
+ func second() {
+     check(prices)
+     return nil
+ }
+ func third() {
+     let sum = add(items)
+>    return nil
+ }
+--
+ func first() {
+     check(orders)
+     return nil
+ }
+ func second() {
+     check(prices)
+     return nil
+ }
+ func third() {
+     let sum = add(items)
+ }
+
+== where it was, with other lines around it
+ // before
+ func first() {
+     check(orders)
+>    return nil
+ }
+ func second() {
+     check(prices)
+     return nil
+ }
+--
+ // before
+ func start() {
+     check(orders, prices)
+>    return nil
+ }
+ func finish() {
+     check(prices)
+     return nil
+ }
+
+== indented otherwise
+ func load() {
+ if ready {
+>read(file)
+ }
+ }
+--
+ func load() {
+     if ready {
+>        read(file)
+     }
+ }
+
+== the first line
+>import Shop
+ import Till
+ func load() {
+ }
+--
+ // Orders
+>import Shop
+ import Till
+ func load() {
+ }
+
+== the last line
+ func load() {
+     read(file)
+ }
+>// The end of it
+--
+ func load() {
+     read(file)
+     close(file)
+ }
+ func save() {
+ }
+>// The end of it
+
+== of two places just alike the nearer one
+ start(first)
+ total += 1
+ finish(first)
+ start(first)
+>total += 1
+ finish(first)
+--
+ let total = 0
+ start(first)
+ total += 1
+ finish(first)
+ start(first)
+>total += 1
+ finish(first)
+
+== an empty line
+ let first = 1
+
+ let second = 2
+>
+ let third = 3
+--
+ let nothing = 0
+
+ let first = 1
+
+ let second = 2
+>
+ let third = 3
+
+== another language
+ // 读取订单
+>// 合计金额
+ // 保存订单
+--
+ // 新的一行
+ // 读取订单
+>// 合计金额
+ // 保存订单
+
+== nothing left of it
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+--
+
+== a line typed above
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+~~
+ func load() {
+     check()
+>    let file = read()
+     parse(file)
+ }
+
+== a line typed below
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+~~
+ func load() {
+>    let file = read()
+     check(file)
+     parse(file)
+ }
+
+== typed in it
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+~~
+ func load() {
+>    let first = read(1)
+     parse(file)
+ }
+
+== split in two
+ func load() {
+>    let file = read(name, size)
+     parse(file)
+ }
+~~
+ func load() {
+>    let file = read(name,
+         size)
+     parse(file)
+ }
+
+== joined with the line above
+ func load()
+>{ let file = read()
+     parse(file)
+ }
+~~
+>func load() { let file = read()
+     parse(file)
+ }
+
+== deleted here
+ func load() {
+>    let file = read()
+     parse(file)
+ }
+~~
+ func load() {
+     parse(file)
+ }
+
+== deleted here among others
+ func load() {
+     let name = ask()
+>    let file = read(name)
+     parse(file)
+     close(file)
+ }
+~~
+ func load() {
+     close(file)
+ }
+
+== moved down past the next line
+ func load() {
+>    let file = read()
+     let name = ask()
+ }
+~~
+ func load() {
+     let name = ask()
+>    let file = read()
+ }
+
+== commented out with its neighbours
+ func load() {
+     let name = ask()
+>    let file = read(name)
+     parse(file)
+ }
+~~
+ func load() {
+ //    let name = ask()
+>//    let file = read(name)
+ //    parse(file)
+ }
+
+== another program's version taken in one step
+ func load() {
+     let name = ask()
+>    let file = read(name)
+     parse(file)
+     close(file)
+ }
+~~
+ func load(_ name: String) {
+     check(name)
+     if name.isEmpty { return }
+>    let file = read(name)
+     parse(file, strictly)
+     close(file)
+ }

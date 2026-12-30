@@ -32,6 +32,7 @@ pub mod keymap;
 pub mod launch;
 pub mod layout_actions;
 pub mod line_endings;
+pub mod line_marks;
 pub mod listing;
 pub mod partial;
 pub mod patch_actions;
@@ -50,6 +51,7 @@ pub mod project_picks;
 pub mod project_scripts;
 pub mod project_tabs;
 pub mod project_tree;
+pub mod pull_ways;
 pub mod push_review;
 pub mod push_targets;
 pub mod ref_actions;
@@ -110,6 +112,8 @@ pub enum Popup {
     /// ⌘⇧G / Ctrl+Shift+G: a path typed in, to go to it inside the project on screen.
     /// The headings of the Markdown file on screen (#42).
     Outline,
+    /// Every marked file and line of the project (#221).
+    Marks,
     Keymap,
     Settings,
     /// Branches and the commit graph, dropped down from the branch button.
@@ -465,6 +469,9 @@ pub struct App {
     started: bool,
     pub go_to_line: crate::text_field::TextField,
     pub outline: OutlinePopup,
+    pub marks: line_marks::MarksPopup,
+    /// Marked lines (#221) went along with typing: they are saved with the file.
+    line_marks_unsaved: bool,
     /// What fetches pictures on the web for Markdown pages, asked of the platform the first time it is needed.
     picture_fetcher: Option<Option<crate::platform::HttpBytes>>,
     /// What asks GitHub for authors' pictures (#82), and what to wake when one arrives; set at the first frame.
@@ -634,6 +641,8 @@ impl App {
             started: false,
             go_to_line: Default::default(),
             outline: Default::default(),
+            marks: Default::default(),
+            line_marks_unsaved: false,
             picture_fetcher: None,
             avatar_web: None,
             ai_web: None,
@@ -896,6 +905,7 @@ impl App {
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
         project.sets_files_apart = self.settings.files_apart;
+        project.lists_new_among = self.settings.new_files_among;
         project.filters_by_pattern = self.settings.filters_by_pattern;
         project.tracks_last_change = !self.orders_projects_by_hand();
         self.apply_display_name(&mut project);
@@ -1034,8 +1044,13 @@ impl App {
                     self.say_there_is_no_more(delta);
                 }
             }
-            ViewerEvent::DocumentChanged => self.viewer_document_changed(),
+            ViewerEvent::DocumentChanged => {
+                self.document_took_marks();
+                self.viewer_document_changed();
+            }
+            ViewerEvent::MarkGone(asked) => self.say_mark_is_gone(asked),
             ViewerEvent::FileWritten(root) => {
+                self.save_line_marks();
                 // A save shows in the Changes list straight away, without waiting for the file watcher.
                 if let Some(p) = self.projects.iter_mut().find(|p| p.url == root) {
                     p.refresh();
@@ -1063,6 +1078,7 @@ impl App {
             }
             ViewerEvent::MarkdownMenu { at, link } => {
                 self.context_hunk = None;
+                self.viewer.canvas.context_mark_line = None;
                 let items = self.markdown_context_menu(link);
                 if !items.is_empty() {
                     self.menu = Some(Menu::new(at, items));
@@ -1514,6 +1530,7 @@ impl App {
         project.shows_file_details = self.settings.tree_file_details;
         project.uses_staging_area = self.settings.use_staging_area;
         project.sets_files_apart = self.settings.files_apart;
+        project.lists_new_among = self.settings.new_files_among;
         project.filters_by_pattern = self.settings.filters_by_pattern;
         project.tracks_last_change = !self.orders_projects_by_hand();
         project.worktree_of = Some(owner);
@@ -3421,6 +3438,9 @@ impl App {
                     items.push(MenuItem::separator());
                 }
             } else if copiable.is_some() {
+                items.push(MenuItem::separator());
+            }
+            if self.add_line_mark_items(items) {
                 items.push(MenuItem::separator());
             }
             self.add_history_items(items, id);

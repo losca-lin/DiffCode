@@ -29,8 +29,7 @@ struct ListingKey: Equatable {
         var onlyConflicts = false
         /// The marked files, while the list has them alone.
         var marked: Set<String> = []
-        /// The tests and the images are under headers of their own.
-        var filesApart = false
+        var headers: ListHeaders = []
     }
 
     var parts: [Part]
@@ -79,13 +78,13 @@ struct FilesByPlace {
     private let ranks: [UInt8]
 
     /// - Parameter split: the list has its files under group headers, as `ChangeTree.rows` takes it, `from` and
-    ///   `filesApart` too.
-    init(changes: [FileChange], filter: FileFilter, split: Bool, from: String = "", filesApart: Bool = false) {
+    ///   `headers` too.
+    init(changes: [FileChange], filter: FileFilter, split: Bool, from: String = "", headers: ListHeaders = []) {
         let finder = filter.finder
         let ranks = changes.map { change in
-            let kind = filesApart ? ApartKind.of(change) : nil
+            let kind = headers.contains(.filesApart) ? ApartKind.of(change) : nil
             if kind != nil, change.stage == nil { return Self.rank(ofList: nil, kind) }
-            return Self.rank(ofList: split ? ChangeTree.group(of: change) : "c", kind)
+            return Self.rank(ofList: split ? ChangeTree.list(of: change, headers) : "c", kind)
         }
         var order = (0..<Int32(changes.count)).filter { finder.keeps(ChangeTree.path(changes[Int($0)].path, from: from)) }
         order.sort { a, b in
@@ -184,13 +183,13 @@ extension AppStore {
         return listings.changes.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping, filter: project.fileFilter)) {
             ChangeListing(rows: changesRows(project, folded: part.collapsed),
                           files: [FilesByPlace(changes: project.shown, filter: project.fileFilter, split: true, from: project.listedFrom,
-                                               filesApart: part.filesApart)])
+                                               headers: part.headers)])
         }
     }
 
     func changesRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
         ChangeTree.rows(from: project.listedFrom, changes: project.shown, grouping: settings.grouping, collapsed: folded, filter: project.fileFilter,
-                        splitUnversioned: true, filesApart: project.changesPart.filesApart)
+                        splitUnversioned: true, headers: project.changesPart.headers)
     }
 
     // MARK: A comparison
@@ -204,7 +203,7 @@ extension AppStore {
 
     func comparedRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
         ChangeTree.rows(from: project.comparedFrom, changes: project.comparedShown, grouping: settings.grouping, collapsed: folded,
-                        filter: project.fileFilter, splitUnversioned: true, filesApart: project.comparePart.filesApart)
+                        filter: project.fileFilter, splitUnversioned: true, headers: project.comparePart.headers)
     }
 
     // MARK: A commit's files
@@ -219,7 +218,7 @@ extension AppStore {
     func commitRows(_ project: Project, folded: Set<String>) -> [ChangeRow] {
         let part = project.commitPart
         return ChangeTree.rows(from: part.from, changes: project.commitFiles, grouping: settings.grouping, collapsed: folded, filter: "",
-                               splitUnversioned: false, filesApart: part.filesApart)
+                               splitUnversioned: false, headers: part.headers)
     }
 
     // MARK: The files of the commit picked in the Git graph
@@ -227,21 +226,23 @@ extension AppStore {
     func graphListing(_ details: GitGraphModel.Details) -> ChangeListing {
         // A commit's files are always the same ones, but for those that could not be read.
         let part = ListingKey.Part(project: GitGraphModel.listID, version: details.files.count, title: details.hash, collapsed: gitGraph.folded,
-                                   filesApart: settings.filesApart && details.isMixed)
+                                   headers: graphHeaders(details))
         return listings.graph.value(for: ListingKey(parts: [part], flat: settings.grouping.isFlat, grouping: settings.grouping)) {
             ChangeListing(rows: graphRows(details, folded: part.collapsed))
         }
     }
 
+    private func graphHeaders(_ details: GitGraphModel.Details) -> ListHeaders { settings.filesApart && details.isMixed ? .filesApart : [] }
+
     func graphRows(_ details: GitGraphModel.Details, folded: Set<String>) -> [ChangeRow] {
         ChangeTree.rows(changes: details.files, grouping: settings.grouping, collapsed: folded, filter: "", splitUnversioned: false,
-                        filesApart: settings.filesApart && details.isMixed)
+                        headers: graphHeaders(details))
     }
 
     /// The files of a row that are on disk, to drag out of the window: as they are now, not as the commit left them.
     func graphURLs(of row: String, in details: GitGraphModel.Details) -> [URL] {
         guard let project = projects.first(where: { $0.id == gitGraph.projectID }) else { return [] }
-        return project.existingURLs(ChangeTree.files(for: [row], in: details.files, filesApart: settings.filesApart && details.isMixed))
+        return project.existingURLs(ChangeTree.files(for: [row], in: details.files, headers: graphHeaders(details)))
     }
 
     // MARK: Two folders

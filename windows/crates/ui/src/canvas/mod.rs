@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::annotations::{AnnotationEntry, LineAnnotations};
+use crate::core::line_mark::LineMark;
 use crate::core::code_blocks::{self, BlockKey, CodeBlock};
 use crate::core::diff::{Content, DiffDocument, HunkKind, RowKind, Side};
 use crate::core::editor_session::EditorSession;
@@ -252,6 +253,11 @@ pub struct CodeCanvas {
     pub selection: Option<TextSel>,
     /// Where the right button last went down, as `editor_location` gives it, for "Open in…" in its menu.
     pub context_location: Option<(usize, usize)>,
+    /// The line of the right side a context menu was opened on, that of an unchanged line on the left too (0-based).
+    pub context_mark_line: Option<usize>,
+    /// The file's marked lines (#221) where they are on the right side, None for one that is not in this version. They go
+    /// along with what is typed.
+    pub line_marks: Vec<Option<LineMark>>,
     pub focused_hunk: Option<usize>,
     /// A line to tint: the target of Go to Line, say.
     pub focus_line: Option<(Side, usize)>,
@@ -370,6 +376,8 @@ impl CodeCanvas {
             animation: None,
             selection: None,
             context_location: None,
+            context_mark_line: None,
+            line_marks: Vec::new(),
             focused_hunk: None,
             focus_line: None,
             shows_revert_buttons: false,
@@ -492,6 +500,7 @@ impl CodeCanvas {
         self.editor = None;
         self.other_editor = None;
         self.annotations = None;
+        self.line_marks.clear();
         self.requested_mode = mode;
         self.selection = None;
         self.focused_hunk = None;
@@ -610,7 +619,7 @@ impl CodeCanvas {
         self.font.unwrap_or(CodeFont { font: Font::mono(12.0), line_height: 18.0, baseline: 13.0, char_width: 7.2 })
     }
 
-    fn lh(&self) -> f32 {
+    pub(crate) fn lh(&self) -> f32 {
         self.font().line_height
     }
 
@@ -1625,6 +1634,36 @@ impl CodeCanvas {
         (0.0..self.bounds.h).contains(&y).then(|| Point::new(self.arrow_x(pane), y))
     }
 
+    /// The line of the right side under a point (relative to the canvas), None for one that only the left side has.
+    pub(crate) fn mark_line_at(&self, p: Point) -> Option<usize> {
+        let doc = self.doc.as_ref().filter(|_| self.is_text() && self.merge().is_none() && !self.three.is_active)?;
+        if p.x >= self.bounds.w - self.edge() || self.fold_hit(p).is_some() {
+            return None;
+        }
+        let (pane, scroll) = (self.pane_at(p), self.resolve());
+        let row = usize::try_from(self.row_at(pane, p.y + if pane == Side::Left { scroll.left } else { scroll.right })).ok()?;
+        match self.source(pane, row)? {
+            (Side::Right, line) => Some(line),
+            (Side::Left, line) if doc.hunks().iter().any(|h| (h.left_start..h.left_start + h.left_count).contains(&line)) => None,
+            (Side::Left, line) => Some(doc.right_line(line, Side::Left)),
+        }
+    }
+
+    /// The line of the right side the commands for marks (#221) start from, 0-based: the caret's, or the one gone to last in a
+    /// file without a caret, else one in view.
+    pub fn line_for_marks(&self) -> usize {
+        match (self.selection, self.pending_line_reveal, self.focus_line) {
+            (_, Some(line), _) => line.saturating_sub(1),
+            (None, _, Some((Side::Right, line))) => line,
+            _ => self.editor_location().0.saturating_sub(1),
+        }
+    }
+
+    /// The marked lines on screen, from the top.
+    fn marked_lines(&self) -> impl Iterator<Item = usize> + '_ {
+        self.line_marks.iter().flatten().map(|mark| mark.line)
+    }
+
     /// The pane whose gutter (its numbers, the Annotate column, the fold arrows) a point is over.
     fn gutter_pane(&self, p: Point) -> Option<Side> {
         if !self.is_text() || p.y < 0.0 || p.y >= self.bounds.h {
@@ -2624,6 +2663,7 @@ impl CodeCanvas {
                 }
             }
             self.context_location = self.position_at(ui, mouse, pane).and_then(|at| self.editor_place(pane, at));
+            self.context_mark_line = self.mark_line_at(mouse);
             self.actions.push(CanvasAction::ContextMenu { at: ui.mouse(), hunk });
             ui.consume();
             return;
@@ -3312,10 +3352,21 @@ impl CodeCanvas {
             _ => band.x,
         };
         let shift = if pane == Side::Right { self.annotation_width() } else { 0.0 };
-        let number = |ui: &mut Ui, n: usize, right_edge: f32, y: f32| {
+        let marked: HashSet<usize> = if pane == Side::Right { self.marked_lines().collect() } else { HashSet::new() };
+        // The number of a marked line stands on a patch in the marks' colour (#221), and is drawn stronger.
+        let patch = if mode == Mode::Unified {
+            (gutter_x + shift + self.unified_number_width() + 1.0, self.unified_number_width())
+        } else {
+            (gutter_x + shift + 2.0, self.numbers_width() - 8.0)
+        };
+        let number = |ui: &mut Ui, n: usize, right_edge: f32, y: f32, marked: bool| {
+            if marked {
+                let color = ui.theme.warning;
+                ui.round(Rect::new(patch.0, y + 1.0, patch.1, self.lh() - 2.0), 3.0, color.with_alpha(if ui.theme.dark { 0.42 } else { 0.36 }));
+            }
             let layout = ui.text_layout(&n.to_string(), TextStyle::new(font.font));
             let origin = Point::new(right_edge - layout.size().w, y + font.baseline - layout.baseline());
-            ui.painter.text(layout.as_ref(), origin, c.gutter_text);
+            ui.painter.text(layout.as_ref(), origin, if marked { c.text } else { c.gutter_text });
         };
         // Annotate: a bar by every line with a commit, darker the newer, and date and author on each run's first line.
         if shift > 0.0 {
@@ -3345,10 +3396,10 @@ impl CodeCanvas {
                 // A line's number goes on its first visual row.
                 let y = band.y + self.row_y(pane, row) - top;
                 if let Some(left) = r.left.and_then(|line| doc.left.number(line as usize)) {
-                    number(ui, left, gutter_x + shift + nw - 4.0, y);
+                    number(ui, left, gutter_x + shift + nw - 4.0, y, false);
                 }
                 if let Some(right) = r.right.and_then(|line| doc.right.number(line as usize)) {
-                    number(ui, right, gutter_x + shift + nw * 2.0 - 4.0, y);
+                    number(ui, right, gutter_x + shift + nw * 2.0 - 4.0, y, r.right.is_some_and(|line| marked.contains(&(line as usize))));
                 }
                 if r.kind != RowKind::Context {
                     let added = r.kind == RowKind::Added;
@@ -3367,7 +3418,7 @@ impl CodeCanvas {
             let buffer = doc.buffer(if mode == Mode::Single { Side::Right } else { pane });
             for row in self.shown_rows(pane, rows.clone()) {
                 if let Some(line) = buffer.number(row) {
-                    number(ui, line, right_edge, band.y + self.row_y(pane, row) - top);
+                    number(ui, line, right_edge, band.y + self.row_y(pane, row) - top, marked.contains(&row));
                 }
             }
         }
@@ -3493,6 +3544,12 @@ impl CodeCanvas {
                 None => (row, if unified { hunk.left_count + hunk.right_count } else { hunk.left_count.max(hunk.right_count) }),
             };
             ui.fill(Rect::new(x + 3.0, y0 + start as f32 * scale, RULER - 6.0, (span as f32 * scale).max(2.0)), c.mark(hunk.kind()));
+        }
+        // Where the marked lines are (#221), across the changes.
+        for line in self.marked_lines() {
+            let row = self.row_for_line(line, Side::Right) as f64;
+            let unit = wrap.map_or(row, |w| w.unit_for_row(doc, row));
+            ui.fill(Rect::new(x, y0 + unit as f32 * scale, RULER, 2.0), ui.theme.warning);
         }
     }
 

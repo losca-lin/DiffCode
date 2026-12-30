@@ -270,7 +270,9 @@ extension AppStore {
     }
 
     /// Update Project: brings the upstream's commits into the current branch, or those of `source` (#143).
-    func pull(in project: Project? = nil, mode: PullMode = .configured, autostash: Bool = false, from source: Git.RemoteBranch? = nil) {
+    /// - Parameter then: whether the branch is pushed to the same place once that went through without a conflict (#223).
+    func pull(in project: Project? = nil, mode: PullMode = .configured, autostash: Bool = false, from source: Git.RemoteBranch? = nil,
+              then: AfterPull = .nothing) {
         guard let project = project ?? currentProject else { return }
         guard let branch = project.status.branch else {
             showToast(L("No branch is checked out (detached HEAD) · nothing to pull into", "当前不在任何分支上（游离 HEAD）· 无法拉取"))
@@ -291,19 +293,29 @@ extension AppStore {
             do {
                 try await Git.pull(mode: mode, autostash: autostash, from: source, in: project.url)
                 let after = await Git.resolveCommit("HEAD", in: project.url)
-                var count = 0
-                // What came in from the upstream, not the merge commit or replayed commits of one's own.
-                if let before, let after, before != after,
-                   let out = try? await Git.runString(["rev-list", "--count", "\(before)..\(source == nil ? "@{upstream}" : "FETCH_HEAD")"], in: project.url) {
-                    count = Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                let there = source == nil ? "@{upstream}" : "FETCH_HEAD"
+                func commits(_ range: String) async -> Int {
+                    let out = try? await Git.runString(["rev-list", "--count", range], in: project.url)
+                    return out.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
                 }
+                // What came in from the upstream, not the merge commit or replayed commits of one's own.
+                let count = if let before, before != after { await commits("\(before)..\(there)") } else { 0 }
+                let toPush = then == .nothing ? 0 : await commits("\(there)..HEAD")
                 let clashes = (try? await Git.runString(["diff", "--name-only", "--diff-filter=U"], in: project.url)) ?? ""
                 guard let self else { return }
                 self.afterBranchesChanged(project)
                 if !clashes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     // The pull went through, but putting the local changes back clashed with it.
                     self.showConflictsNotice(L("Pulled · your local changes clash with what came in", "已拉取 · 本地改动与拉下来的内容冲突"),
-                                             note: L("Your changes also stay in git's stash until you drop it.", "你的改动也仍保存在 git 的 stash 里，直到你删除它。"))
+                                             note: [L("Your changes also stay in git's stash until you drop it.", "你的改动也仍保存在 git 的 stash 里，直到你删除它。"),
+                                                    Self.notPushedNote(then)].compactMap { $0 }.joined(separator: "\n\n"))
+                } else if toPush > 0 {
+                    project.activity = L("Pushing…", "正在推送…")
+                    if let source {
+                        await self.sendPush(branch, to: source, setUpstream: then == .pushAndFollow, isHead: true, pulled: true, in: project)
+                    } else {
+                        await self.sendPush(branch: branch, remote: nil, target: upstream, count: toPush, pulled: true, in: project)
+                    }
                 } else if before == after {
                     self.showToast(L("Already up to date · nothing new on \(upstream)", "已是最新 · \(upstream) 没有新提交"))
                 } else {
@@ -316,13 +328,16 @@ extension AppStore {
                 guard let self else { return }
                 self.afterBranchesChanged(project)
                 let message = (error as? Git.Failure)?.message ?? ""
-                if message.contains("divergent branches") {
-                    self.askHowToReconcile(branch, upstream, in: project, autostash: autostash, from: source)
+                if message.contains("divergent branches") || message.contains("Not possible to fast-forward") {
+                    let request = DialogRequest(style: .info, symbol: "arrow.triangle.merge",
+                                                title: L("\(branch) and \(upstream) both have new commits", "\(branch) 与 \(upstream) 各有新提交"),
+                                                confirmTitle: "")
+                    await self.askHowToPull(request, into: branch, from: source, named: upstream, autostash: autostash, then: then, in: project)
                 } else if !autostash, message.contains("would be overwritten by merge") || message.contains("cannot pull with rebase")
                             || message.contains("commit or stash them") || message.contains("commit your changes or stash them") {
-                    self.offerAutostashPull(upstream, mode: mode, in: project, error: error, from: source)
+                    self.offerAutostashPull(upstream, mode: mode, in: project, error: error, from: source, then: then)
                 } else if let directory = project.gitDirectory, await Git.currentOperation(in: directory) != nil {
-                    self.showConflictsNotice(L("The pull stopped at conflicts", "拉取在冲突处停下了"), note: nil)
+                    self.showConflictsNotice(L("The pull stopped at conflicts", "拉取在冲突处停下了"), note: Self.notPushedNote(then))
                 } else {
                     self.showFailure(L("Pull failed", "拉取失败"), error, note: self.remoteNote(error))
                 }
@@ -377,26 +392,15 @@ extension AppStore {
         ask(request)
     }
 
-    private func askHowToReconcile(_ branch: String, _ upstream: String, in project: Project, autostash: Bool, from source: Git.RemoteBranch?) {
-        var request = DialogRequest(style: .info, symbol: "arrow.triangle.merge",
-                                    title: L("\(branch) and \(upstream) both have new commits", "\(branch) 与 \(upstream) 各有新提交"),
-                                    message: L("Merge joins them with a merge commit. Rebase replays your commits on top of \(upstream).",
-                                               "合并：用一个合并提交把两边连起来。变基：把你的提交重新接在 \(upstream) 之后。"),
-                                    confirmTitle: L("Merge", "合并"))
-        request.alternateTitle = L("Rebase", "变基")
-        request.onConfirm = { [weak self] in self?.pull(in: project, mode: .merge, autostash: autostash, from: source) }
-        request.onAlternate = { [weak self] in self?.pull(in: project, mode: .rebase, autostash: autostash, from: source) }
-        ask(request)
-    }
-
-    private func offerAutostashPull(_ upstream: String, mode: PullMode, in project: Project, error: Error, from source: Git.RemoteBranch?) {
+    private func offerAutostashPull(_ upstream: String, mode: PullMode, in project: Project, error: Error, from source: Git.RemoteBranch?,
+                                    then: AfterPull) {
         var request = DialogRequest(style: .caution, symbol: "tray.and.arrow.down",
                                     title: L("Your local changes are in the way", "本地改动挡住了拉取"),
                                     message: L("Put them aside, pull from \(upstream), then put them back? Where they clash, the files show up as conflicts to resolve.",
                                                "先把它们放到一边，从 \(upstream) 拉取，再放回来？有冲突的文件会显示为冲突，待你解决。"),
                                     confirmTitle: L("Stash, Pull, Put Back", "暂存后拉取再恢复"))
         request.output = error.localizedDescription
-        request.onConfirm = { [weak self] in self?.pull(in: project, mode: mode, autostash: true, from: source) }
+        request.onConfirm = { [weak self] in self?.pull(in: project, mode: mode, autostash: true, from: source, then: then) }
         ask(request)
     }
 
@@ -457,8 +461,8 @@ extension AppStore {
                     } else {
                         let protected = await Git.upstreamTarget(of: branch, in: project.url).map { Git.protectedBranches.contains($0.branch) } ?? true
                         let expected = await Git.resolveCommit("@{upstream}", in: project.url)
-                        self.offerReconcile(branch: branch, upstream: upstream, incoming: incoming,
-                                            forceTo: protected || Git.protectedBranches.contains(branch) ? nil : expected, in: project)
+                        await self.offerReconcile(branch: branch, upstream: upstream, incoming: incoming,
+                                                  forceTo: protected || Git.protectedBranches.contains(branch) ? nil : expected, in: project)
                     }
                     return
                 }
@@ -508,29 +512,28 @@ extension AppStore {
         }
     }
 
-    /// The branch and its upstream have both moved on. Pulling is the way, unless the branch was rewritten on
-    /// purpose (amend, rebase, reset): then Force Push replaces the upstream's commits.
+    /// The branch and its upstream have both moved on. Pulling is the way, and the push follows by itself (#223), unless
+    /// the branch was rewritten on purpose (amend, rebase, reset): then Force Push replaces the upstream's commits.
     /// - Parameter forceTo: the upstream's commit a force push may replace; nil where force is not offered (main, master).
-    private func offerReconcile(branch: String, upstream: String, incoming: [Commit], forceTo: String?, in project: Project) {
+    private func offerReconcile(branch: String, upstream: String, incoming: [Commit], forceTo: String?, in project: Project) async {
         var request = DialogRequest(style: .caution, symbol: "arrow.triangle.branch",
                                     title: L("\(branch) and \(upstream) have both moved on", "\(branch) 与 \(upstream) 各自有了新提交"),
                                     message: forceTo == nil
-                                        ? L("\(upstream) has the commits below, which \(branch) does not. Pull them first, then push.",
-                                            "\(upstream) 有下面这些 \(branch) 没有的提交。请先拉取，再推送。")
-                                        : L("\(upstream) has the commits below, which \(branch) does not. Pull them first, then push. If \(branch) was rewritten on purpose (amend, rebase, reset), Force Push replaces them on the remote instead.",
-                                            "\(upstream) 有下面这些 \(branch) 没有的提交。请先拉取，再推送。如果 \(branch) 是有意改写的（修改提交、变基、重置），可以用“强制推送”在远程替换掉它们。"),
-                                    confirmTitle: L("Pull", "拉取"))
+                                        ? L("\(upstream) has the commits below, which \(branch) does not. They are pulled first, then yours are pushed.",
+                                            "\(upstream) 有下面这些 \(branch) 没有的提交。先把它们拉取进来，再推送你的提交。")
+                                        : L("\(upstream) has the commits below, which \(branch) does not. They are pulled first, then yours are pushed. If \(branch) was rewritten on purpose (amend, rebase, reset), Force Push replaces them on the remote instead.",
+                                            "\(upstream) 有下面这些 \(branch) 没有的提交。先把它们拉取进来，再推送你的提交。如果 \(branch) 是有意改写的（修改提交、变基、重置），可以用“强制推送”在远程替换掉它们。"),
+                                    confirmTitle: "")
         request.items = incoming.prefix(5).map { DialogRequest.Item(title: $0.subject, detail: $0.shortHash, symbol: "smallcircle.filled.circle") }
         request.hiddenCount = max(0, incoming.count - 5)
         request.target = pushTarget(upstream, from: branch, in: project)
-        request.onConfirm = { [weak self] in self?.pull(in: project) }
         if let forceTo {
             request.alternateTitle = L("Force Push…", "强制推送…")
             request.onAlternate = { [weak self] in
                 self?.confirmForcePush(branch: branch, upstream: upstream, incoming: incoming, expected: forceTo, in: project)
             }
         }
-        ask(request)
+        await askHowToPull(request, into: branch, named: upstream, then: .push, in: project)
     }
 
     private func confirmForcePush(branch: String, upstream: String, incoming: [Commit], expected: String, in project: Project) {
@@ -566,34 +569,41 @@ extension AppStore {
 
     private func performPush(branch: String, remote: String?, target: String, count: Int, in project: Project) {
         runActivity(L("Pushing…", "正在推送…"), cancellable: true, in: project) { [weak self] in
-            do {
-                try await Git.push(branch: branch, setUpstreamTo: remote, in: project.url)
-                guard let self else { return }
-                self.endPushedCommits(in: project)
-                self.afterBranchesChanged(project)
-                if count == 0 {
-                    self.showToast(L("Pushed \(branch) to \(target)", "已推送 \(branch) 到 \(target)"))
-                } else {
-                    self.showToast(count == 1 ? L("Pushed 1 commit to \(target)", "已推送 1 个提交到 \(target)")
-                                              : L("Pushed \(count) commits to \(target)", "已推送 \(count) 个提交到 \(target)"))
-                }
-            } catch is CancellationError {
-                self?.afterBranchesChanged(project)
-            } catch {
-                guard let self else { return }
-                if let failure = error as? Git.Failure, Git.isRejectedAsBehind(failure.message) {
-                    var request = DialogRequest(style: .caution, symbol: "arrow.down.circle",
-                                                title: L("Push rejected: \(target) has commits you don't have", "推送被拒绝：\(target) 有你本地没有的提交"),
-                                                message: L("Pull them first, then push again.", "请先拉取，再推送。"),
-                                                confirmTitle: L("Pull", "拉取"))
-                    request.output = failure.message
-                    request.onConfirm = { [weak self] in self?.pull(in: project) }
-                    self.ask(request)
-                } else {
-                    self.showFailure(L("Push failed", "推送失败"), error, note: self.remoteNote(error))
-                }
+            await self?.sendPush(branch: branch, remote: remote, target: target, count: count, pulled: false, in: project)
+        }
+    }
+
+    /// The push itself, as part of a running activity.
+    /// - Parameter pulled: it follows a pull, which the message says too.
+    private func sendPush(branch: String, remote: String?, target: String, count: Int, pulled: Bool, in project: Project) async {
+        do {
+            try await Git.push(branch: branch, setUpstreamTo: remote, in: project.url)
+            endPushedCommits(in: project)
+            afterBranchesChanged(project)
+            let done = switch count {
+            case 0: L("Pushed \(branch) to \(target)", "已推送 \(branch) 到 \(target)")
+            case 1: L("Pushed 1 commit to \(target)", "已推送 1 个提交到 \(target)")
+            default: L("Pushed \(count) commits to \(target)", "已推送 \(count) 个提交到 \(target)")
+            }
+            showToast(pulled ? L("Pulled · ", "已拉取 · ") + done : done)
+        } catch is CancellationError {
+            afterBranchesChanged(project)
+        } catch {
+            if let failure = error as? Git.Failure, Git.isRejectedAsBehind(failure.message) {
+                await askHowToPull(rejectedPush(target, failure), into: branch, named: target, then: .push, in: project)
+            } else {
+                showFailure(L("Push failed", "推送失败"), error, note: remoteNote(error))
             }
         }
+    }
+
+    /// The remote has commits this computer has not heard of yet.
+    func rejectedPush(_ target: String, _ failure: Git.Failure) -> DialogRequest {
+        var request = DialogRequest(style: .caution, symbol: "arrow.down.circle",
+                                    title: L("Push rejected: \(target) has commits you don't have", "推送被拒绝：\(target) 有你本地没有的提交"),
+                                    message: L("They are pulled first, then yours are pushed.", "先把它们拉取进来，再推送你的提交。"), confirmTitle: "")
+        request.output = failure.message
+        return request
     }
 
     // MARK: Merge or rebase in progress

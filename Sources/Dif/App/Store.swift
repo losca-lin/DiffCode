@@ -9,6 +9,8 @@ enum Popup: Equatable {
     /// A path typed in, to go to it in this project (⌘⇧G).
     /// The headings of the Markdown file on screen (#42).
     case outline
+    /// Every marked file and line of the project (#221).
+    case marks
     case keymap
     case settings
     /// Branches and the commit graph, dropped down from the branch button.
@@ -140,6 +142,8 @@ final class AppStore {
     var groupFilter = "" { didSet { groupFilterChanged() } }
     /// "Show Only Flagged Files" was clicked over a group's list (#221): `groupShowsOnlyMarked` says whether there are any.
     var groupOnlyMarked = false { didSet { groupFilterChanged() } }
+    /// Marked lines (#221) went along with typing: they are saved with the file.
+    @ObservationIgnored var lineMarksUnsaved = false
     private func groupFilterChanged() {
         guard groupFileFilter.isEmpty else { return }
         groupFolds.inSearch = []
@@ -262,7 +266,12 @@ final class AppStore {
         viewer.onToggleCommitHunk = { [weak self] index in self?.toggleCommitHunk(index) }
         viewer.onDocumentChanged = { [weak self] in self?.viewerDocumentChanged() }
         // A save shows in the Changes list straight away, without waiting for the file watcher.
-        viewer.onFileWritten = { [weak self] root in self?.projects.first { $0.url == root }?.refresh() }
+        viewer.onFileWritten = { [weak self] root in
+            self?.saveLineMarks()
+            self?.projects.first { $0.url == root }?.refresh()
+        }
+        viewer.lineMarks = { [weak self] in self?.lineMarks(of: $0) ?? [] }
+        viewer.onLineMarksPlaced = { [weak self] in self?.lineMarksPlaced($0, $1, byTyping: $2) }
         viewer.onOpenAnnotation = { [weak self] entry in self?.openAnnotation(entry) }
         viewer.onOpenRepositoryFile = { [weak self] path in
             guard let self, let root = self.viewer.request?.root, let project = self.projects.first(where: { $0.url == root }) else { return }
@@ -525,6 +534,7 @@ final class AppStore {
         project.showsIgnored = settings.showIgnoredFiles
         project.usesStagingArea = settings.useStagingArea
         project.setsFilesApart = settings.filesApart
+        project.listsNewAmong = settings.newFilesAmong
         project.displayName = settings.projectNames[project.key]
         applyOnlyFolder(to: project)
         project.startWatching()
@@ -2019,6 +2029,7 @@ final class AppStore {
         } else if copiable != nil {
             menu.addItem(.separator())
         }
+        if addLineMarkItems(to: menu, line: asked?.contextMarkLine) { menu.addItem(.separator()) }
         if let project = currentProject { addHistoryItems(to: menu, project: project, on: asked) }
         if AppEnvironment.canOpenEditors, let request = viewer.request {
             let place = asked?.contextEditorLocation ?? viewer.container?.canvas.editorLocation() ?? (line: 1, column: 1)
