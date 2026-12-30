@@ -47,6 +47,24 @@ extension NSColor {
         self.init(hex: rgba >> 8, alpha: CGFloat(rgba & 0xFF) / 255)
     }
 
+    /// Near black or white, whichever reads better on this colour.
+    var textOn: NSColor {
+        guard let color = usingColorSpace(.sRGB) else { return .white }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        // Where both read alike.
+        return luminance > 0.215 ? NSColor(hex: 0x1F2328) : .white
+    }
+
+    /// `make` made of these colours as they are in light and in dark.
+    static func made(of colors: NSColor..., make: @escaping @Sendable ([NSColor]) -> NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var found = colors
+            appearance.performAsCurrentDrawingAppearance { found = colors.map { $0.usingColorSpace(.sRGB) ?? $0 } }
+            return make(found)
+        }
+    }
+
     static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light

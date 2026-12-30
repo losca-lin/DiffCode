@@ -634,6 +634,11 @@ final class Project: Identifiable {
         }
     }
 
+    /// The files of a row among a commit's that are on disk, to drag out: as they are now, not as the commit left them.
+    func commitURLs(of row: String) -> [URL] {
+        existingURLs(ChangeTree.files(for: [row], in: commitFiles, filesApart: commitApart.isOn))
+    }
+
     /// Ticks or unticks whole files: lines picked in them before are forgotten.
     func setIncluded(_ included: Bool, _ changes: [FileChange]) {
         // In the staging-area mode (#35) a tick is git's index: the store stages or unstages.

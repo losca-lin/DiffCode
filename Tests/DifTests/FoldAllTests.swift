@@ -215,6 +215,40 @@ final class FoldAllTests: XCTestCase {
         XCTAssertEqual(describe(store.graphListing(try XCTUnwrap(store.gitGraph.details)).rows), ["Order.swift"])
     }
 
+    /// A commit's files are dragged out as they are on disk now, those that still are; a folder's row, and the header of
+    /// files set apart, stand for theirs.
+    func testACommitsFilesCanBeDraggedOut() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drag-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for path in ["src/shop/cart/Cart.swift", "src/shop/tests/OrderTests.swift", "readme.md"] {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("now\n".utf8).write(to: file)
+        }
+        // One was deleted by the commit, and one after it.
+        let files = [FileChange(path: "src/shop/cart/Cart.swift", kind: .modified), FileChange(path: "src/shop/Order.swift", kind: .modified),
+                     FileChange(path: "src/shop/tests/OrderTests.swift", kind: .added), FileChange(path: "readme.md", kind: .deleted)]
+        let project = Project(url: root), store = makeStore([project])
+        project.commitFiles = files
+        store.gitGraph.prepare(for: project, takesKeyboard: false)
+        store.gitGraph.details = .init(hash: "abc", message: "Orders", files: files)
+        let details = try XCTUnwrap(store.gitGraph.details)
+        func dragged(_ row: String) -> [[String]] {
+            [project.commitURLs(of: row), store.graphURLs(of: row, in: details)].map { $0.map { String($0.path.dropFirst(root.path.count + 1)) } }
+        }
+        let cart = "src/shop/cart/Cart.swift", tests = "src/shop/tests/OrderTests.swift"
+        XCTAssertEqual(dragged("f:" + cart), [[cart], [cart]])
+        XCTAssertEqual(dragged("f:src/shop/Order.swift"), [[], []])
+        XCTAssertEqual(dragged("f:readme.md"), [[], []])
+        XCTAssertEqual(dragged("d:c:src/shop"), [[cart, tests], [cart, tests]])
+        // Set apart, the tests are not in the folder's row.
+        store.settings.filesApart = true
+        project.setsFilesApart = true
+        XCTAssertEqual(dragged("d:c:src/shop"), [[cart], [cart]])
+        let header = try XCTUnwrap(store.commitListing(project).rows.first { $0.id.hasPrefix("g:") }?.id)
+        XCTAssertEqual(dragged(header), [[tests], [tests]])
+    }
+
     func testTheArrowKeysGoThroughTheGraphsFolders() throws {
         let store = graphStore(), graph = store.gitGraph, details = try XCTUnwrap(graph.details)
         func rows() -> [ChangeRow] { store.graphListing(details).rows }

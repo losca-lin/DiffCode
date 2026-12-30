@@ -236,6 +236,12 @@ extension AppStore {
                         filesApart: settings.filesApart && details.isMixed)
     }
 
+    /// The files of a row that are on disk, to drag out of the window: as they are now, not as the commit left them.
+    func graphURLs(of row: String, in details: GitGraphModel.Details) -> [URL] {
+        guard let project = projects.first(where: { $0.id == gitGraph.projectID }) else { return [] }
+        return project.existingURLs(ChangeTree.files(for: [row], in: details.files, filesApart: settings.filesApart && details.isMixed))
+    }
+
     // MARK: Two folders
 
     func foldersListing(_ folders: FolderComparisonModel) -> ChangeListing {

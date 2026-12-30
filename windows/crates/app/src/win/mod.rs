@@ -595,8 +595,7 @@ impl Window {
                 }
             }
             if !pidls.is_empty() {
-                let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
-                if let Ok(data) = SHCreateDataObject::<_, IDataObject>(None, Some(&list), None::<&IDataObject>) {
+                if let Some(data) = drag_data_object(&pidls) {
                     self.busy.set(true);
                     let _ = SHDoDragDrop(Some(self.hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY);
                     self.busy.set(false);
@@ -1102,6 +1101,19 @@ fn files_of(hdrop: HDROP) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The files as a Shell data object, the way Explorer offers them: `CF_HDROP` for applications and the shell ID list
+/// for Explorer itself. Absolute PIDLs are children of the desktop's empty ID list, so that is the parent folder; with
+/// none, the object offers no format at all and no target accepts the drag.
+unsafe fn drag_data_object(pidls: &[*mut ITEMIDLIST]) -> Option<IDataObject> {
+    if pidls.is_empty() {
+        return None;
+    }
+    let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+    let desktop: u16 = 0;
+    let root = (&desktop as *const u16).cast::<ITEMIDLIST>();
+    SHCreateDataObject::<_, IDataObject>(Some(root), Some(&list), None::<&IDataObject>).ok()
 }
 
 // MARK: - Files dragged in
@@ -2211,6 +2223,32 @@ mod tests {
         let files = [r"C:\Windows\win.ini", r"C:\资料\一 二.txt"].map(PathBuf::from);
         board.put_files(&files);
         assert_eq!(board.files(), files);
+    }
+
+    /// Dragging files out offers them to any application as `CF_HDROP`, from any folder. Without the desktop's ID
+    /// list as the parent folder the object has no formats, so Explorer and other applications refuse the drop.
+    #[test]
+    fn dragged_files_are_offered_as_files() {
+        use super::*;
+        let files = [r"C:\Windows\win.ini", r"C:\Windows\System32\drivers\etc\hosts"].map(PathBuf::from);
+        unsafe {
+            let _ = OleInitialize(None);
+            let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+            for path in &files {
+                let mut pidl = std::ptr::null_mut();
+                assert!(SHParseDisplayName(&HSTRING::from(path.as_path()), None, &mut pidl, 0, None).is_ok());
+                pidls.push(pidl);
+            }
+            let data = drag_data_object(&pidls).expect("a data object for the files");
+            assert_eq!(data.QueryGetData(&hdrop_format()), S_OK, "a drop target must see the files");
+            let mut medium = data.GetData(&hdrop_format()).expect("CF_HDROP");
+            let offered = files_of(HDROP(medium.u.hGlobal.0));
+            ReleaseStgMedium(&mut medium);
+            for pidl in pidls {
+                ILFree(Some(pidl));
+            }
+            assert_eq!(offered, files);
+        }
     }
 
     #[test]

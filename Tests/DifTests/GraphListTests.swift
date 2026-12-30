@@ -48,6 +48,46 @@ final class GraphListTests: XCTestCase {
         XCTAssertEqual(widths(refs, "Fix", whole.reduce(0, +) + 3 * 8 + UI.s(30)), whole)
     }
 
+    /// Beside the lines a branch's label has its line's colour (#219), in light and in dark, and can be read on it.
+    @MainActor func testALabelHasTheColourOfItsLine() throws {
+        func rgb(_ color: NSColor?, _ look: NSAppearance.Name) throws -> NSColor {
+            var found: NSColor?
+            try XCTUnwrap(NSAppearance(named: look)).performAsCurrentDrawingAppearance { found = color?.usingColorSpace(.sRGB) }
+            return try XCTUnwrap(found)
+        }
+        func light(_ c: NSColor) -> CGFloat {
+            func linear(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent) + 0.05
+        }
+        func assertSame(_ a: NSColor, _ b: NSColor, _ what: String, line: UInt = #line) {
+            for (x, y) in [(a.redComponent, b.redComponent), (a.greenComponent, b.greenComponent), (a.blueComponent, b.blueComponent), (a.alphaComponent, b.alphaComponent)] {
+                XCTAssertEqual(x, y, accuracy: 0.004, what, line: line)
+            }
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let under = try rgb(Palette.current.elevated, appearance)
+            for index in Palette.current.lanes.indices {
+                let lane = try rgb(GraphLanes.color(index), appearance), what = "lane \(index), \(appearance.rawValue)"
+                let head = RefChip.Look(.head, lane: index), local = RefChip.Look(.local, lane: index), remote = RefChip.Look(.remote, lane: index)
+                try assertSame(rgb(head.fill, appearance), lane, what)
+                try assertSame(rgb(local.fill, appearance), lane.withAlphaComponent(0.18), what)
+                try assertSame(rgb(remote.edge, appearance), lane.withAlphaComponent(0.7), what)
+                XCTAssertNil(head.edge)
+                XCTAssertNil(local.edge)
+                for (text, on, least) in [(head.text, lane, 4.0), (local.text, lane.withAlphaComponent(0.18).over(under), 3.7), (remote.text, under, 3.7)] {
+                    let a = try light(rgb(text, appearance)), b = light(on)
+                    XCTAssertGreaterThan(max(a, b) / min(a, b), least, what)
+                }
+                // A tag is on no line of its own.
+                try assertSame(rgb(RefChip.Look(.tag, lane: index).text, appearance), rgb(RefChip.Look(.tag, lane: nil).text, appearance), what)
+            }
+            // With no lines, by kind.
+            try assertSame(rgb(RefChip.Look(.head, lane: nil).text, appearance), rgb(Palette.current.added, appearance), "checked out")
+            try assertSame(rgb(RefChip.Look(.local, lane: nil).text, appearance), rgb(Palette.current.accent, appearance), "local")
+            XCTAssertNil(RefChip.Look(.remote, lane: nil).edge)
+        }
+    }
+
     @MainActor func testACommitOfTheLastDaySaysHowLongAgoAndAnOlderOneItsDay() throws {
         let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
         var calendar = Calendar(identifier: .gregorian)

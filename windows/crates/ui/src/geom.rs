@@ -142,25 +142,25 @@ impl Rect {
 
     /// Cuts a strip of width `w` off the left; returns (strip, rest).
     pub fn split_left(&self, w: f32) -> (Rect, Rect) {
-        let w = w.clamp(0.0, self.w);
+        let w = w.clamp(0.0, self.w.max(0.0));
         (Rect::new(self.x, self.y, w, self.h), Rect::new(self.x + w, self.y, self.w - w, self.h))
     }
 
     /// Cuts a strip of width `w` off the right; returns (rest, strip).
     pub fn split_right(&self, w: f32) -> (Rect, Rect) {
-        let w = w.clamp(0.0, self.w);
+        let w = w.clamp(0.0, self.w.max(0.0));
         (Rect::new(self.x, self.y, self.w - w, self.h), Rect::new(self.right() - w, self.y, w, self.h))
     }
 
     /// Cuts a strip of height `h` off the top; returns (strip, rest).
     pub fn split_top(&self, h: f32) -> (Rect, Rect) {
-        let h = h.clamp(0.0, self.h);
+        let h = h.clamp(0.0, self.h.max(0.0));
         (Rect::new(self.x, self.y, self.w, h), Rect::new(self.x, self.y + h, self.w, self.h - h))
     }
 
     /// Cuts a strip of height `h` off the bottom; returns (rest, strip).
     pub fn split_bottom(&self, h: f32) -> (Rect, Rect) {
-        let h = h.clamp(0.0, self.h);
+        let h = h.clamp(0.0, self.h.max(0.0));
         (Rect::new(self.x, self.y, self.w, self.h - h), Rect::new(self.x, self.bottom() - h, self.w, h))
     }
 
@@ -272,6 +272,18 @@ impl Color {
         }
     }
 
+    /// Near black or white, whichever reads better on this colour.
+    pub fn text_on(self) -> Color {
+        let linear = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        // Where both read alike.
+        let light = 0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b) > 0.215;
+        if light {
+            Color::hex(0x1F2328)
+        } else {
+            Color::WHITE
+        }
+    }
+
     pub fn to_rgba8(self) -> [u8; 4] {
         let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         [c(self.r), c(self.g), c(self.b), c(self.a)]
@@ -288,9 +300,14 @@ mod tests {
         let (l, rest) = r.split_left(30.0);
         assert_eq!(l, Rect::new(0.0, 0.0, 30.0, 50.0));
         assert_eq!(rest, Rect::new(30.0, 0.0, 70.0, 50.0));
+        // Nothing to cut from, as in a window dragged very small: no strip, and no crash.
+        let none = Rect::new(5.0, 5.0, -3.0, -2.0);
+        assert_eq!((none.split_left(9.0).0.w, none.split_right(9.0).1.w, none.split_top(9.0).0.h, none.split_bottom(9.0).1.h), (0.0, 0.0, 0.0, 0.0));
         let popup = Rect::new(90.0, 40.0, 30.0, 30.0).clamped_into(&r);
         assert_eq!(popup, Rect::new(70.0, 20.0, 30.0, 30.0));
         let c = Color::hexa(0xFFFFFF, 0.5).over(Color::hex(0x000000));
         assert!((c.r - 0.5).abs() < 1e-6 && c.a == 1.0);
+        assert_eq!([0xFFFFFF, 0xD9A520, 0x4F8EF7].map(|c| Color::hex(c).text_on()), [Color::hex(0x1F2328); 3]);
+        assert_eq!([0x000000, 0x9A2020, 0x0E5FD8].map(|c| Color::hex(c).text_on()), [Color::WHITE; 3]);
     }
 }

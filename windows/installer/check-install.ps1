@@ -52,6 +52,16 @@ public static class Explorer {
         return Ask(2, 1, program);  // ASSOCF_OPEN_BYEXENAME
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessMitigationPolicy(System.IntPtr process, int policy, out uint value, System.IntPtr length);
+
+    // Whether a process may not follow links between folders that others made: ProcessRedirectionTrustPolicy, enforced.
+    public static string Guard(System.IntPtr process) {
+        uint value;
+        if (!GetProcessMitigationPolicy(process, 16, out value, (System.IntPtr)4)) return "unknown (" + Marshal.GetLastWin32Error() + ")";
+        return (value & 1) == 1 ? "on" : "off";
+    }
+
     static string Ask(int flags, int what, string of) {
         var answer = new StringBuilder(2048);
         int length = answer.Capacity;
@@ -116,6 +126,25 @@ New-ItemProperty "$key\SupportedTypes" -Name '.gone' -Value '' | Out-Null
 Run $Setup $install
 Look 'Installed again' $some
 if ((Get-Item "$key\SupportedTypes").Property -contains '.gone') { Fail 'a type no longer registered is still there' }
+
+# Updated by DiffCode itself, which Setup then opens again: free to follow links between folders, as when the user opens it
+# (#220). With the protection asked for it is not, where Windows has it: that shows the question is answered at all.
+foreach ($extra in @('/REDIRECTIONGUARD'), @()) {
+  # Not with -Wait, which waits for what Setup starts as well.
+  $process = Start-Process $Setup -ArgumentList (@('/SILENT', '/SP-', '/NORESTART', '/CURRENTUSER', '/RELAUNCH=1') + $Options + $extra) -PassThru
+  $process.WaitForExit()
+  $opened = $null
+  for ($i = 0; $i -lt 60 -and -not $opened; $i++) {
+    Start-Sleep -Milliseconds 500
+    $opened = Get-Process $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $program } | Select-Object -First 1
+  }
+  if (-not $opened) { Fail "updated $extra, $Name was not opened again"; continue }
+  $guard = [Explorer]::Guard($opened.Handle)
+  Write-Host "Opened again by Setup $extra`: the redirection guard is $guard"
+  if (-not $extra -and $guard -eq 'on') { Fail "opened by Setup, $Name cannot follow links between folders" }
+  Stop-Process -Id $opened.Id -Force
+  $opened.WaitForExit()
+}
 
 Run "$folder\unins000.exe" $quiet
 for ($i = 0; $i -lt 40 -and (Test-Path $program); $i++) { Start-Sleep -Milliseconds 500 }

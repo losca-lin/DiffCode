@@ -148,6 +148,25 @@ impl App {
         self.drag_out(id, paths);
     }
 
+    /// Dragging a row of the Log's commit file list out: the row's file, or every file under a folder row, that exists
+    /// locally: as it is now, not as the commit left it. A file deleted in the commit has nothing to drag.
+    pub fn drag_commit_changes(&mut self, row_id: &str, id: ProjectId) {
+        let files = {
+            let Some(p) = self.project(id) else { return };
+            change_tree::files_for(&HashSet::from([row_id.to_string()]), p.commit_files.iter(), p.apart_in(FileList::Commit).is_on)
+        };
+        self.drag_out(id, files.into_iter().filter(|c| c.kind != ChangeKind::Deleted).map(|c| c.path).collect());
+    }
+
+    /// Dragging a row of a commit's files in the Git graph out, under the same rule as the Log's list.
+    pub fn drag_graph_commit_changes(&mut self, row_id: &str, id: ProjectId, commit: &str) {
+        let files = {
+            let Some(details) = self.git_graph.details.as_ref().filter(|d| d.hash == commit) else { return };
+            change_tree::files_for(&HashSet::from([row_id.to_string()]), details.files.iter(), self.settings.files_apart && details.is_mixed)
+        };
+        self.drag_out(id, files.into_iter().filter(|c| c.kind != ChangeKind::Deleted).map(|c| c.path).collect());
+    }
+
     /// What a row's context menu acts on: the whole selection when the row is part of it, otherwise just that row.
     pub fn edit_targets(&self, row_id: &str, id: ProjectId) -> Vec<FileChange> {
         let Some(p) = self.project(id) else { return Vec::new() };
@@ -1174,5 +1193,110 @@ mod tests {
         let (message, items) = asked(&listed);
         assert!(message.ends_with(&stuck) && items == 1, "{message}");
         assert_eq!(asked(&listed[..1]), (stuck, 0));
+    }
+
+    /// A file row of the history list drags the local file; a deleted or otherwise absent one has nothing to drag. A
+    /// folder row takes every existing file under it, and the Git graph's file list follows the same rule.
+    #[test]
+    fn history_rows_drag_only_files_that_exist_locally() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("top.txt"), "top\n").unwrap();
+        std::fs::write(root.join("src/keep.txt"), "keep\n").unwrap();
+        let changes = vec![
+            FileChange::new("top.txt", None, ChangeKind::Modified),
+            FileChange::new("src/keep.txt", None, ChangeKind::Added),
+            FileChange::new("src/gone.txt", None, ChangeKind::Deleted),
+            FileChange::new("src/history-only.txt", None, ChangeKind::Modified),
+        ];
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let mut project = Project::new(1, root.clone());
+        project.commit_files = changes.clone().into();
+        app.projects = vec![project];
+        app.next_project_id = 2;
+        app.selected = Some(1);
+
+        app.drag_commit_changes("f:top.txt", 1);
+        let Some(crate::app::PlatformRequest::DragFiles(paths)) = app.requests.pop() else { panic!("the existing file is dragged") };
+        assert_eq!(paths, vec![root.join("top.txt")]);
+
+        // Deleted in the commit, or absent locally for any other reason: no drag request at all.
+        app.drag_commit_changes("f:src/gone.txt", 1);
+        app.drag_commit_changes("f:src/history-only.txt", 1);
+        assert!(app.requests.is_empty());
+
+        // A folder row hands over every file under it that is still on disk.
+        app.drag_commit_changes("d:c:src", 1);
+        let Some(crate::app::PlatformRequest::DragFiles(paths)) = app.requests.pop() else { panic!("the existing files under the folder are dragged") };
+        assert_eq!(paths, vec![root.join("src/keep.txt")]);
+
+        app.git_graph.project = Some(1);
+        app.git_graph.details = Some(crate::app::git_graph::GraphDetails {
+            hash: "abc".into(),
+            message: String::new(),
+            files: changes.into(),
+            branches: None,
+            is_mixed: false,
+        });
+        app.drag_graph_commit_changes("f:src/keep.txt", 1, "abc");
+        let Some(crate::app::PlatformRequest::DragFiles(paths)) = app.requests.pop() else { panic!("the graph's existing file is dragged") };
+        assert_eq!(paths, vec![root.join("src/keep.txt")]);
+        app.drag_graph_commit_changes("f:src/gone.txt", 1, "abc");
+        assert!(app.requests.is_empty());
+    }
+
+    /// Tests set apart are dragged by their own header, not by the folder they are in.
+    #[test]
+    fn history_rows_drag_what_is_listed_under_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (cart, tests) = ("src/shop/cart.rs", "src/shop/tests/cart_test.rs");
+        for path in [cart, tests, "src/shop/back.rs"] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), "now\n").unwrap();
+        }
+        // Deleted by the commit, and there again since.
+        let changes = vec![
+            FileChange::new(cart, None, ChangeKind::Modified),
+            FileChange::new(tests, None, ChangeKind::Added),
+            FileChange::new("src/shop/back.rs", None, ChangeKind::Deleted),
+        ];
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let mut project = Project::new(1, root.clone());
+        project.commit_files = changes.clone().into();
+        app.projects = vec![project];
+        app.next_project_id = 2;
+        app.selected = Some(1);
+        app.git_graph.project = Some(1);
+        app.git_graph.details =
+            Some(crate::app::git_graph::GraphDetails { hash: "abc".into(), message: String::new(), files: changes.into(), branches: None, is_mixed: true });
+        let dragged = |app: &mut App, row: &str| {
+            let mut found = Vec::new();
+            for graph in [false, true] {
+                if graph {
+                    app.drag_graph_commit_changes(row, 1, "abc");
+                } else {
+                    app.drag_commit_changes(row, 1);
+                }
+                found.push(match app.requests.pop() {
+                    Some(crate::app::PlatformRequest::DragFiles(paths)) => paths,
+                    _ => Vec::new(),
+                });
+            }
+            assert_eq!(found[0], found[1], "{row}");
+            found.remove(0)
+        };
+        let at = |path: &str| root.join(path);
+        for apart in [false, true] {
+            app.settings.files_apart = apart;
+            app.projects[0].sets_files_apart = apart;
+            let folder = if apart { vec![at(cart)] } else { vec![at(cart), at(tests)] };
+            assert_eq!(dragged(&mut app, "d:c:src/shop"), folder, "apart: {apart}");
+        }
+        assert_eq!(dragged(&mut app, "f:src/shop/back.rs"), Vec::<std::path::PathBuf>::new());
+        let key = app.files_key(1, FileList::Commit).unwrap();
+        let header = app.files_listing(1, FileList::Commit, &key).rows.iter().find(|r| r.id.starts_with("g:")).unwrap().id.clone();
+        assert_eq!(dragged(&mut app, &header), [at(tests)]);
     }
 }

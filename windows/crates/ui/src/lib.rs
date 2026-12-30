@@ -11,6 +11,7 @@ pub mod avatars;
 pub mod canvas;
 mod commit_emoji;
 pub mod commit_message;
+pub mod crash_log;
 pub mod geom;
 pub mod icons;
 pub mod input;

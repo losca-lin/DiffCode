@@ -35,6 +35,7 @@ use crate::paint::{ImageSource, Overflow, Weight};
 use crate::text_field::Clipboard;
 use crate::platform::Platform;
 use crate::text_field::FieldOutcome;
+use crate::theme::Theme;
 use crate::ui::{Align, Id, Ui};
 use crate::layout::Region;
 use crate::widgets::{icon_button, splitter, splitter_clicks, Check};
@@ -2083,7 +2084,8 @@ fn commit_row(ui: &mut Ui, commit: &Commit, rect: Rect, unpushed: bool, avatar: 
     }
     let right = rect.right() - t.s(14.0);
     let line1 = Rect::new(x0, rect.y + t.s(5.0), right - x0, t.s(18.0));
-    labels_and_subject(ui, &commit.refs, &commit.subject, line1, t.s(5.0), SubjectRoom::Half);
+    let lane = graph.map(|(row, _, _)| t.lane(row.color));
+    labels_and_subject(ui, &commit.refs, &commit.subject, line1, t.s(5.0), SubjectRoom::Half, lane);
     let line2 = Rect::new(x0, rect.y + t.s(23.0), right - x0, t.s(16.0));
     let hash = commit.short_hash();
     let hash_font = t.mono(10.5);
@@ -2120,8 +2122,8 @@ pub enum SubjectRoom {
 /// A commit's branch and tag labels, then its subject, in `line`. The labels never crowd the subject out, which keeps
 /// `room`. Of the labels, up to three show, as many as fit whole in the rest, and "+N" counts the others; when not even
 /// the first fits whole, it is shortened. Returns where the labels are and what each stands for (the "+N", the labels it
-/// counts), for the Git Graph's menus and double-clicks (#36).
-pub fn labels_and_subject(ui: &mut Ui, refs: &[String], subject: &str, line: Rect, gap: f32, room: SubjectRoom) -> Vec<(Rect, Vec<RefLabel>)> {
+/// counts), for the Git Graph's menus and double-clicks (#36). `lane`: the colour of the commit's line, where lines show.
+pub fn labels_and_subject(ui: &mut Ui, refs: &[String], subject: &str, line: Rect, gap: f32, room: SubjectRoom, lane: Option<Color>) -> Vec<(Rect, Vec<RefLabel>)> {
     let t = ui.theme;
     let font = t.font(12.5);
     let mut x = line.x;
@@ -2135,7 +2137,7 @@ pub fn labels_and_subject(ui: &mut Ui, refs: &[String], subject: &str, line: Rec
             SubjectRoom::Half => (end(line.w / 2.0), end(line.w / 2.0)),
             SubjectRoom::AfterNames => (end(t.s(72.0)), end(t.s(200.0))),
         };
-        x = ref_chips(ui, &RefLabel::labels(refs), x, line.center().y, ends, gap, &mut chips);
+        (x, chips) = ref_chips(ui, &RefLabel::labels(refs), Point::new(x, line.center().y), ends, gap, lane);
     }
     if line.right() - x > t.s(8.0) {
         ui.label(Rect::new(x, line.y, line.right() - x, line.h), subject, font, t.text);
@@ -2143,10 +2145,12 @@ pub fn labels_and_subject(ui: &mut Ui, refs: &[String], subject: &str, line: Rec
     chips
 }
 
-/// Draws the labels from `x`, noting each in `chips`: the first alone ends by the first of `ends`, several by the second.
-/// Returns where the subject starts: past what was drawn and a `gap`, or `x` when nothing was.
-fn ref_chips(ui: &mut Ui, labels: &[RefLabel], x: f32, cy: f32, ends: (f32, f32), gap: f32, chips: &mut Vec<(Rect, Vec<RefLabel>)>) -> f32 {
+/// Draws the labels from `at`, the middle of their left side: the first alone ends by the first of `ends`, several by the
+/// second. Returns where the subject starts, past what was drawn and a `gap`, or `at` when nothing was; and each label.
+fn ref_chips(ui: &mut Ui, labels: &[RefLabel], at: Point, ends: (f32, f32), gap: f32, lane: Option<Color>) -> (f32, Vec<(Rect, Vec<RefLabel>)>) {
     let t = ui.theme;
+    let (x, cy) = (at.x, at.y);
+    let mut chips = Vec::new();
     let more_font = t.font_w(10.0, Weight::Semibold);
     // The "+N" after the first `shown`, with the gap before it.
     let more_width = |ui: &mut Ui, shown: usize| {
@@ -2177,14 +2181,14 @@ fn ref_chips(ui: &mut Ui, labels: &[RefLabel], x: f32, cy: f32, ends: (f32, f32)
         if room >= t.s(30.0) {
             // Without its remotes it may fit after all, and needs no more than its name.
             let room = room.min(ui.text_width(&labels[0].name, t.font_w(10.0, Weight::Semibold)).ceil() + t.s(10.0));
-            ref_chip(ui, cx, cy, &labels[0], room);
+            ref_chip(ui, cx, cy, &labels[0], room, lane);
             chips.push((Rect::new(cx, cy - h / 2.0, room, h), vec![labels[0].clone()]));
             cx += room + gap;
             shown = 1;
         }
     } else {
         for (label, w) in labels.iter().zip(&widths).take(shown) {
-            ref_chip(ui, cx, cy, label, *w);
+            ref_chip(ui, cx, cy, label, *w, lane);
             chips.push((Rect::new(cx, cy - h / 2.0, *w, h), vec![label.clone()]));
             cx += w + gap;
         }
@@ -2199,7 +2203,7 @@ fn ref_chips(ui: &mut Ui, labels: &[RefLabel], x: f32, cy: f32, ends: (f32, f32)
             cx += w + gap;
         }
     }
-    cx
+    (cx, chips)
 }
 
 /// How wide a label is: its name and, after a line each, the remotes that have the branch at the same commit.
@@ -2210,42 +2214,66 @@ fn ref_chip_width(ui: &mut Ui, label: &RefLabel) -> f32 {
     ui.text_width(&label.name, font).ceil() + remotes + t.s(10.0)
 }
 
-/// Remote branches in a quieter colour than local ones; the checked-out one in green.
-fn ref_tint(ui: &Ui, kind: RefLabelKind) -> Color {
+/// The colours of a label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RefLook {
+    fill: Color,
+    edge: Option<Color>,
+    text: Color,
+    /// The remotes that have the branch too.
+    remotes: Color,
+}
+
+/// Beside its line, a branch's label has the line's colour (`lane`), so that the two go together (#219): the checked-out
+/// branch filled, other local ones tinted, those only on a remote outlined. With no lines, a colour for each kind: remote
+/// branches quieter than local ones, the checked-out one green. Tags are gold in both.
+fn ref_look(t: &Theme, kind: RefLabelKind, lane: Option<Color>) -> RefLook {
+    let remote = Color::hex(0x9A7FE0);
+    let tinted = |tint: Color| RefLook { fill: tint.alpha(0.16), edge: None, text: tint, remotes: remote };
+    let lane = match (kind, lane) {
+        (RefLabelKind::Tag, _) => return tinted(Color::hex(0xD9A520)),
+        (_, Some(lane)) => lane,
+        (RefLabelKind::Head, None) => return tinted(t.added),
+        (RefLabelKind::Remote, None) => return tinted(remote),
+        (RefLabelKind::Local | RefLabelKind::Other, None) => return tinted(t.accent),
+    };
+    // A line may be too light to be read as text.
+    let ink = lane.lerp(t.text, 0.4);
     match kind {
-        RefLabelKind::Tag => Color::hex(0xD9A520),
-        RefLabelKind::Head => ui.theme.added,
-        RefLabelKind::Remote => Color::hex(0x9A7FE0),
-        RefLabelKind::Local | RefLabelKind::Other => ui.theme.accent,
+        RefLabelKind::Head => RefLook { fill: lane, edge: None, text: lane.text_on(), remotes: lane.text_on().alpha(0.8) },
+        RefLabelKind::Remote => RefLook { fill: Color::TRANSPARENT, edge: Some(lane.alpha(0.7)), text: ink, remotes: ink },
+        _ => RefLook { fill: lane.alpha(0.18), edge: None, text: ink, remotes: ink.alpha(0.8) },
     }
 }
 
 /// A branch or tag on a commit, `w` wide: "main", or with its copies on remotes at the same commit, "main │ origin".
-fn ref_chip(ui: &mut Ui, x: f32, cy: f32, label: &RefLabel, w: f32) {
+fn ref_chip(ui: &mut Ui, x: f32, cy: f32, label: &RefLabel, w: f32, lane: Option<Color>) {
     let t = ui.theme;
-    let tint = ref_tint(ui, label.kind);
+    let look = ref_look(t, label.kind, lane);
     let font = t.font_w(10.0, Weight::Semibold);
     let h = t.s(16.0);
     let rect = Rect::new(x, cy - h / 2.0, w, h);
-    ui.round(rect, t.s(4.0), tint.alpha(0.16));
+    ui.round(rect, t.s(4.0), look.fill);
+    if let Some(edge) = look.edge {
+        ui.painter.stroke_round_rect(rect.inset(0.5), t.s(4.0), 1.0, edge);
+    }
     let inner = rect.inset_xy(t.s(5.0), 0.0);
     // Shortened, the name keeps the room and the remotes go.
     let name_w = ui.text_width(&label.name, font).ceil();
     let whole = w >= ref_chip_width(ui, label);
     if !whole || label.remotes.is_empty() {
         // Names of one kind start alike, "feature/checkout/…": the end is what tells them apart.
-        ui.label_with(inner, &label.name, font, tint, Align::Left, Overflow::EllipsisMiddle);
+        ui.label_with(inner, &label.name, font, look.text, Align::Left, Overflow::EllipsisMiddle);
         return;
     }
-    ui.label_with(Rect::new(inner.x, inner.y, name_w + 1.0, inner.h), &label.name, font, tint, Align::Left, Overflow::Clip);
-    let remote_tint = ref_tint(ui, RefLabelKind::Remote);
+    ui.label_with(Rect::new(inner.x, inner.y, name_w + 1.0, inner.h), &label.name, font, look.text, Align::Left, Overflow::Clip);
     let mut cx = inner.x + name_w + t.s(4.0);
     for remote in &label.remotes {
         let line_h = t.s(10.0);
-        ui.fill(Rect::new(cx, cy - line_h / 2.0, 1.0, line_h), tint.alpha(0.35));
+        ui.fill(Rect::new(cx, cy - line_h / 2.0, 1.0, line_h), look.text.alpha(0.35));
         cx += 1.0 + t.s(4.0);
         let rw = ui.text_width(remote, font).ceil();
-        ui.label_with(Rect::new(cx, inner.y, rw + 1.0, inner.h), remote, font, remote_tint, Align::Left, Overflow::Clip);
+        ui.label_with(Rect::new(cx, inner.y, rw + 1.0, inner.h), remote, font, look.remotes, Align::Left, Overflow::Clip);
         cx += rw + t.s(4.0);
     }
 }
@@ -2384,7 +2412,7 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
     let flat = app.settings.flat_list();
     let mut clicks = RowClicks::default();
     let row_h = t.s(24.0);
-    let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref());
+    let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).draggable();
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
         draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), None, &mut clicks);
     });
@@ -2411,6 +2439,9 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
         }
     } else if result.select.is_some() {
         app.picked_in_list(id);
+    }
+    if let Some(i) = result.drag {
+        app.drag_commit_changes(&rows[i].id, id);
     }
     if let Some(i) = result.double_clicked {
         if rows[i].file().is_some() {
@@ -2492,6 +2523,41 @@ mod tests {
     use super::*;
 
     /// The details under the commits go as high as leaves two and a half commits, and keep the height dragged to.
+    /// Beside the lines a branch's label has its line's colour (#219), in every theme that comes with DiffCode, and can be
+    /// read on it.
+    #[test]
+    fn a_label_has_the_colour_of_its_line() {
+        let contrast = |a: Color, b: Color| {
+            let linear = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            let light = |c: Color| 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) + 0.05;
+            light(a).max(light(b)) / light(a).min(light(b))
+        };
+        for name in ["default", "dracula", "solarized"] {
+            for dark in [false, true] {
+                let t = Theme::new(crate::theme_file::builtin(name).unwrap(), dark, 13.0, 13.0);
+                let look = |kind, lane| ref_look(&t, kind, lane);
+                for lane in t.lanes.iter().copied() {
+                    let [head, local, remote] = [RefLabelKind::Head, RefLabelKind::Local, RefLabelKind::Remote].map(|kind| look(kind, Some(lane)));
+                    assert_eq!((head.fill, head.edge), (lane, None));
+                    assert_eq!((local.fill, local.edge), (lane.alpha(0.18), None));
+                    assert_eq!((remote.fill, remote.edge), (Color::TRANSPARENT, Some(lane.alpha(0.7))));
+                    assert_eq!(look(RefLabelKind::Other, Some(lane)), local);
+                    for (look, least) in [(head, 4.0), (local, 3.7), (remote, 3.7)] {
+                        let read = contrast(look.text, look.fill.over(t.elevated));
+                        assert!(read >= least, "{name}, dark {dark}: {read} for {look:?}");
+                    }
+                    // A tag is on no line of its own.
+                    assert_eq!(look(RefLabelKind::Tag, Some(lane)), look(RefLabelKind::Tag, None));
+                }
+                // With no lines, by kind.
+                let plain = [RefLabelKind::Head, RefLabelKind::Local, RefLabelKind::Remote].map(|kind| look(kind, None));
+                assert_eq!(plain.map(|look| look.edge), [None; 3]);
+                assert_eq!([plain[0].text, plain[1].text], [t.added, t.accent]);
+                assert!(plain[2].text != t.accent && plain[2].text != t.added);
+            }
+        }
+    }
+
     #[test]
     fn the_details_take_what_they_were_dragged_to() {
         let room = 800.0;

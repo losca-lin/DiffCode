@@ -1700,7 +1700,7 @@ private struct CommitRowView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             LabelsAndSubject(spacing: 5) {
-                if !commit.refs.isEmpty { RefLabels(refs: commit.refs, spacing: 5) }
+                if !commit.refs.isEmpty { RefLabels(refs: commit.refs, spacing: 5, lane: graph?.color) }
                 Text(CommitEmoji.display(commit.subject))
                     .font(.ui(size: 12.5))
                     .foregroundStyle(Color.difText)
@@ -1732,36 +1732,73 @@ private struct CommitRowView: View {
 /// "HEAD -> refs/heads/main", "refs/remotes/origin/main", "tag: refs/tags/v1", "HEAD".
 struct RefChip: View {
     var label: RefLabel
+    /// The line the commit is on, where lines show.
+    var lane: Int?
 
     var body: some View {
-        let tint = Self.tint(label.kind)
+        let look = Look(label.kind, lane: lane)
         HStack(spacing: 4) {
             // Names of one kind start alike, "feature/checkout/…": the end is what tells them apart.
             Text(label.name)
-                .foregroundStyle(tint)
+                .foregroundStyle(Color(look.text))
                 .truncationMode(.middle)
                 .layoutPriority(1)
             // A local branch with its copies on remotes at the same commit: "main │ origin".
             ForEach(label.remotes, id: \.self) { remote in
-                Rectangle().fill(tint.opacity(0.35)).frame(width: 1, height: UI.s(10))
-                Text(remote).foregroundStyle(Self.tint(.remote))
+                Rectangle().fill(Color(look.text).opacity(0.35)).frame(width: 1, height: UI.s(10))
+                Text(remote).foregroundStyle(Color(look.remotes))
             }
         }
         .font(.ui(size: 10, weight: .semibold))
         .lineLimit(1)
         .padding(.horizontal, 5)
         .padding(.vertical, 1)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16)))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+            if let edge = look.edge { shape.strokeBorder(Color(edge), lineWidth: 1) } else { shape.fill(Color(look.fill)) }
+        }
         .anchorPreference(key: RefChipFrames.self, value: .bounds) { [.init(labels: [label], bounds: $0)] }
     }
 
-    /// Remote branches in a quieter colour than local ones; the checked-out one in green.
-    static func tint(_ kind: RefLabel.Kind) -> Color {
-        switch kind {
-        case .tag: return Color(NSColor(hex: 0xD9A520))
-        case .head: return Color.difAdded
-        case .remote: return Color(NSColor(hex: 0x9A7FE0))
-        case .local, .other: return Color.difAccent
+    /// The colours of a label. Beside its line, a branch's label has the line's colour, so that the two go together (#219):
+    /// the checked-out branch filled, other local ones tinted, those only on a remote outlined. With no lines, a colour for
+    /// each kind: remote branches quieter than local ones, the checked-out one green. Tags are gold in both.
+    struct Look {
+        var fill: NSColor
+        var edge: NSColor?
+        var text: NSColor
+        /// The remotes that have the branch too.
+        var remotes: NSColor
+
+        @MainActor init(_ kind: RefLabel.Kind, lane index: Int?) {
+            let remote = NSColor(hex: 0x9A7FE0)
+            guard let index, kind != .tag else {
+                switch kind {
+                case .tag: text = NSColor(hex: 0xD9A520)
+                case .head: text = Palette.current.added
+                case .remote: text = remote
+                case .local, .other: text = Palette.current.accent
+                }
+                fill = text.withAlphaComponent(0.16)
+                remotes = remote
+                return
+            }
+            let lane = GraphLanes.color(index)
+            // A line may be too light to be read as text.
+            let ink = NSColor.made(of: Palette.current.textPrimary, lane) { $0[0].withAlphaComponent(0.4).over($0[1]) }
+            fill = lane
+            text = ink
+            remotes = ink
+            switch kind {
+            case .head:
+                text = .made(of: lane) { $0[0].textOn }
+                remotes = .made(of: lane) { $0[0].textOn.withAlphaComponent(0.8) }
+            case .remote:
+                edge = lane.withAlphaComponent(0.7)
+            case .local, .other, .tag:
+                fill = lane.withAlphaComponent(0.18)
+                remotes = ink.withAlphaComponent(0.8)
+            }
         }
     }
 }
@@ -1783,10 +1820,13 @@ struct RefChipFrames: PreferenceKey {
 struct RefLabels: View {
     var labels: [RefLabel]
     var spacing: CGFloat
+    /// The line the commit is on, where lines show.
+    var lane: Int?
 
-    init(refs: [String], spacing: CGFloat) {
+    init(refs: [String], spacing: CGFloat, lane: Int?) {
         self.labels = RefLabel.labels(refs)
         self.spacing = spacing
+        self.lane = lane
     }
 
     var body: some View {
@@ -1801,7 +1841,7 @@ struct RefLabels: View {
     /// The first `count` of them, and how many more there are.
     func chips(_ count: Int) -> some View {
         HStack(spacing: spacing) {
-            ForEach(labels.prefix(count), id: \.self) { label in RefChip(label: label) }
+            ForEach(labels.prefix(count), id: \.self) { label in RefChip(label: label, lane: lane) }
             if labels.count > count {
                 Text("+\(labels.count - count)")
                     .font(.ui(size: 10, weight: .semibold))
@@ -1819,12 +1859,14 @@ struct LabeledSubject: View {
     var refs: [String]
     var subject: String
     var spacing: CGFloat
+    /// The line the commit is on.
+    var lane: Int?
 
     var body: some View {
         if refs.isEmpty {
             text.frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let labels = RefLabels(refs: refs, spacing: spacing)
+            let labels = RefLabels(refs: refs, spacing: spacing, lane: lane)
             // The first with room enough; when none has, the last, its label shortened.
             ViewThatFits(in: .horizontal) {
                 if labels.labels.count >= 3 { line(labels, 3, keeping: 200) }
@@ -2051,7 +2093,8 @@ private struct CommitDetail: View {
                          menu: { row in
                              guard let file = row.file, let commit = project.selectedCommit else { return nil }
                              return store.commitFileMenu(file, in: commit, project: project)
-                         }) { row, _, _ in
+                         },
+                         dragURLs: { row in project.commitURLs(of: row.id) }) { row, _, _ in
                 ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil) { toggle(row) }
             }
     }

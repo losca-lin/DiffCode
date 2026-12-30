@@ -709,7 +709,8 @@ private struct CommitDetailsPane: View {
                              }
                          },
                          onClick: { row in if !docked, let file = row.file { open(file) } },
-                         onDoubleClick: { row in if row.file == nil { model.toggle(row) } }) { row, _, _ in
+                         onDoubleClick: { row in if row.file == nil { model.toggle(row) } },
+                         dragURLs: { row in store.graphURLs(of: row.id, in: details) }) { row, _, _ in
                 ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? "" : nil) { model.toggle(row) }
                     .help(row.file == nil ? "" : docked ? L("Show the diff", "查看差异") : L("Show the diff in the Log", "在「历史」中查看差异"))
             }
@@ -821,7 +822,7 @@ private struct GraphRowView: View {
             // there are few the text is not far off, on whichever row more of them run.
             Color.clear.frame(width: GraphLanes.width(lanes: min(lanes, row.width)))
             HStack(spacing: 6) {
-                LabeledSubject(refs: commit.refs, subject: commit.subject, spacing: 8)
+                LabeledSubject(refs: commit.refs, subject: commit.subject, spacing: 8, lane: row.color)
                 if model.unpushed.contains(commit.hash) { UnpushedMark() }
             }
             .padding(.trailing, columns.author ? 16 : 0) // with the spacing, 24 points to the author

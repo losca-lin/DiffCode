@@ -1221,6 +1221,7 @@ fn main() {
         .chain(win::desktop_folders())
         .collect();
     let dir = env_path("APPDATA").unwrap_or_else(|| std::path::PathBuf::from(".")).join("DiffCode");
+    diffcode_ui::crash_log::keep_in(dir.clone());
     // How deep a folder is searched for repositories (D#101). The settings proper are read once this copy has the
     // window: one restarting it may still be saving them.
     let depth = Settings::load(&dir.join("settings.ini")).scan_depth as usize;
@@ -1323,6 +1324,7 @@ fn main() {
     // Where a plain launch starts: DiffCode's own folder.
     let inside: Vec<std::path::PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).into_iter().collect();
     let dir = linux::config_dir();
+    diffcode_ui::crash_log::keep_in(dir.clone());
     // How deep a folder is searched for repositories (D#101). The settings proper are read once this copy has the
     // window: one restarting it may still be saving them.
     let depth = Settings::load(&dir.join("settings.ini")).scan_depth as usize;

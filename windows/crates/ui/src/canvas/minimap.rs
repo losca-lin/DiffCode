@@ -117,8 +117,10 @@ impl CodeCanvas {
         let place = self.minimap_place(&self.resolve());
         if !place.slider.is_some_and(|(top, height)| (top..top + height).contains(&y)) {
             let unit = (y * self.minimap.scale + place.start as f32) / place.pitch as f32;
-            let row = self.row_at(Side::Right, unit * self.lh()).clamp(0, self.pane_row_count(Side::Right) as isize - 1);
-            if let Some((side, line)) = self.source(Side::Right, row.max(0) as usize) {
+            // An empty file has a minimap too, and no row to go to.
+            let last = self.pane_row_count(Side::Right).saturating_sub(1);
+            let row = (self.row_at(Side::Right, unit * self.lh()).max(0) as usize).min(last);
+            if let Some((side, line)) = self.source(Side::Right, row) {
                 let row = self.row_for_line(line, side);
                 self.scroll_to_row(row, 0.5, false);
                 self.clamp_scroll();
@@ -407,6 +409,24 @@ mod tests {
         canvas.bounds.w = 1000.0;
         canvas.set_shows_minimap(false);
         assert_eq!(canvas.text_rect(Side::Right).right(), 988.0);
+    }
+
+    /// A click on the minimap of a file without lines, an empty or a deleted one, ended DiffCode (#217).
+    #[test]
+    fn a_file_without_lines_can_be_clicked() {
+        for mode in [Mode::SideBySide, Mode::Unified, Mode::Single] {
+            for left in [vec![], vec!["old".to_string(); 3]] {
+                let hunks = if left.is_empty() { vec![] } else { vec![Hunk::lines(0, 3, 0, 0)] };
+                let doc = DiffDocument::new(TextBuffer::new(left), TextBuffer::new(vec![]), hunks, crate::core::syntax::detect("a.txt"));
+                let mut canvas = canvas(1, mode);
+                canvas.set_document(Some(doc), mode, false);
+                for y in [0.0, 200.0, 399.0] {
+                    canvas.press_minimap(y);
+                    canvas.drag_minimap(y + 10.0);
+                    assert_eq!(canvas.resolve().right, 0.0, "{mode:?}");
+                }
+            }
+        }
     }
 
     /// The block covers the rows in view, from the top of the minimap to its bottom over a long file.
