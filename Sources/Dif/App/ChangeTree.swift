@@ -20,6 +20,8 @@ struct ChangeRow: Identifiable, Equatable {
         return nil
     }
 
+    func isMarked(_ marks: Set<String>) -> Bool { !marks.isEmpty && file.map { marks.contains($0.path) } ?? false }
+
     /// A folder's row: its path, from the repository's top wherever the rows start.
     var folder: String? {
         guard case .directory = kind else { return nil }

@@ -104,14 +104,16 @@ fn delete_work(targets: Vec<FileChange>, root: PathBuf) -> Work {
 impl App {
     // MARK: What a command applies to
 
-    /// The changes the list shows, i.e. with its filter applied, and of the conflicts alone when it has only those.
+    /// The changes the list shows, i.e. with its filter applied, and of the conflicts or the marked files alone when it has
+    /// only those.
     pub fn visible_changes(&self, id: ProjectId) -> impl Iterator<Item = &FileChange> {
         let (changes, filter, from) = match self.project(id) {
             Some(p) => (p.listed(), p.file_filter().finder(), p.listed_from()),
             None => (&[][..], Finder::Everything, ""),
         };
         let only_conflicts = self.project(id).is_some_and(|p| p.shows_only_conflicts());
-        let is_shown = move |c: &FileChange| !only_conflicts || c.kind == ChangeKind::Conflicted;
+        let marks = self.project(id).filter(|p| p.shows_only_marked()).map(|p| &p.marks);
+        let is_shown = move |c: &FileChange| (!only_conflicts || c.kind == ChangeKind::Conflicted) && marks.is_none_or(|m| m.contains(&c.path));
         changes.iter().filter(move |c| is_shown(c) && change_tree::passes(c, &filter, from))
     }
 
@@ -651,6 +653,7 @@ impl App {
                     }
                 })
             };
+            app.move_marks(id, moved);
             let Some(p) = app.project_mut(id) else { return };
             p.tree_expanded = p.tree_expanded.iter().map(|e| moved(e).unwrap_or_else(|| e.clone())).collect::<HashSet<_>>().into();
             for m in &moves {

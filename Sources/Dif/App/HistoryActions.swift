@@ -472,6 +472,7 @@ extension AppStore {
         history.isAvailable = historyFilter(for: request, lines: nil, in: project) != nil
         menu.addItem(history)
         addCodexItem(to: menu, path: change.path, in: project)
+        addMarkItems(to: menu, [change.path], in: project)
         menu.addItem(.separator())
         addCopyPathItems(to: menu, paths: [change.path], in: project.url)
         return menu

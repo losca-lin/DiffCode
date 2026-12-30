@@ -81,6 +81,7 @@ struct FileTreePanel: View {
                         }
                     }
                 } else {
+                let marks = project.marks
                 // Rows the user picks open in the viewer; rows selected from code (locating a file) only move the highlight.
                 KeyboardList(rows: rows,
                              selection: Binding(get: { project.treeSelectedID }, set: { id in
@@ -118,7 +119,8 @@ struct FileTreePanel: View {
                     // The filter's matches say the folder they are in, from the one the project is narrowed to.
                     TreeRowView(row: row, indent: indent, directoriesFrom: filtering ? only.map { $0.utf8.count + 1 } ?? 0 : nil,
                                 guideLevel: guide.flatMap { row.depth > $0.level && row.path.hasPrefix($0.prefix) ? $0.level : nil },
-                                isFlashing: project.treeFlashID == row.id, isOnScreen: row.id == onScreen)
+                                isFlashing: project.treeFlashID == row.id, isOnScreen: row.id == onScreen,
+                                isMarked: !row.isDirectory && marks.contains(row.path))
                 }
                 }
             }
@@ -306,6 +308,11 @@ struct FileTreePanel: View {
             menu.addItem(ClosureMenuItem(L("Delete…", "删除…"), key: "\u{8}", modifiers: .command) { store.deleteFromTree(rows, in: project) })
             menu.addItem(.separator())
         }
+        let files = rows.filter { !$0.isDirectory }.map(\.path)
+        if !files.isEmpty {
+            store.addMarkItems(to: menu, files, in: project)
+            menu.addItem(.separator())
+        }
         store.addCopyPathItems(to: menu, paths: paths, in: project.url)
         return menu
     }
@@ -340,6 +347,7 @@ struct FileTreePanel: View {
                 add(L("Show History", "查看历史")) { store.showHistory(path: row.path, in: project) }
             }
             store.addCodexItem(to: menu, path: row.path, in: project)
+            store.addMarkItems(to: menu, [row.path], in: project)
             if AppEnvironment.hasTerminal {
                 add(L("Insert Path into Terminal", "把路径插入终端")) { store.terminals.insert(path: row.path, in: project) }
             }
@@ -425,6 +433,8 @@ private struct TreeRowView: View {
     var isFlashing: Bool
     /// The file the viewer is showing, wherever the selection is.
     var isOnScreen = false
+    /// The user marked the file (#221).
+    var isMarked = false
 
     private static let leading: CGFloat = 8
 
@@ -459,6 +469,7 @@ private struct TreeRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
+                if isMarked { MarkFlag() }
                 if let from = directoriesFrom {
                     let directory = String((row.path as NSString).deletingLastPathComponent.utf8.dropFirst(from)) ?? ""
                     if !directory.isEmpty {

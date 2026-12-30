@@ -1,5 +1,6 @@
 //! The files of a branch or commit comparison that one person changed (#213).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use super::change_tree::ChangeRow;
@@ -62,12 +63,17 @@ impl CommitsRead {
 
 impl Project {
     /// What the comparison lists: every file that differs, or those one person changed.
-    pub fn compared_shown(&self) -> &Versioned<Vec<FileChange>> {
+    pub fn compared_listed(&self) -> &Versioned<Vec<FileChange>> {
         if self.compared_by.author.is_some() {
             &self.compared_by.files
         } else {
             &self.compare_changes
         }
+    }
+
+    /// The files the list has rows for: all of them, or the marked ones alone (#221).
+    pub fn compared_shown(&self) -> Cow<'_, [FileChange]> {
+        self.marked_of(Cow::Borrowed(self.compared_listed()), self.shows_only_marked())
     }
 
     pub fn compared_author(&self) -> Option<&LogAuthor> {
@@ -315,12 +321,12 @@ mod tests {
         // The file on screen is not one of Grace's: the first of those is shown.
         app.projects[0].compare_selected_id = Some("f:cart.txt".into());
         app.compare_selection_changed(id);
-        let version = app.projects[0].compared_shown().version();
+        let version = app.projects[0].compared_listed().version();
         let pick = compared_author_menu(&app, id).remove(4);
         pick.action.unwrap()(&mut app);
         assert_eq!(shown(&app), ["search.txt", "价格 表.txt"]);
         assert_eq!((app.projects[0].compare_selected_id.as_deref(), on_screen(&app)), (Some("f:search.txt"), Some("search.txt")));
-        assert_ne!(app.projects[0].compared_shown().version(), version, "the rows are made again");
+        assert_ne!(app.projects[0].compared_listed().version(), version, "the rows are made again");
         assert_eq!(menu(&app, id), titles.into_iter().zip([false, false, false, false, true]).collect::<Vec<_>>());
         assert_eq!(app.projects[0].compare_changes.len(), 4, "the comparison itself is whole");
         // Next File stays among them, and so does what is typed over the list.
@@ -329,10 +335,10 @@ mod tests {
         assert_eq!(shown(&app), ["价格 表.txt"]);
         app.projects[0].filter.set_text("");
         // Read again, the rows stay as they are.
-        let version = app.projects[0].compared_shown().version();
+        let version = app.projects[0].compared_listed().version();
         app.projects[0].load_comparison();
         settle(&mut app);
-        assert_eq!((app.projects[0].compared_shown().version(), shown(&app).len()), (version, 2));
+        assert_eq!((app.projects[0].compared_listed().version(), shown(&app).len()), (version, 2));
         // Ada's have the file on screen.
         let ada = app.projects[0].compared_authors()[1].clone();
         app.show_compared_by(Some(ada.clone()), id);

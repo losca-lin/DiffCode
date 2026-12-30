@@ -27,6 +27,8 @@ struct ListingKey: Equatable {
         /// The folder the rows start at, "" for the repository's top.
         var from = ""
         var onlyConflicts = false
+        /// The marked files, while the list has them alone.
+        var marked: Set<String> = []
         /// The tests and the images are under headers of their own.
         var filesApart = false
     }

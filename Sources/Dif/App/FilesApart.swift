@@ -40,7 +40,7 @@ struct ApartMixes {
 
 extension Project {
     var changesMix: ApartMix { apartMixes.of(.changes, version: changesVersion) { listed } }
-    private var comparedMix: ApartMix { apartMixes.of(.compared, version: comparedVersion) { comparedShown } }
+    private var comparedMix: ApartMix { apartMixes.of(.compared, version: comparedVersion) { comparedListed } }
     private var commitMix: ApartMix { apartMixes.of(.commit, version: commitFilesVersion) { commitFiles } }
 
     var changesApart: FilesApart { changesApart(filter: fileFilter) }

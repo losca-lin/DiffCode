@@ -160,6 +160,25 @@ struct FoldAllButton: View {
     }
 }
 
+/// Leaves the marked files alone in the list under it (#221), or brings the others back: beside a list that has some.
+struct OnlyMarkedButton: View {
+    var isOn: Bool
+    var action: () -> Void
+
+    var body: some View {
+        IconButton(symbol: isOn ? "flag.fill" : "flag", help: isOn ? L("Show All Files", "显示所有文件") : L("Show Only Flagged Files", "只看标记的文件"),
+                   isActive: isOn, size: 11, action: action)
+    }
+}
+
+/// Beside the name of a file the user marked (#221).
+struct MarkFlag: View {
+    var body: some View {
+        Image(systemName: "flag.fill").font(.ui(size: 9)).foregroundStyle(Color.difWarning)
+            .help(L("Flagged", "已标记"))
+    }
+}
+
 /// Tree or flat, for every list of changed files.
 struct FlatListButton: View {
     var isEnabled = true
@@ -222,6 +241,7 @@ struct ChangesList: View {
         let rows = listing.rows
         // Read here, so that a tick changing draws the rows again: each works its own out when it comes on screen.
         let _ = (project.commitOverrides, project.excludedLines)
+        let marks = project.marks, onlyMarked = project.showsOnlyMarked
         let across = store.settings.layout.listAcross
         GeometryReader { proxy in
         VStack(spacing: 0) {
@@ -236,8 +256,11 @@ struct ChangesList: View {
             let stack = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             stack {
             VStack(spacing: 0) {
-            if project.listed.count > 8 || !project.filter.isEmpty {
-                FilterRow(files: $project.filter, foldAll: listing.foldAll) { store.foldOrOpenAll(in: project) }
+            // With a file marked, for the button beside it, however few they are.
+            if project.listed.count > 8 || !project.filter.isEmpty || project.listsMarkedFiles {
+                FilterRow(files: $project.filter, foldAll: listing.foldAll, fold: { store.foldOrOpenAll(in: project) }) {
+                    if project.listsMarkedFiles { OnlyMarkedButton(isOn: onlyMarked) { store.showOnlyMarked(!onlyMarked, in: project) } }
+                }
             }
             if let message = project.errorMessage, project.listed.isEmpty {
                 EmptyListState(symbol: "exclamationmark.triangle", title: L("Could not read repository", "无法读取仓库"), detail: message)
@@ -268,7 +291,7 @@ struct ChangesList: View {
                              menu: { row in rowMenu(row) },
                              dragURLs: { row in project.existingURLs(store.editTargets(for: row, in: project)) }) { row, _, _ in
                     ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil, inclusion: inclusion(row, listing),
-                                  staging: project.isStaging, onToggleInclusion: { toggleInclusion(row) }) { toggle(row) }
+                                  staging: project.isStaging, onToggleInclusion: { toggleInclusion(row) }, isMarked: row.isMarked(marks)) { toggle(row) }
                 }
             }
             if project.leftOut > 0 {
@@ -324,6 +347,7 @@ struct ChangesList: View {
             return true
         case 53:
             if !project.filter.isEmpty { project.filter = ""; return true }
+            if project.showsOnlyMarked { store.showOnlyMarked(false, in: project); return true }
             if project.showsOnlyConflicts { store.showOnlyConflicts(false, in: project); return true }
             return false
         case 51, 117: // ⌫ and ⌦: new files go to the Trash
@@ -365,6 +389,11 @@ struct ChangesList: View {
         if !rollback.isEmpty || !delete.isEmpty { menu.addItem(.separator()) }
     }
 
+    /// "Flag" (#221) for the files the menu applies to, each once where the staging-area mode lists both its halves.
+    private func addMarkItems(_ row: ChangeRow, to menu: NSMenu) {
+        store.addMarkItems(to: menu, Array(Set(store.editTargets(for: row, in: project).map(\.path))), in: project)
+    }
+
     /// "Create Patch…" and "Copy as Patch" (#141) for whatever the menu applies to.
     private func addPatchItems(_ row: ChangeRow, to menu: NSMenu) {
         let source = AppStore.PatchSource.changes(store.editTargets(for: row, in: project))
@@ -396,6 +425,7 @@ struct ChangesList: View {
             menu.addItem(ClosureMenuItem(L("Mark as Resolved", "标记为已解决")) { store.markResolved(file.path, in: project) })
             menu.addItem(.separator())
             addSideItems(file, to: menu)
+            addMarkItems(row, to: menu)
             store.addOpenInEditorItem(to: menu, root: project.url, path: file.path)
             if !project.isRemote {
                 menu.addItem(ClosureMenuItem(L("Reveal in Finder", "在 Finder 中显示")) {
@@ -414,6 +444,7 @@ struct ChangesList: View {
                 menu.addItem(ClosureMenuItem(L("Show History", "查看历史")) { store.showHistory(path: file.path, in: project) })
             }
             store.addCodexItem(to: menu, path: file.path, in: project)
+            addMarkItems(row, to: menu)
             menu.addItem(.separator())
             // Added since it was in conflict, which git takes for resolved: until the merge is done, that can be changed.
             if file.conflict != nil { addSideItems(file, to: menu) }
@@ -740,7 +771,8 @@ struct ComparisonList: View {
             }
             // With the button for the authors there, the field costs no room.
             let hasAuthors = project.offersComparedAuthors && !project.compareChanges.isEmpty
-            if project.compareChanges.count > 8 || !project.filter.isEmpty || hasAuthors {
+            let marks = project.marks, onlyMarked = project.showsOnlyMarked
+            if project.compareChanges.count > 8 || !project.filter.isEmpty || hasAuthors || project.listsMarkedFiles {
                 FilterRow(files: $project.filter, foldAll: listing.foldAll, fold: { store.foldOrOpenAll(in: project) }) {
                     if hasAuthors {
                         IconButton(symbol: project.compareAuthor == nil ? "person" : "person.fill",
@@ -749,6 +781,7 @@ struct ComparisonList: View {
                             popUpAtPointer(LogAuthorMenu.menu(comparedIn: project) { store.showCompared(by: $0, in: project) })
                         }
                     }
+                    if project.listsMarkedFiles { OnlyMarkedButton(isOn: onlyMarked) { store.showOnlyMarked(!onlyMarked, in: project) } }
                 }
             }
             if let author = project.compareAuthor {
@@ -791,7 +824,7 @@ struct ComparisonList: View {
                                  guard project.comparison?.head == nil else { return [] }
                                  return project.existingURLs(row.file.map { [$0] } ?? [])
                              }) { row, _, _ in
-                    ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil) { toggle(row) }
+                    ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil, isMarked: row.isMarked(marks)) { toggle(row) }
                 }
             }
             if leftOut > 0 {
@@ -827,6 +860,7 @@ struct ComparisonList: View {
             return true
         case 53:
             if !project.filter.isEmpty { project.filter = ""; return true }
+            if project.showsOnlyMarked { store.showOnlyMarked(false, in: project); return true }
             if project.compareAuthor != nil { store.showCompared(by: nil, in: project); return true }
             return false
         default:
@@ -850,6 +884,7 @@ struct ComparisonList: View {
             menu.addItem(ClosureMenuItem(L("Show History", "查看历史")) { store.showHistory(path: file.path, in: project) })
         }
         store.addCodexItem(to: menu, path: file.path, in: project)
+        store.addMarkItems(to: menu, [file.path], in: project)
         menu.addItem(.separator())
         store.addOpenInEditorItem(to: menu, root: project.url, path: file.path)
         if !project.isRemote {
@@ -1176,6 +1211,8 @@ struct ChangeRowView: View {
     var onToggleInclusion: () -> Void = {}
     /// Two folders compared (#146): a file only one of them has was not deleted or added, and its group says where it is.
     var isBetweenFolders = false
+    /// The user marked the file (#221).
+    var isMarked = false
     var onToggle: () -> Void
 
     var body: some View {
@@ -1227,6 +1264,7 @@ struct ChangeRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
+                if isMarked { MarkFlag() }
                 // Ticking files to commit: what `git add` put in the index already shows beside the name (#57).
                 if inclusion != nil, !staging, let share = change.indexShare {
                     IndexShareDot(share: share)
@@ -2063,7 +2101,8 @@ private struct CommitDetail: View {
     }
 
     private func files(_ rows: [ChangeRow], from: String) -> some View {
-            KeyboardList(rows: rows,
+            let marks = project.marks
+            return KeyboardList(rows: rows,
                          selection: Binding(get: { project.selectedCommitFileID }, set: { id in
                              project.selectedCommitFileID = id
                              store.pickedInLog(project, commitChanged: false)
@@ -2095,7 +2134,7 @@ private struct CommitDetail: View {
                              return store.commitFileMenu(file, in: commit, project: project)
                          },
                          dragURLs: { row in project.commitURLs(of: row.id) }) { row, _, _ in
-                ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil) { toggle(row) }
+                ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? from : nil, isMarked: row.isMarked(marks)) { toggle(row) }
             }
     }
 

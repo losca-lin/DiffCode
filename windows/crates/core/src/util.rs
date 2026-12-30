@@ -1,6 +1,7 @@
 //! Small helpers shared across the core: Finder-like name ordering, path pieces, sizes.
 
 use std::cmp::Ordering;
+use std::io::Read;
 
 /// Orders names the way a file manager does: case-insensitively, with runs of digits compared as numbers
 /// ("file2" before "file10"). The counterpart of Foundation's `localizedStandardCompare`.
@@ -309,7 +310,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// A file's SHA-256, in lowercase hex as `sha256sum` prints it: a downloaded update is checked against the release's.
 pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
-    use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -321,6 +321,24 @@ pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
         hasher.update(&buf[..n]);
     }
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// All that a program writes, until it is done or cannot be read from any more.
+///
+/// Not with `read_to_end`, nor with `wait_with_output` where only one of the two outputs is read: on Windows the standard
+/// library then waits for the pipe itself, and anything else that happens to the pipe meanwhile, by a program that watches
+/// over others for one, passes for the end of the reading. It ends DiffCode there and then for that, without a panic, or
+/// waits for ever (#217). A single `read` waits for its own reading.
+pub fn read_all(from: &mut impl Read) -> Vec<u8> {
+    let (mut all, mut piece) = (Vec::new(), vec![0u8; 64 * 1024]);
+    loop {
+        match from.read(&mut piece) {
+            Ok(0) => return all,
+            Ok(count) => all.extend_from_slice(&piece[..count]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return all,
+        }
+    }
 }
 
 /// How long a test, in any of the crates, waits for what a thread or a program is to do. It goes on as soon as that is
@@ -407,5 +425,49 @@ mod tests {
         assert_eq!(branch_exact_text_for(t, false), "Dec 1, 2026 17:30");
         assert_eq!(branch_exact_text_for(t, true), "2026年12月1日 17:30");
         assert_eq!(branch_exact_text(0), "");
+    }
+
+    #[test]
+    fn all_that_a_program_writes() {
+        let mut child = std::process::Command::new("git").arg("help").arg("-a").stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let all = read_all(child.stdout.as_mut().unwrap());
+        assert!(child.wait().unwrap().success());
+        let expected = std::process::Command::new("git").arg("help").arg("-a").output().unwrap().stdout;
+        assert!(all.len() > 1000);
+        assert_eq!(all, expected);
+    }
+
+    /// Something else is done with the pipe while it is read (#217): with `read_to_end` this ends the tests on the spot.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_is_read_from_whatever_else_happens_to_the_pipe() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING, STATUS_PENDING};
+        use windows_sys::Win32::Storage::FileSystem::ReadFile;
+        use windows_sys::Win32::System::IO::{CancelIoEx, OVERLAPPED};
+        for _ in 0..5 {
+            let mut child = std::process::Command::new("git").arg("--version").stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.as_mut().unwrap();
+            let pipe = stdout.as_raw_handle() as usize;
+            // Nothing is read, and that again and again.
+            let other = std::thread::spawn(move || {
+                for _ in 0..30 {
+                    let mut nothing: OVERLAPPED = unsafe { std::mem::zeroed() };
+                    let done = unsafe { ReadFile(pipe as _, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut nothing) } != 0;
+                    if done || unsafe { GetLastError() } != ERROR_IO_PENDING {
+                        continue;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    unsafe { CancelIoEx(pipe as _, &nothing) };
+                    while unsafe { std::ptr::read_volatile(&nothing.Internal) } == STATUS_PENDING as usize {
+                        std::thread::yield_now();
+                    }
+                }
+            });
+            let all = read_all(stdout);
+            other.join().unwrap();
+            assert!(child.wait().unwrap().success());
+            assert!(all.starts_with(b"git version"));
+        }
     }
 }

@@ -678,6 +678,7 @@ private struct CommitDetailsPane: View {
         .frame(height: UI.s(26))
         if let details {
             let rows = store.graphListing(details).rows
+            let marks = model.projectID.flatMap { store.project($0) }?.marks ?? []
             // Docked, the file whose diff is on screen beside them (#179).
             let onScreen = docked ? store.currentProject.flatMap { store.fileOnScreen(of: commit, in: $0) } : nil
             let open: (FileChange) -> Void = { store.showCommitInLog(commit.hash, file: $0) }
@@ -711,7 +712,7 @@ private struct CommitDetailsPane: View {
                          onClick: { row in if !docked, let file = row.file { open(file) } },
                          onDoubleClick: { row in if row.file == nil { model.toggle(row) } },
                          dragURLs: { row in store.graphURLs(of: row.id, in: details) }) { row, _, _ in
-                ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? "" : nil) { model.toggle(row) }
+                ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? "" : nil, isMarked: row.isMarked(marks)) { model.toggle(row) }
                     .help(row.file == nil ? "" : docked ? L("Show the diff", "查看差异") : L("Show the diff in the Log", "在「历史」中查看差异"))
             }
             .onChange(of: onScreen) { _, id in model.showOnScreen(id) }

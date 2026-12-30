@@ -243,7 +243,10 @@ final class Project: Identifiable {
     var selectedChangeIDs: Set<String> = []
     var collapsed = ChangeTree.apartHeaders
     var filter = "" { didSet { if fileFilter.isEmpty, !foldedInSearch.isEmpty { foldedInSearch = [] } } }
-    var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern) }
+    var fileFilter: FileFilter { FileFilter(filter, isPattern: Settings.shared.filtersByPattern, onlyMarked: showsOnlyMarked) }
+    /// "Show Only Flagged Files" was clicked (#221): `showsOnlyMarked` says whether there are any to show.
+    var onlyMarked = false { didSet { if fileFilter.isEmpty, !foldedInSearch.isEmpty { foldedInSearch = [] } } }
+    @ObservationIgnored var markedKept: (compares: Bool, version: Int, marks: Set<String>, any: Bool)?
     /// What was folded while something is typed over a list, which opens all of its rows (`folds`).
     var foldedInSearch: Set<String> = []
     /// The tests and the images are listed under headers of their own (the setting).
@@ -577,12 +580,13 @@ final class Project: Identifiable {
     func changesPart(filter: FileFilter) -> ListingKey.Part {
         let apart = changesApart(filter: filter)
         return ListingKey.Part(project: id, version: changesVersion, isStaging: isStaging, collapsed: apart.collapsed, from: listedFrom,
-                               onlyConflicts: showsOnlyConflicts, filesApart: apart.isOn)
+                               onlyConflicts: showsOnlyConflicts, marked: filter.onlyMarked ? marks : [], filesApart: apart.isOn)
     }
 
     var comparePart: ListingKey.Part {
         let apart = comparedApart
-        return ListingKey.Part(project: id, version: comparedVersion, collapsed: apart.collapsed, from: comparedFrom, filesApart: apart.isOn)
+        return ListingKey.Part(project: id, version: comparedVersion, collapsed: apart.collapsed, from: comparedFrom,
+                               marked: showsOnlyMarked ? marks : [], filesApart: apart.isOn)
     }
 
     var commitPart: ListingKey.Part {
@@ -831,6 +835,8 @@ final class Project: Identifiable {
                     self.status = fresh
                     // The next merge starts with the whole list.
                     if self.onlyConflicts, fresh.conflictCount == 0 { self.onlyConflicts = false }
+                    // And so does the next mark, once none of the changes has one.
+                    if self.onlyMarked, self.comparison == nil, !self.listsMarkedFiles { self.onlyMarked = false }
                 }
                 // Ticks of files that are no longer changed mean nothing, and must not come back if the file changes again.
                 // A tick that is what the file's state says anyway (a file just added to git) is let go of, so it does not

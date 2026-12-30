@@ -332,6 +332,8 @@ final class Settings {
     var projectNames: [String: String] = [:]
     /// The folder of its repository a project is narrowed to ("src/pay"), by the project's key.
     var projectFolders: [String: String] = [:]
+    /// The files the user marked (#221), by the project's key.
+    var fileMarks: [String: Set<String>] = [:]
     /// How often, in minutes, the remotes of every project are fetched while a window shows (#51); 0 never.
     var autoFetchMinutes: Int
     static let autoFetchChoices = [0, 5, 10, 30, 60]
@@ -455,6 +457,7 @@ final class Settings {
         globalScripts = (defaults.array(forKey: "globalScripts") as? [[String: String]] ?? []).compactMap(ProjectScript.init(plist:))
         projectNames = (defaults.dictionary(forKey: "projectNames") as? [String: String] ?? [:]).filter { !$0.value.isEmpty }
         projectFolders = (defaults.dictionary(forKey: "projectFolders") as? [String: String] ?? [:]).filter { !$0.value.isEmpty }
+        fileMarks = (defaults.dictionary(forKey: "fileMarks") as? [String: [String]] ?? [:]).mapValues { Set($0) }.filter { !$0.value.isEmpty }
         branchFavorites = defaults.dictionary(forKey: "branchFavorites") as? [String: [String: Bool]] ?? [:]
         branchFolds = defaults.dictionary(forKey: "branchFolds") as? [String: [String]] ?? [:]
         terminalTabs = (defaults.array(forKey: "terminalTabs") as? [[String: Any]])?.compactMap(SavedTerminalTab.init(plist:))
@@ -559,6 +562,7 @@ final class Settings {
         defaults.set(globalScripts.map(\.plist), forKey: "globalScripts")
         defaults.set(projectNames, forKey: "projectNames")
         defaults.set(projectFolders, forKey: "projectFolders")
+        defaults.set(fileMarks.mapValues { $0.sorted() }, forKey: "fileMarks")
         // Not the language: it is written when chosen, so that quitting never puts back a stale one over a
         // choice made since in System Settings.
     }

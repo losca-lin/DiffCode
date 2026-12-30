@@ -136,13 +136,14 @@ final class AppStore {
     /// The group's list: the row picked, every row selected, the filter, the repositories folded.
     var groupSelection: String?
     var groupSelectedIDs: Set<String> = []
-    var groupFileFilter: FileFilter { FileFilter(groupFilter, isPattern: settings.filtersByPattern) }
-    var groupFilter = "" {
-        didSet {
-            guard groupFileFilter.isEmpty else { return }
-            groupFolds.inSearch = []
-            for project in projects where !project.foldedInSearch.isEmpty { project.foldedInSearch = [] }
-        }
+    var groupFileFilter: FileFilter { FileFilter(groupFilter, isPattern: settings.filtersByPattern, onlyMarked: groupShowsOnlyMarked) }
+    var groupFilter = "" { didSet { groupFilterChanged() } }
+    /// "Show Only Flagged Files" was clicked over a group's list (#221): `groupShowsOnlyMarked` says whether there are any.
+    var groupOnlyMarked = false { didSet { groupFilterChanged() } }
+    private func groupFilterChanged() {
+        guard groupFileFilter.isEmpty else { return }
+        groupFolds.inSearch = []
+        for project in projects where !project.foldedInSearch.isEmpty { project.foldedInSearch = [] }
     }
     private var groupFolds = SearchedFolds()
     var groupFolded: Set<String> {

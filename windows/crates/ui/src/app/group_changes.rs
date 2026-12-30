@@ -26,8 +26,8 @@ pub struct Member<'a> {
     pub id: ProjectId,
     pub title: String,
     pub branch: Option<String>,
-    /// Those its own list shows: of the folder it is narrowed to, if it is.
-    pub changes: &'a [FileChange],
+    /// Those its own list shows: of the folder it is narrowed to, if it is; the marked ones alone, if the group's has those (#221).
+    pub changes: Cow<'a, [FileChange]>,
     /// The folders and groups folded in the repository's own list; folded here too.
     pub collapsed: Cow<'a, HashSet<String>>,
     /// The folder its rows start at, "" for the repository's top.
@@ -56,7 +56,7 @@ pub fn split(id: &str) -> Option<(ProjectId, Option<&str>)> {
 
 /// A repository's changes a filter typed over the list keeps.
 pub fn visible(member: &Member, filter: &FileFilter) -> Vec<FileChange> {
-    change_tree::passing(member.changes, filter, member.from).into_iter().cloned().collect()
+    change_tree::passing(&member.changes, filter, member.from).into_iter().cloned().collect()
 }
 
 /// The repositories with changes `filter` keeps, in turn. Under each header, its changes as its own list shows them,
@@ -82,7 +82,7 @@ pub fn rows(members: &[Member], flat: bool, folded: &HashSet<String>, filter: &F
             collapsed.remove("g:changes");
         }
         let mut apart = false;
-        for row in change_tree::rows_from(m.from, m.changes, crate::app::change_tree::of_flat(flat), &collapsed, filter, true, m.files_apart) {
+        for row in change_tree::rows_from(m.from, &m.changes, crate::app::change_tree::of_flat(flat), &collapsed, filter, true, m.files_apart) {
             if row.id == "g:changes" && !staging {
                 continue;
             }
@@ -125,7 +125,7 @@ pub fn files_for(ids: &HashSet<String>, members: &[Member], filter: &FileFilter)
 pub fn ordered_files(members: &[Member], flat: bool, filter: &FileFilter, picked: Option<&str>) -> Vec<(ProjectId, FileChange)> {
     let picked = picked.and_then(split);
     let files = |m: &Member| {
-        let files = change_tree::ordered_files_from(m.from, m.changes, flat, filter, true, m.files_apart);
+        let files = change_tree::ordered_files_from(m.from, &m.changes, flat, filter, true, m.files_apart);
         let apart = FilesApart { is_on: m.files_apart, collapsed: m.collapsed.clone().into_owned() };
         apart.reached(files, picked.filter(|(id, _)| *id == m.id).and_then(|(_, row)| row))
     };
@@ -190,18 +190,25 @@ impl App {
         }
     }
 
+    /// The files the group's list has rows for, by repository: all its own list shows, or the marked ones alone (#221).
+    pub fn group_shown(&self, folder: &Path) -> Vec<(ProjectId, Cow<'_, [FileChange]>)> {
+        let only_marked = self.group_shows_only_marked();
+        let shown = |id: ProjectId| Some((id, self.project(id).map(|p| p.marked_of(Cow::Borrowed(p.listed()), only_marked))?));
+        self.group_projects(folder).into_iter().filter_map(shown).collect()
+    }
+
     pub fn group_members(&self, folder: &Path) -> Vec<Member<'_>> {
         let filter = self.group_file_filter();
-        self.group_projects(folder)
+        self.group_shown(folder)
             .into_iter()
-            .filter_map(|id| {
+            .filter_map(|(id, changes)| {
                 let p = self.project(id)?;
                 let apart = p.apart_under(FileList::Changes, &filter);
                 Some(Member {
                     id,
                     title: self.group_heading(id, folder),
                     branch: p.status.branch.clone(),
-                    changes: p.listed(),
+                    changes,
                     collapsed: Cow::Owned(apart.collapsed),
                     from: p.listed_from(),
                     files_apart: apart.is_on,
@@ -224,6 +231,7 @@ impl App {
                 collapsed: apart.collapsed,
                 from: p.listed_from().to_string(),
                 only_conflicts: false,
+                marked: filter.only_marked().then(|| p.marks.version()),
                 files_apart: apart.is_on,
             })
         };
@@ -239,7 +247,7 @@ impl App {
 
     pub fn group_listing(&self, folder: &Path, key: &ListingKey) -> Listing {
         let members = self.group_members(folder);
-        let files = members.iter().map(|m| FilesByPlace::new(m.changes, &key.filter, true, m.from, m.files_apart)).collect();
+        let files = members.iter().map(|m| FilesByPlace::new(&m.changes, &key.filter, true, m.from, m.files_apart)).collect();
         Listing::new(rows(&members, key.flat, &key.folded, &key.filter), files)
     }
 
@@ -256,6 +264,7 @@ impl App {
             self.group_selection = None;
             self.group_selected_ids.clear();
             self.group_filter.set_text("");
+            self.group_only_marked = false;
         }
         self.list_visible = true;
         let has_changes = |app: &App, id: ProjectId| app.project(id).is_some_and(|p| !p.listed().is_empty());
@@ -371,16 +380,16 @@ impl App {
         self.group_files_for(&HashSet::from([row_id.to_string()]), folder)
     }
 
-    /// A row's tick: a file's own, or whether all, some or none of the files under a header or folder go in. `members`
-    /// are the group's repositories, in the order of the listing's files.
-    pub fn group_inclusion(&self, row: &ChangeRow, members: &[ProjectId], listing: &Listing) -> Inclusion {
+    /// A row's tick: a file's own, or whether all, some or none of the files under a header or folder go in. `shown`:
+    /// what `listing` was made from (`group_shown`).
+    pub fn group_inclusion(&self, row: &ChangeRow, shown: &[(ProjectId, Cow<'_, [FileChange]>)], listing: &Listing) -> Inclusion {
         let Some((id, own)) = split(&row.id) else { return Inclusion::Off };
         let Some(p) = self.project(id) else { return Inclusion::Off };
         if let Some(file) = row.file() {
             return p.inclusion(file);
         }
-        let files = members.iter().position(|m| *m == id).and_then(|i| listing.files.get(i));
-        files.map_or(Inclusion::Off, |files| files.inclusion(own, p.listed(), |c| p.inclusion(c)))
+        let member = shown.iter().position(|(m, _)| *m == id).and_then(|i| Some((listing.files.get(i)?, &shown[i].1)));
+        member.map_or(Inclusion::Off, |(files, changes)| files.inclusion(own, changes, |c| p.inclusion(c)))
     }
 
     pub fn toggle_group_inclusion(&mut self, parts: Vec<(ProjectId, Vec<FileChange>)>) {
@@ -789,9 +798,9 @@ mod tests {
         let empty = HashSet::new();
         let mut folded_src = HashSet::from(["d:changes:src".to_string(), "g:changes".to_string()]);
         let members = vec![
-            Member { id: 1, title: "services/api".into(), branch: Some("main".into()), changes: &api, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
-            Member { id: 2, title: "docs".into(), branch: Some("main".into()), changes: &none, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
-            Member { id: 3, title: "web".into(), branch: Some("feature/cart".into()), changes: &web, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
+            Member { id: 1, title: "services/api".into(), branch: Some("main".into()), changes: Cow::Borrowed(&api), collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
+            Member { id: 2, title: "docs".into(), branch: Some("main".into()), changes: Cow::Borrowed(&none), collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
+            Member { id: 3, title: "web".into(), branch: Some("feature/cart".into()), changes: Cow::Borrowed(&web), collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
         ];
         let rows = rows(&members, false, &HashSet::new(), &"".into());
         assert_eq!(
@@ -815,8 +824,8 @@ mod tests {
         // cannot hide anything. A folded header hides its repository's changes.
         folded_src.insert("unused".into());
         let members2 = vec![
-            Member { id: 1, title: "services/api".into(), branch: Some("main".into()), changes: &api, collapsed: Cow::Borrowed(&folded_src), from: "", files_apart: false },
-            Member { id: 3, title: "web".into(), branch: Some("feature/cart".into()), changes: &web, collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
+            Member { id: 1, title: "services/api".into(), branch: Some("main".into()), changes: Cow::Borrowed(&api), collapsed: Cow::Borrowed(&folded_src), from: "", files_apart: false },
+            Member { id: 3, title: "web".into(), branch: Some("feature/cart".into()), changes: Cow::Borrowed(&web), collapsed: Cow::Borrowed(&empty), from: "", files_apart: false },
         ];
         let folded = rows_with(&members2, &HashSet::from([header_id(3)]));
         assert_eq!(describe(&folded), ["services/api @main 3", "  src/ 2", "  Unversioned Files 1", "    notes.txt", "web @feature/cart 1"]);
@@ -840,7 +849,7 @@ mod tests {
     #[test]
     fn images_alone_set_apart_are_as_deep_as_the_other_files() {
         let changes = [fc("src/Order.swift", ChangeKind::Modified), fc("icon.png", ChangeKind::Modified)];
-        let member = Member { id: 1, title: "shop".into(), branch: None, changes: &changes, collapsed: Cow::Owned(HashSet::new()), from: "", files_apart: true };
+        let member = Member { id: 1, title: "shop".into(), branch: None, changes: Cow::Borrowed(&changes), collapsed: Cow::Owned(HashSet::new()), from: "", files_apart: true };
         let rows = rows(&[member], true, &HashSet::new(), &"".into());
         assert_eq!(rows.iter().map(|r| r.depth).collect::<Vec<_>>(), [0, 1, 1, 2]);
         assert_eq!(rows[2].id, row_id(1, "g:images"));

@@ -57,6 +57,10 @@ impl ChangeRow {
         }
     }
 
+    pub fn is_marked(&self, marks: &HashSet<String>) -> bool {
+        self.file().is_some_and(|c| marks.contains(&c.path))
+    }
+
     pub fn file_id(path: &str) -> String {
         format!("f:{path}")
     }

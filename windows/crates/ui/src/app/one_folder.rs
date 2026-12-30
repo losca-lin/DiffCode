@@ -885,7 +885,7 @@ mod tests {
         app.settings.groups.push(folder.clone());
         app.show_only_folder(id, "src/pay");
         let members = app.group_members(&folder);
-        assert_eq!((members.len(), members[0].title.ends_with("shop › src/pay"), paths(members[0].changes)), (1, true, PAY.to_vec()));
+        assert_eq!((members.len(), members[0].title.ends_with("shop › src/pay"), paths(&members[0].changes)), (1, true, PAY.to_vec()));
         let key = app.group_listing_key(&folder);
         let before = app.group_listing(&folder, &key).rows.len();
         app.show_whole_repository(id);

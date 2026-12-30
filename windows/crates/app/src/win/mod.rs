@@ -273,8 +273,7 @@ pub fn run(program: Box<dyn Program>) {
             dark: system_dark(),
             dpi,
             laid_out: Size::new(0.0, 0.0),
-            busy: Cell::new(false),
-            missed: Cell::new(false),
+            meanwhile: Rc::default(),
             last_click: None,
             surrogate: None,
             ime_area: None,
@@ -283,7 +282,7 @@ pub fn run(program: Box<dyn Program>) {
             tracking: false,
             tracking_nc: false,
             closing: false,
-            handed: RefCell::new(Vec::new()),
+            takes_drops: false,
         });
         let placement = window.program.window_placement();
         let size = window.program.window_size();
@@ -337,9 +336,9 @@ pub fn run(program: Box<dyn Program>) {
         if let Some(place) = place_of(hwnd) {
             (*raw).program.window_opened(place.size_in_points());
         }
-        // Files dragged in light up where they would land; WS_EX_ACCEPTFILES stays as the fallback.
+        // Files dragged in light up where they would land; WM_DROPFILES stays as the fallback.
         let target: IDropTarget = DropTarget { hwnd, accepts: Cell::new(false) }.into();
-        let _ = RegisterDragDrop(hwnd, &target);
+        (*raw).takes_drops = RegisterDragDrop(hwnd, &target).is_ok();
         set_icons(hwnd, GetDpiForWindow(hwnd).max(96));
         // The frame without a caption from the start (WM_NCCALCSIZE below).
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -418,6 +417,20 @@ fn monitor_dpi(monitor: HMONITOR) -> u32 {
     if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }.is_ok() { x } else { 0 }
 }
 
+/// What the window's messages and its drop target look at and leave while the window itself is in use, in a nested message
+/// loop's: a modal dialog's or a drag's. It stands apart from the `Window`, which that use has for itself alone: inside it
+/// the compiler took `busy` for something nobody reads during a drag and left it out of the released program, whose window
+/// then took back the files dragged out of it.
+#[derive(Default)]
+struct Meanwhile {
+    /// Messages that arrive now must not touch the window's state.
+    busy: Cell<bool>,
+    /// A paint or a wake came while `busy`: the next frame takes it in.
+    missed: Cell<bool>,
+    /// Folders another copy handed over while a frame was running, added after it.
+    handed: RefCell<Vec<PathBuf>>,
+}
+
 struct Window {
     hwnd: HWND,
     program: Box<dyn Program>,
@@ -429,10 +442,7 @@ struct Window {
     dpi: u32,
     /// The size of the last frame, kept while the window is minimized.
     laid_out: Size,
-    /// Inside a frame: messages that arrive from a nested loop (a modal dialog) must not touch the state.
-    busy: Cell<bool>,
-    /// A paint or a wake came while `busy`: the next frame takes it in.
-    missed: Cell<bool>,
+    meanwhile: Rc<Meanwhile>,
     last_click: Option<(Instant, POINT, MouseButton, u8)>,
     surrogate: Option<u16>,
     ime_area: Option<Rect>,
@@ -443,8 +453,8 @@ struct Window {
     /// Watching for the mouse to leave the maximize button, which Windows treats as part of the frame.
     tracking_nc: bool,
     closing: bool,
-    /// Folders another copy handed over while a frame was running, added after it.
-    handed: RefCell<Vec<PathBuf>>,
+    /// The window is a drop target: files come by that way alone.
+    takes_drops: bool,
 }
 
 impl Window {
@@ -493,13 +503,13 @@ impl Window {
         let behind = event.is_some() && unsafe { GetQueueStatus(QS_INPUT) } >> 16 != 0;
         let (Some(painter), Some(platform)) = (self.painter.as_mut(), self.platform.as_mut()) else { return };
         let drawing = !behind && pixels.0 > 0 && pixels.1 > 0 && painter.begin(pixels, self.dpi as f32, theme.window);
-        self.busy.set(true);
+        self.meanwhile.busy.set(true);
         {
             let mut ui = Ui::begin(&mut self.st, painter, &*self.backend, &theme, event, size);
             self.program.frame(&mut ui, platform);
             ui.finish();
         }
-        self.busy.set(false);
+        self.meanwhile.busy.set(false);
         if drawing {
             painter.end();
             if self.st.repaint_now {
@@ -523,7 +533,7 @@ impl Window {
         if let Some(paths) = self.platform.as_mut().and_then(|p| p.pending_drag.take()) {
             self.drag_out(&paths);
         }
-        let handed = self.handed.take();
+        let handed = self.meanwhile.handed.take();
         if !handed.is_empty() {
             self.program.open_folders(handed);
             self.st.repaint_now = true;
@@ -550,7 +560,7 @@ impl Window {
             if let Some(d) = self.st.repaint_after {
                 SetTimer(Some(self.hwnd), TIMER_REPAINT, d.as_millis().clamp(1, 60_000) as u32, None);
             }
-            if self.missed.take() | self.st.repaint_now {
+            if self.meanwhile.missed.take() | self.st.repaint_now {
                 let _ = InvalidateRect(Some(self.hwnd), None, false);
             }
             // Input methods: only while a text field has the caret, with their windows by it.
@@ -596,9 +606,9 @@ impl Window {
             }
             if !pidls.is_empty() {
                 if let Some(data) = drag_data_object(&pidls) {
-                    self.busy.set(true);
+                    self.meanwhile.busy.set(true);
                     let _ = SHDoDragDrop(Some(self.hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY);
-                    self.busy.set(false);
+                    self.meanwhile.busy.set(false);
                 }
             }
             for pidl in pidls {
@@ -1118,10 +1128,14 @@ unsafe fn drag_data_object(pidls: &[*mut ITEMIDLIST]) -> Option<IDataObject> {
 
 // MARK: - Files dragged in
 
+unsafe fn meanwhile_of(window: *const Window) -> Rc<Meanwhile> {
+    Rc::clone(&(*window).meanwhile)
+}
+
 fn window_of(hwnd: HWND) -> Option<&'static mut Window> {
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Window;
-        (!ptr.is_null() && !(*ptr).busy.get()).then(|| &mut *ptr)
+        (!ptr.is_null() && !meanwhile_of(ptr).busy.get()).then(|| &mut *ptr)
     }
 }
 
@@ -1245,25 +1259,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         // A nested message loop inside a frame: keep the window alive without touching the state.
-        if (*ptr).busy.get() {
+        let meanwhile = meanwhile_of(ptr);
+        if meanwhile.busy.get() {
             return match msg {
                 // For the frame after this one: a wake lost here would hold back every later one, up to the next frame.
                 // Not by invalidating the window here and now: its paint comes back at once, and again, for as long as
                 // the dialog is open, which keeps a processor busy and every timer, the dialog's own too, from its turn.
                 WM_PAINT => {
                     let _ = ValidateRect(Some(hwnd), None);
-                    (*ptr).missed.set(true);
+                    meanwhile.missed.set(true);
                     LRESULT(0)
                 }
                 WM_WAKE => {
-                    (*ptr).missed.set(true);
+                    meanwhile.missed.set(true);
                     LRESULT(0)
                 }
                 WM_ERASEBKGND => LRESULT(1),
                 WM_NCCALCSIZE => client_area(hwnd, wparam, lparam),
                 WM_COPYDATA => match received_folder(lparam) {
                     Some(folder) => {
-                        (*ptr).handed.borrow_mut().push(folder);
+                        meanwhile.handed.borrow_mut().push(folder);
                         LRESULT(1)
                     }
                     None => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1530,6 +1545,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_DROPFILES => {
                 let hdrop = HDROP(wparam.0 as *mut _);
+                // Windows sends this for what the drop target has just refused: a file dragged out of this very window,
+                // which is not to open in one of its own.
+                if w.takes_drops {
+                    DragFinish(hdrop);
+                    return LRESULT(0);
+                }
                 // Where it was dropped, so a drop on a terminal types the paths there.
                 let mut at = POINT::default();
                 let _ = DragQueryPoint(hdrop, &mut at);
@@ -1575,9 +1596,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_CLOSE => {
                 let allowed = match w.platform.as_mut() {
                     Some(p) => {
-                        w.busy.set(true);
+                        w.meanwhile.busy.set(true);
                         let ok = w.program.close_requested(p);
-                        w.busy.set(false);
+                        w.meanwhile.busy.set(false);
                         ok
                     }
                     None => true,

@@ -1,7 +1,7 @@
 //! User preferences, kept in a small `key=value` file (on Windows, `%APPDATA%\DiffCode\settings.ini`).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::project_scripts::ProjectScript;
@@ -537,6 +537,8 @@ pub struct Settings {
     pub project_names: BTreeMap<String, String>,
     /// The folder of its repository a project is narrowed to ("src/pay"), by the project's folder (`project_tree::key`).
     pub project_folders: BTreeMap<String, String>,
+    /// The files the user marked (#221), as paths in the repository, by the project's folder (`project_tree::key`).
+    pub file_marks: BTreeMap<String, BTreeSet<String>>,
     /// The Git graph dropdown over the whole window (its Maximize button).
     pub git_graph_maximized: bool,
     /// The Git graph shows its branch list, on its left (#165).
@@ -795,6 +797,7 @@ impl Default for Settings {
             global_scripts: Vec::new(),
             project_names: BTreeMap::new(),
             project_folders: BTreeMap::new(),
+            file_marks: BTreeMap::new(),
             git_graph_maximized: false,
             git_graph_branches: true,
             git_graph_branches_width: None,
@@ -960,6 +963,11 @@ impl Settings {
                 _ if k.starts_with("projectFolder.") => {
                     if let (Some(project), Some(folder)) = (decode_favorite_key(&k[14..]), decode_favorite_key(v).filter(|f| !f.is_empty())) {
                         s.project_folders.insert(project, folder);
+                    }
+                }
+                _ if k.starts_with("mark.") => {
+                    if let (Some(project), Some(path)) = (decode_favorite_key(&k[5..]), decode_favorite_key(v).filter(|p| !p.is_empty())) {
+                        s.file_marks.entry(project).or_default().insert(path);
                     }
                 }
                 _ if k.starts_with("groupName.") => {
@@ -1246,6 +1254,11 @@ impl Settings {
         }
         for (project, folder) in &self.project_folders {
             put(&format!("projectFolder.{}", encode_favorite_key(project)), encode_favorite_key(folder));
+        }
+        for (project, paths) in &self.file_marks {
+            for path in paths {
+                put(&format!("mark.{}", encode_favorite_key(project)), encode_favorite_key(path));
+            }
         }
         for (group, name) in &self.group_names {
             put(&format!("groupName.{}", encode_favorite_key(group)), name.clone());

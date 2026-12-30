@@ -17,11 +17,12 @@ impl Project {
 
     /// The files the list has rows for, before the words typed over it are looked for.
     pub fn shown(&self) -> Cow<'_, [FileChange]> {
-        if self.shows_only_conflicts() {
+        let files = if self.shows_only_conflicts() {
             Cow::Owned(self.listed().iter().filter(|c| c.kind == ChangeKind::Conflicted).cloned().collect())
         } else {
             Cow::Borrowed(self.listed())
-        }
+        };
+        self.marked_of(files, self.shows_only_marked())
     }
 }
 
@@ -31,6 +32,8 @@ impl App {
     pub fn show_only_conflicts(&mut self, on: bool, id: ProjectId) {
         let Some(p) = self.project_mut(id) else { return };
         p.only_conflicts = on;
+        // One of the two at a time: together they could leave nothing.
+        p.only_marked &= !on;
         if !p.shows_only_conflicts() {
             return;
         }

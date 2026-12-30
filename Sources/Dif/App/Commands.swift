@@ -236,6 +236,9 @@ extension AppStore {
                        separatorBefore: true) { [weak self] in
                 self?.revealInFinder()
             },
+            // #221: the file on screen gets a flag in the lists. No key of its own; one can be given in Settings (#74).
+            AppCommand(id: "file.mark", title: L("Flag or Unflag File", "标记 / 取消标记文件"), symbol: "flag", group: .file,
+                       isEnabled: { viewer.request != nil }) { [weak self] in self?.toggleMarkOfCurrentFile() },
             // From a file's own window to the main one.
             AppCommand(id: Self.showInProjectCommand, title: Self.showInProjectTitle, symbol: "sidebar.left",
                        group: .file) { [weak self] in self?.showInProject() },

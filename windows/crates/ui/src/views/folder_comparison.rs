@@ -259,7 +259,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platf
     let mut clicks = RowClicks::default();
     let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).multi(&several);
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
-        draw_file_row(ui, list_id, &rows[i], i, r, flat.then_some(""), None, true, &mut clicks);
+        draw_file_row(ui, list_id, &rows[i], i, r, flat.then_some(""), None, true, false, &mut clicks);
     });
     hover_tip(ui, vs, area, row_h, rows, memory, false);
     if let (Some(set), Some(folders)) = (result.multi.clone(), app.folders.as_mut()) {

@@ -222,7 +222,7 @@ pub(super) struct RowClicks {
 
 /// One row of a list of changed files: a group, a folder or a file. `directories_from`: a flat list's files say the
 /// folder they are in, from this one on. `tick`: the commit tick, where there is something to commit, and whether it
-/// stages (the staging-area mode, #35).
+/// stages (the staging-area mode, #35). `is_marked`: the user marked the file (#221).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_change_row(
     ui: &mut Ui,
@@ -232,9 +232,10 @@ pub(super) fn draw_change_row(
     rect: Rect,
     directories_from: Option<&str>,
     tick: Option<(Inclusion, bool)>,
+    is_marked: bool,
     clicks: &mut RowClicks,
 ) {
-    draw_file_row(ui, list, row, index, rect, directories_from, tick, false, clicks);
+    draw_file_row(ui, list, row, index, rect, directories_from, tick, false, is_marked, clicks);
 }
 
 /// `between_folders`: two folders compared (#146), where a file only one of them has was not deleted or added, and its
@@ -249,6 +250,7 @@ pub(super) fn draw_file_row(
     directories_from: Option<&str>,
     tick: Option<(Inclusion, bool)>,
     between_folders: bool,
+    is_marked: bool,
     clicks: &mut RowClicks,
 ) {
     let t = ui.theme;
@@ -357,6 +359,9 @@ pub(super) fn draw_file_row(
                 ui.hline(x, cy, layout.size().w, t.status(Some(ChangeKind::Deleted)).alpha(0.7));
             }
             x += w + gap;
+            if is_marked {
+                x = mark_flag(ui, x, cy, end);
+            }
             // Ticking files to commit: what `git add` put in the index already shows beside the name (#57).
             if let Some(share) = change.index_share().filter(|_| ticking) {
                 let d = t.s(7.0);
@@ -379,6 +384,25 @@ pub(super) fn draw_file_row(
             }
         }
     }
+}
+
+/// The flag beside the name of a file the user marked (#221), where there is room before `end`. Returns where the rest of
+/// the row begins.
+pub(super) fn mark_flag(ui: &mut Ui, x: f32, cy: f32, end: f32) -> f32 {
+    let t = ui.theme;
+    let s = t.s(12.0);
+    if end - x < s {
+        return x;
+    }
+    ui.icon(Icon::FlagFilled, Rect::new(x, cy - s / 2.0, s, s), t.warning);
+    x + s + t.s(5.0)
+}
+
+/// Leaves the marked files alone in the list under it (#221), or brings the others back: beside a list that has some.
+/// True when it was clicked.
+pub(super) fn only_marked_button(ui: &mut Ui, id: Id, rect: Rect, is_on: bool) -> bool {
+    let (icon, tip) = if is_on { (Icon::FlagFilled, l("Show All Files", "显示所有文件")) } else { (Icon::Flag, l("Show Only Flagged Files", "只看标记的文件")) };
+    icon_button(ui, id, rect, icon, &tip, true, is_on).clicked
 }
 
 /// How many authors the Log's author menu names (#58); the search field finds the rest.
@@ -628,13 +652,18 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
         banner(app, ui, t.s(42.0), &|app, ui, rect| sync_bar(app, ui, id, rect));
     }
     let Some(p) = app.project(id) else { return };
-    if p.listed().len() > 8 || !p.filter.text.is_empty() {
+    let (has_marked, only_marked) = (p.lists_marked_files(), p.shows_only_marked());
+    // With a file marked, for the button beside it, however few they are.
+    if p.listed().len() > 8 || !p.filter.text.is_empty() || has_marked {
         let row = area.take_top(t.s(36.0));
+        if has_marked && only_marked_button(ui, Id::new("changes-marked"), beside_filter(ui, row, 0), only_marked) {
+            app.show_only_marked(!only_marked, id);
+        }
         let all = kept_files(app, vs, id, FileList::Changes).and_then(|kept| kept.fold_all);
-        if let Some(all) = all.filter(|all| fold_all_button(ui, Id::new("changes-fold-all"), beside_filter(ui, row, 0), *all)) {
+        if let Some(all) = all.filter(|all| fold_all_button(ui, Id::new("changes-fold-all"), beside_filter(ui, row, usize::from(has_marked)), *all)) {
             app.fold_or_open(id, FileList::Changes, all);
         }
-        let field = filter_field(ui, row, usize::from(all.is_some()));
+        let field = filter_field(ui, row, usize::from(has_marked) + usize::from(all.is_some()));
         if let Some(p) = app.project_mut(id) {
             let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("changes-filter").with(id), field, &mut p.filter, p.filters_by_pattern);
             if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
@@ -692,7 +721,7 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
     let row_h = t.s(24.0);
     let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).multi(&multi).draggable().steady();
     let result = components::list(ui, vs.list(list_id.with(("changes", id))), view, |ui, i, r, _, _| {
-        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), Some((tick(&rows[i]), staging)), &mut clicks);
+        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), Some((tick(&rows[i]), staging)), rows[i].is_marked(&p.marks), &mut clicks);
     });
     hover_tip(ui, vs, area, row_h, rows, list_id.with(("changes", id)), !staging);
 
@@ -750,15 +779,18 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
         let handled = match key {
             Key::Escape => {
                 let had = app.project(id).is_some_and(|p| !p.filter.text.is_empty());
+                let only_marked = app.project(id).is_some_and(|p| p.shows_only_marked());
                 let only_conflicts = app.project(id).is_some_and(|p| p.shows_only_conflicts());
                 if had {
                     if let Some(p) = app.project_mut(id) {
                         p.filter.set_text("");
                     }
+                } else if only_marked {
+                    app.show_only_marked(false, id);
                 } else if only_conflicts {
                     app.show_only_conflicts(false, id);
                 }
-                had || only_conflicts
+                had || only_marked || only_conflicts
             }
             // Backspace and Delete: new files go to the Recycle Bin.
             Key::Backspace => {
@@ -924,6 +956,7 @@ fn change_menu(app: &mut App, id: ProjectId, row: &ChangeRow) -> Vec<MenuItem> {
         items.push(MenuItem::separator());
         items.extend(side_items(file, id));
         items.push(MenuItem::separator());
+        items.extend(app.mark_items_of(&[(id, app.edit_targets(&row.id, id))]));
         reveal_items(app, id, &file.path, &mut items);
         return items;
     }
@@ -944,6 +977,7 @@ fn change_menu(app: &mut App, id: ProjectId, row: &ChangeRow) -> Vec<MenuItem> {
             items.push(MenuItem::new(l("Show History", "查看历史"), move |app| app.show_history_of_path(&path, id)));
         }
         app.add_codex_item(&mut items, &file.path, id);
+        items.extend(app.mark_items_of(&[(id, app.edit_targets(&row.id, id))]));
         items.push(MenuItem::separator());
         // Added since it was in conflict, which git takes for resolved: until the merge is done, that can be changed.
         if file.conflict.is_some() {
@@ -1463,10 +1497,15 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     let Some(p) = app.project(id) else { return };
     // With the button for the authors there, the field costs no room.
     let has_authors = p.offers_compared_authors() && !p.compare_changes.is_empty();
-    if p.compare_changes.len() > 8 || !p.filter.text.is_empty() || has_authors {
+    let (has_marked, only_marked) = (p.lists_marked_files(), p.shows_only_marked());
+    if p.compare_changes.len() > 8 || !p.filter.text.is_empty() || has_authors || has_marked {
         let row = area.take_top(t.s(36.0));
+        if has_marked && only_marked_button(ui, Id::new("compare-marked"), beside_filter(ui, row, usize::from(has_authors)), only_marked) {
+            app.show_only_marked(!only_marked, id);
+        }
         let all = kept_files(app, vs, id, FileList::Compared).and_then(|kept| kept.fold_all);
-        if let Some(all) = all.filter(|all| fold_all_button(ui, Id::new("compare-fold-all"), beside_filter(ui, row, usize::from(has_authors)), *all)) {
+        let place = usize::from(has_authors) + usize::from(has_marked);
+        if let Some(all) = all.filter(|all| fold_all_button(ui, Id::new("compare-fold-all"), beside_filter(ui, row, place), *all)) {
             app.fold_or_open(id, FileList::Compared, all);
         }
         if has_authors {
@@ -1480,7 +1519,7 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
                 app.open_menu(Point::new(who.x, who.bottom() + t.s(2.0)), items);
             }
         }
-        let field = filter_field(ui, row, usize::from(has_authors) + usize::from(all.is_some()));
+        let field = filter_field(ui, row, place + usize::from(all.is_some()));
         if let Some(p) = app.project_mut(id) {
             let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("compare-filter").with(id), field, &mut p.filter, p.filters_by_pattern);
             if matches!(outcome, FieldOutcome::Submit | FieldOutcome::Cancel) {
@@ -1550,7 +1589,7 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         view = view.draggable();
     }
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
-        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), None, &mut clicks);
+        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), None, rows[i].is_marked(&p.marks), &mut clicks);
     });
     hover_tip(ui, vs, area, row_h, rows, memory, false);
     let mut changed = false;
@@ -1592,13 +1631,16 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         }
         let handled = if key == Key::Escape {
             let had = app.project(id).is_some_and(|p| !p.filter.text.is_empty());
+            let only_marked = app.project(id).is_some_and(|p| p.shows_only_marked());
             let by_author = app.project(id).is_some_and(|p| p.compared_author().is_some());
             if let Some(p) = app.project_mut(id).filter(|_| had) {
                 p.filter.set_text("");
+            } else if only_marked {
+                app.show_only_marked(false, id);
             } else if by_author {
                 app.show_compared_by(None, id);
             }
-            had || by_author
+            had || only_marked || by_author
         } else {
             let Some(p) = app.project_mut(id) else { return };
             match tree_key(key, index.map(|i| &rows[i]), rows, |row| p.toggle_fold(row, FileList::Compared)) {
@@ -1658,6 +1700,7 @@ fn compare_menu(app: &mut App, id: ProjectId, row: &ChangeRow) -> Vec<MenuItem> 
         items.push(MenuItem::new(l("Show History", "查看历史"), move |app| app.show_history_of_path(&path, id)));
     }
     app.add_codex_item(&mut items, &file.path, id);
+    items.extend(app.mark_items(vec![(id, vec![file.path.clone()])]));
     items.push(MenuItem::separator());
     reveal_items(app, id, &file.path, &mut items);
     items
@@ -2414,7 +2457,7 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
     let row_h = t.s(24.0);
     let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).draggable();
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
-        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), None, &mut clicks);
+        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(from.as_str()), None, rows[i].is_marked(&p.marks), &mut clicks);
     });
     // After the files, so that it takes the clicks on the line over their first row.
     if let Some((line_y, shown, longest)) = message_line {

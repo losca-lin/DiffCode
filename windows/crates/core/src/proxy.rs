@@ -56,7 +56,9 @@ fn sets_own_ssh(dir: &Path, git: &Path, environment: &[(String, String)]) -> boo
     c.args(["config", "--get", "core.sshCommand"]).current_dir(dir).env_clear().envs(environment.iter().map(|(k, v)| (k, v)));
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     crate::git::hide_console(&mut c);
-    c.output().is_ok_and(|o| o.status.success() && !o.stdout.iter().all(u8::is_ascii_whitespace))
+    let Ok(mut child) = c.spawn() else { return false };
+    let said = child.stdout.take().map(|mut out| crate::util::read_all(&mut out)).unwrap_or_default();
+    child.wait().is_ok_and(|status| status.success()) && !said.iter().all(u8::is_ascii_whitespace)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

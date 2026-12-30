@@ -4,25 +4,29 @@ import Foundation
 struct FileFilter: Hashable, Sendable, ExpressibleByStringLiteral {
     let text: String
     let isPattern: Bool
+    /// The list has the marked files alone (#221). They are picked out before, by the whole of their paths: here it only says
+    /// that the list is a part of itself, in which every folder is open.
+    let onlyMarked: Bool
 
-    init(_ text: String, isPattern: Bool = false) {
+    init(_ text: String, isPattern: Bool = false, onlyMarked: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         // A space at either end may be part of a pattern.
         self.text = isPattern && !trimmed.isEmpty ? text : trimmed
         self.isPattern = isPattern
+        self.onlyMarked = onlyMarked
     }
 
     init(stringLiteral value: String) { self.init(value) }
 
-    var isEmpty: Bool { text.isEmpty }
+    var isEmpty: Bool { text.isEmpty && !onlyMarked }
 
     /// A regular expression that is none, as while it is typed: nothing matches it.
-    var isBroken: Bool { isPattern && !isEmpty && expression == nil }
+    var isBroken: Bool { isPattern && !text.isEmpty && expression == nil }
 
     private var expression: NSRegularExpression? { try? NSRegularExpression(pattern: text, options: .caseInsensitive) }
 
     var finder: Finder {
-        if isEmpty { return Finder(what: .everything) }
+        if text.isEmpty { return Finder(what: .everything) }
         guard isPattern else { return Finder(what: .text(text.lowercased())) }
         return Finder(what: expression.map { .pattern($0, Patience()) } ?? .nothing)
     }

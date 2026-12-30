@@ -629,6 +629,7 @@ impl App {
             .disabled(!enabled),
         ];
         self.add_codex_item(&mut items, &change.path, id);
+        items.extend(self.mark_items(vec![(id, vec![change.path.clone()])]));
         items.push(MenuItem::separator());
         items.extend(copy);
         items

@@ -1,7 +1,7 @@
 # Opens files as Explorer and a terminal do, and looks at the windows DiffCode has for them: one for each file, the same
 # one for a file opened again, one with what Codex did to a file, and the main window only once it is asked for, in front of
-# the others; and all of them whole on the screen, which is a small one there; and at a menu that opens beside another
-# under the resting mouse. The Windows workflow runs it. It moves the mouse, and is not for a computer where DiffCode is in
+# the others; and all of them whole on the screen, which is a small one there; at a menu that opens beside another under
+# the resting mouse; and at a file dragged out of a window. The Windows workflow runs it. It moves the mouse, and is not for a computer where DiffCode is in
 # use.
 #
 #   pwsh windows\installer\check-windows.ps1 <DiffCode.exe> [folder for pictures]
@@ -33,6 +33,7 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr more);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint number, out Rect rect, uint notify);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect rect, int size);
 
     static string Text(IntPtr window) { var text = new StringBuilder(512); GetWindowTextW(window, text, text.Capacity); return text.ToString(); }
@@ -96,6 +97,27 @@ public static class Desktop {
         mouse_event(8, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_RIGHTDOWN
         mouse_event(16, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_RIGHTUP
     }
+    // A window to a place on the screen, in pixels, in front of the others or in front of all for good.
+    public static void Place(string title, int x, int y, int width, int height, bool always) {
+        SetWindowPos(Find(title), (IntPtr)(always ? -1 : 0), x, y, width, height, 0x10);  // SWP_NOACTIVATE
+    }
+    // The mouse drags what is at a place in one window to a place in another, or in the same.
+    public static void Drag(string from, int left, int top, string to, int toLeft, int toTop) {
+        var a = Area(from, left, top, 0, 0); var b = Area(to, toLeft, toTop, 0, 0);
+        SetForegroundWindow(Find(from));
+        System.Threading.Thread.Sleep(300);
+        SetCursorPos(a.Left - 3, a.Top);
+        System.Threading.Thread.Sleep(50);
+        SetCursorPos(a.Left, a.Top);
+        System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_LEFTDOWN
+        for (var i = 1; i <= 20; i++) {
+            System.Threading.Thread.Sleep(40);
+            SetCursorPos(a.Left + (b.Left - a.Left) * i / 20, a.Top + (b.Top - a.Top) * i / 20);
+        }
+        System.Threading.Thread.Sleep(500);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);  // MOUSEEVENTF_LEFTUP
+    }
     public static void Escape(string title) { PostMessageW(Find(title), 0x100, (IntPtr)0x1B, (IntPtr)1); System.Threading.Thread.Sleep(300); }  // WM_KEYDOWN
     public static void Close(string title) { PostMessageW(Find(title), 0x10, IntPtr.Zero, IntPtr.Zero); }  // WM_CLOSE
 }
@@ -154,6 +176,7 @@ function ShowInProject([string]$title) { if (-not [Desktop]::Click($title, 200, 
 Set-Content "$work\notes\design.md" "# Design`n`nA page of its own."
 Set-Content "$work\shop\docs\plan.md" "# Plan`n`nSee the [notes](../../notes/design.md)."
 Set-Content "$work\site\pages\index.html" '<h1>Site</h1>'
+Set-Content "$work\site\pages\about.html" '<h1>About</h1>'
 Repository "$work\shop"; Repository "$work\site"
 1..3 | ForEach-Object { Set-Content "$work\many\n$_.conf" "number = $_" }
 # Two scripts, for a menu to have a menu beside it.
@@ -228,8 +251,25 @@ $again = Open '--codex-turns', "$work\shop", 'docs/plan.md'
 if (-not $again.WaitForExit(20000)) { Fail 'it did not go to the window there is' }
 InFront $codex; Picture '6-codex'
 
+Write-Host 'A file dragged out of the window: let go in the window itself, and on another one'
+# The first file of the changes, in its folder.
+Set-Content "$work\site\pages\about.html" '<h1>About the site</h1>'
+[Desktop]::Place($main, 0, 0, 900, 600, $false)
+[Desktop]::Place($notes, 450, 280, 560, 360, $true)
+[Desktop]::PointAt($main, 380, 300, $false)
+Start-Sleep -Seconds 4
+Picture '7-before'
+[Desktop]::Drag($main, 380, 103, $main, 420, 260)
+Start-Sleep -Seconds 4
+# Pressed, the file is the one that shows.
+$main = 'about.html — site — DiffCode'
+Windows (@($notes, $plan, $page, $main, $pair, $codex) + $three); Picture '7-same-window'
+[Desktop]::Drag($main, 380, 103, $notes, 200, 200)
+$about = 'about.html — pages — DiffCode'
+Windows (@($notes, $plan, $page, $main, $pair, $codex, $about) + $three); Picture '7-another-window'
+
 Write-Host 'Closed, one after the other'
-foreach ($title in @($codex, $pair, $notes, $plan, $page, $main) + $three) { [Desktop]::Close($title) }
+foreach ($title in @($about, $codex, $pair, $notes, $plan, $page, $main) + $three) { [Desktop]::Close($title) }
 Windows @()
 for ($i = 0; $i -lt 100 -and (Get-Process DiffCode -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
 if (Get-Process DiffCode -ErrorAction SilentlyContinue) { Fail 'DiffCode is still running'; Stop-Process -Name DiffCode -Force }

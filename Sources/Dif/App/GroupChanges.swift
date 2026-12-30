@@ -127,21 +127,24 @@ extension AppStore {
     }
 
     func groupMembers(_ folder: String, projects: [Project]? = nil) -> [GroupChangeTree.Member] {
-        (projects ?? groupProjects(folder)).map {
-            let apart = $0.changesApart(filter: groupFileFilter)
-            return GroupChangeTree.Member(id: $0.id, title: groupHeading($0, in: folder), branch: $0.status.branch, changes: $0.listed,
+        let filter = groupFileFilter
+        return (projects ?? groupProjects(folder)).map {
+            let apart = $0.changesApart(filter: filter), marks = filter.onlyMarked ? $0.marks : []
+            return GroupChangeTree.Member(id: $0.id, title: groupHeading($0, in: folder), branch: $0.status.branch,
+                                          changes: filter.onlyMarked ? $0.listed.filter { marks.contains($0.path) } : $0.listed,
                                           collapsed: apart.collapsed, from: $0.listedFrom, filesApart: apart.isOn)
         }
     }
 
     /// What the group's list is made from.
     func groupListingKey(_ folder: String, _ projects: [Project]) -> ListingKey {
-        ListingKey(parts: projects.map { project in
-            var part = project.changesPart(filter: groupFileFilter)
+        let filter = groupFileFilter
+        return ListingKey(parts: projects.map { project in
+            var part = project.changesPart(filter: filter)
             part.title = groupHeading(project, in: folder)
             part.onlyConflicts = false
             return part
-        }, flat: settings.grouping.isFlat, grouping: settings.grouping, filter: groupFileFilter, folded: groupFolded)
+        }, flat: settings.grouping.isFlat, grouping: settings.grouping, filter: filter, folded: groupFolded)
     }
 
     func groupListing(_ members: [GroupChangeTree.Member]) -> ChangeListing {
@@ -170,6 +173,7 @@ extension AppStore {
             groupSelection = nil
             groupSelectedIDs = []
             groupFilter = ""
+            groupOnlyMarked = false
         }
         if !listVisible { listVisible = true }
         let current = members.first { $0.id == selectedProjectID }

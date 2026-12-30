@@ -261,6 +261,8 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("project.icon", l("Change Project Icon…", "更换项目图标…"), Icon::Image, File, |a| a.change_current_project_icon()),
         // Out of the folder the project on screen is narrowed to.
         Command::new("project.whole", l("Show Whole Repository", "显示整个仓库"), Icon::Folder, File, |a| a.show_whole_current_repository()),
+        // #221: the file on screen gets a flag in the lists. No key of its own; one can be given in Settings (#74).
+        Command::new("file.mark", l("Flag or Unflag File", "标记 / 取消标记文件"), Icon::Flag, File, |a| a.toggle_mark_of_current_file()),
         // What a file's own window has of its repository: a look at it there.
         Command::new(super::file_window::SHOW_IN_PROJECT, l("Show in Project", "在项目中查看"), Icon::PanelLeft, File, |a| a.show_in_project()),
         // Edits are written on their own a moment after typing stops; this writes them now.

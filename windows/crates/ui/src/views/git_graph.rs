@@ -689,7 +689,8 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     let selected = app.git_graph.picked_row.clone().or(on_screen);
     let view = ListView::new(list_id, area, t.s(24.0), row_ids, selected.as_deref()).draggable();
     let result = components::list(ui, vs.list(list_id.with("memory")), view, |ui, i, r, _, _| {
-        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(""), None, &mut clicks);
+        let is_marked = app.git_graph.project.and_then(|id| app.project(id)).is_some_and(|p| rows[i].is_marked(&p.marks));
+        draw_change_row(ui, list_id, &rows[i], i, r, flat.then_some(""), None, is_marked, &mut clicks);
     });
     if let Some(i) = clicks.chevron.or(result.double_clicked.filter(|i| rows[*i].file().is_none())) {
         toggle_collapsed(&mut app.git_graph.folded, &rows[i]);

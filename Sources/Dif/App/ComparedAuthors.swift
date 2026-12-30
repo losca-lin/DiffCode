@@ -39,7 +39,14 @@ extension Project {
     }
 
     /// What the comparison lists: every file that differs, or those one person changed.
-    var comparedShown: [FileChange] { compareAuthor == nil ? compareChanges : compared.shown }
+    var comparedListed: [FileChange] { compareAuthor == nil ? compareChanges : compared.shown }
+
+    /// The files the list has rows for: all of them, or the marked ones alone (#221).
+    var comparedShown: [FileChange] {
+        guard showsOnlyMarked else { return comparedListed }
+        let marks = marks
+        return comparedListed.filter { marks.contains($0.path) }
+    }
 
     /// Who changed the files that differ, with how many of them, most first.
     var comparedAuthors: [LogAuthor] { compared.authors }

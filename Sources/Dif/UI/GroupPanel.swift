@@ -22,8 +22,13 @@ struct GroupPanel: View {
             Rectangle().fill(Color.difHairline).frame(height: 1)
             GeometryReader { proxy in
                 VStack(spacing: 0) {
-                    if total > 8 || !store.groupFilter.isEmpty {
-                        FilterRow(files: $store.groupFilter, foldAll: listing.foldAll) { store.foldOrOpenAll(inGroup: folder) }
+                    let onlyMarked = store.groupShowsOnlyMarked
+                    // With a file marked, for the button beside it, however few they are.
+                    let hasMarked = store.listsMarkedFiles(members)
+                    if total > 8 || !store.groupFilter.isEmpty || hasMarked {
+                        FilterRow(files: $store.groupFilter, foldAll: listing.foldAll, fold: { store.foldOrOpenAll(inGroup: folder) }) {
+                            if hasMarked { OnlyMarkedButton(isOn: onlyMarked) { store.showOnlyMarkedInGroup(!onlyMarked) } }
+                        }
                     }
                     if total == 0 {
                         if members.allSatisfy(\.hasLoaded), leftOut > 0 {
@@ -56,6 +61,7 @@ struct GroupPanel: View {
     private func list(_ listing: ChangeListing, _ members: [Project]) -> some View {
         @Bindable var store = store
         let rows = listing.rows
+        let marks = Dictionary(members.map { ($0.id, $0.marks) }, uniquingKeysWith: { a, _ in a })
         return KeyboardList(rows: rows,
                             selection: Binding(get: { store.groupSelection }, set: { store.pickInGroup($0) }),
                             multiSelection: $store.groupSelectedIDs,
@@ -71,7 +77,8 @@ struct GroupPanel: View {
                             }) { row, _, _ in
             ChangeRowView(row: row, directoriesFrom: store.settings.flatList ? project(of: row)?.listedFrom ?? "" : nil,
                           inclusion: store.groupInclusion(row, members: members, listing),
-                          staging: store.settings.useStagingArea, onToggleInclusion: { store.toggleGroupInclusion(store.groupFiles(for: [row.id], in: folder)) }) {
+                          staging: store.settings.useStagingArea, onToggleInclusion: { store.toggleGroupInclusion(store.groupFiles(for: [row.id], in: folder)) },
+                          isMarked: GroupChangeTree.split(row.id).flatMap { marks[$0.project] }.map(row.isMarked) ?? false) {
                 store.toggleGroupRow(row)
             }
         }
@@ -129,6 +136,7 @@ struct GroupPanel: View {
             return true
         case 53:
             if !store.groupFilter.isEmpty { store.groupFilter = ""; return true }
+            if store.groupShowsOnlyMarked { store.showOnlyMarkedInGroup(false); return true }
             return false
         case 51, 117: // ⌫ and ⌦: new files go to the Trash
             store.deleteInGroup(store.groupSelectedFiles())
@@ -163,6 +171,7 @@ struct GroupPanel: View {
                 })
             }
             store.addCodexItem(to: menu, path: file.path, in: project)
+            store.addMarkItems(to: menu, targets.map { ($0.project, Array(Set($0.files.map(\.path)))) })
             menu.addItem(.separator())
             addEditItems(rollback: rollback, delete: delete, to: menu)
             addPatchItems(targets, to: menu)

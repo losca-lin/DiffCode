@@ -20,6 +20,7 @@ pub mod edits;
 pub mod file_details;
 pub mod maven;
 pub mod file_tree;
+pub mod file_marks;
 pub mod file_window;
 pub mod git_flow;
 pub mod git_graph;
@@ -379,6 +380,8 @@ pub struct App {
     pub group_selected_ids: HashSet<String>,
     pub group_folds: fold_all::SearchedFolds,
     pub group_filter: crate::text_field::TextField,
+    /// "Show Only Flagged Files" was clicked over a group's list (#221): `group_shows_only_marked` says whether there are any.
+    pub group_only_marked: bool,
     /// The message under each group's list, by its folder's key.
     pub group_messages: HashMap<String, crate::text_field::TextField>,
     pub is_group_committing: bool,
@@ -578,6 +581,7 @@ impl App {
             group_selected_ids: HashSet::new(),
             group_folds: Default::default(),
             group_filter: Default::default(),
+            group_only_marked: false,
             group_messages: HashMap::new(),
             is_group_committing: false,
             message_generations: Vec::new(),
@@ -897,6 +901,7 @@ impl App {
         self.apply_display_name(&mut project);
         self.apply_own_icon(&mut project);
         self.apply_only_folder(&mut project);
+        self.apply_marks(&mut project);
         project.start_watching();
         self.projects.push(project);
         id
@@ -1516,6 +1521,7 @@ impl App {
         self.apply_display_name(&mut project);
         self.apply_own_icon(&mut project);
         self.apply_only_folder(&mut project);
+        self.apply_marks(&mut project);
         // Its status once, so that a folded repository counts its changes; then asleep unless in sight.
         project.start_watching();
         project.refresh();

@@ -905,6 +905,8 @@ fn outline(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, room: Rect) 
         }
         scroll_area(ui, Id::new("outline-scroll"), list, content, &mut o.scroll);
         let offset = o.scroll.offset;
+        // Typing may just have left fewer than the popup was laid out for.
+        let n = o.shown.len();
         // Filtered, the list is flat: what is left of a level says little.
         let filtered = !o.field.text.trim().is_empty();
         let top = o.entries.iter().map(|entry| entry.level).min().unwrap_or(1);
@@ -2077,5 +2079,49 @@ mod tests {
         assert!(last.checked && last.title.starts_with("Fira Code") && last.title != "Fira Code");
         assert_eq!(items.iter().filter(|i| i.checked).count(), 1);
         assert_eq!(font_title(Some(&choices()), Some("Fira Code")), last.title);
+    }
+
+    /// A popup in a window with nothing else.
+    struct Shown {
+        app: App,
+        state: crate::ui::UiState,
+        vs: ViewState,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Shown {
+        fn new(popup: Popup) -> Shown {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::new(crate::app::settings::Settings::load(&dir.path().join("settings.ini")));
+            app.popup = Some(popup);
+            Shown { app, state: Default::default(), vs: ViewState::default(), _dir: dir }
+        }
+
+        fn frame(&mut self, event: Option<Event>) {
+            if let Some(event) = &event {
+                self.state.observe(event);
+            }
+            let theme = crate::theme::Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+            let mut painter = crate::markdown::export::NoPainter;
+            let mut ui = Ui::begin(&mut self.state, &mut painter, &crate::markdown::layout::tests::FakeBackend, &theme, event, Size::new(1000.0, 700.0));
+            popups(&mut self.app, &mut self.vs, &mut ui, &mut crate::platform::desk::Desk::default());
+            ui.finish();
+        }
+    }
+
+    /// Typing leaves fewer headings than the list was laid out for in the same frame.
+    #[test]
+    fn typing_narrows_the_outline() {
+        let mut shown = Shown::new(Popup::Outline);
+        let heading = |line: usize, title: &str| crate::app::viewer::OutlineEntry { line, level: 2, title: title.into(), anchor: String::new() };
+        shown.app.outline.entries = ["Install", "Start", "Settings", "Themes", "Keys"].iter().enumerate().map(|(i, title)| heading(i, title)).collect();
+        shown.app.outline.shown = (0..5).collect();
+        shown.frame(None);
+        shown.frame(Some(Event::Text("sett".into())));
+        assert_eq!(shown.app.outline.shown, [2]);
+        shown.frame(Some(Event::Text("x".into())));
+        assert!(shown.app.outline.shown.is_empty());
+        shown.frame(Some(Event::Key { key: Key::Backspace, mods: Modifiers::NONE, repeat: false }));
+        assert_eq!(shown.app.outline.shown, [2]);
     }
 }

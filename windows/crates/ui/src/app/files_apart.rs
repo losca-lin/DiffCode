@@ -72,7 +72,7 @@ impl Project {
     }
 
     fn compared_mix(&self) -> ApartMix {
-        mix(&self.apart_mixes.compared, self.compared_shown().version(), self.compared_shown())
+        mix(&self.apart_mixes.compared, self.compared_listed().version(), self.compared_listed())
     }
 
     fn commit_mix(&self) -> ApartMix {
@@ -126,7 +126,7 @@ impl Project {
                 (change_tree::ordered_files_from(self.listed_from(), &self.shown(), flat, filter, true, apart.is_on), &self.selected_change_id)
             }
             FileList::Compared => (
-                change_tree::ordered_files_from(self.compared_from(), self.compared_shown(), flat, filter, true, apart.is_on),
+                change_tree::ordered_files_from(self.compared_from(), &self.compared_shown(), flat, filter, true, apart.is_on),
                 &self.compare_selected_id,
             ),
             FileList::Commit => (
@@ -531,7 +531,7 @@ mod tests {
             id,
             title: title.into(),
             branch: None,
-            changes,
+            changes: Cow::Borrowed(changes),
             collapsed: Cow::Borrowed(&folded),
             from: "",
             files_apart,

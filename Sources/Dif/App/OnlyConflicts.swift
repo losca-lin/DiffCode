@@ -8,13 +8,19 @@ extension Project {
     var showsOnlyConflicts: Bool { onlyConflicts && status.conflictCount > 0 }
 
     /// The files the list has rows for, before the words typed over it are looked for.
-    var shown: [FileChange] { showsOnlyConflicts ? listed.filter { $0.kind == .conflicted } : listed }
+    var shown: [FileChange] {
+        let files = showsOnlyConflicts ? listed.filter { $0.kind == .conflicted } : listed
+        guard showsOnlyMarked else { return files }
+        let marks = marks
+        return files.filter { marks.contains($0.path) }
+    }
 }
 
 extension AppStore {
     /// Shows the files in conflict alone, with none of them in a folded folder and one of them picked, or every file again.
     func showOnlyConflicts(_ on: Bool, in project: Project) {
         project.onlyConflicts = on
+        if on { project.onlyMarked = false }
         guard project.showsOnlyConflicts else { return }
         let hidden = Set(project.shown.flatMap { ChangeTree.ancestors(of: $0.path, in: project.collapsed) })
         if !hidden.isEmpty { project.collapsed.subtract(hidden) }

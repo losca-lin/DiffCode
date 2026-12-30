@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::components::{self, ListView, ViewState};
-use super::project_panel::{add_patch_items, beside_filter, draw_change_row, filter_field, flat_list_button, fold_all_button, hover_tip, reveal_items};
+use super::project_panel::{add_patch_items, beside_filter, draw_change_row, filter_field, flat_list_button, fold_all_button, hover_tip, only_marked_button, reveal_items};
 use super::project_panel::{tab_button, RowClicks};
 use crate::app::change_tree::{ChangeRow, RowKind};
 use crate::app::edits::{can_delete, can_rollback};
@@ -44,15 +44,20 @@ pub fn group_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
         let bottom = area.take_bottom(h.min(area.h));
         commit_panel(app, ui, platform, &folder, &members, bottom, column_h);
     }
-    if total > 8 || !app.group_filter.text.is_empty() {
+    let (has_marked, only_marked) = (app.group_lists_marked_files(&folder), app.group_shows_only_marked());
+    // With a file marked, for the button beside it, however few they are.
+    if total > 8 || !app.group_filter.text.is_empty() || has_marked {
         let row = area.take_top(t.s(36.0));
+        if has_marked && only_marked_button(ui, Id::new("group-marked"), beside_filter(ui, row, 0), only_marked) {
+            app.show_only_marked_in_group(!only_marked);
+        }
         let listing = vs.listing(ids::list().with("group-changes"), app.group_listing_key(&folder), |key| app.group_listing(&folder, key));
         if let Some(all) = listing.fold_all {
-            if fold_all_button(ui, Id::new("group-fold-all"), beside_filter(ui, row, 0), all) {
+            if fold_all_button(ui, Id::new("group-fold-all"), beside_filter(ui, row, usize::from(has_marked)), all) {
                 app.fold_or_open_in_group(&folder, all);
             }
         }
-        let field = filter_field(ui, row, usize::from(listing.fold_all.is_some()));
+        let field = filter_field(ui, row, usize::from(has_marked) + usize::from(listing.fold_all.is_some()));
         let (outcome, toggled) = components::file_filter_field(ui, platform, Id::new("group-filter"), field, &mut app.group_filter, app.settings.filters_by_pattern);
         if toggled {
             app.toggle_pattern_filter();
@@ -140,7 +145,7 @@ fn tabs(app: &mut App, ui: &mut Ui, folder: &Path, total: usize, rect: Rect) {
 fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, folder: &Path, listing: &Listing, area: Rect) {
     let t = ui.theme;
     let rows = &listing.rows;
-    let members = app.group_projects(folder);
+    let shown = app.group_shown(folder);
     let selected = app.group_selection.clone();
     let multi = app.group_selected_ids.clone();
     let flat = app.settings.grouping.is_flat();
@@ -151,8 +156,10 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, folder: &Path, listing: 
     let memory = list_id.with(("group-changes", folder));
     let view = ListView::new(list_id, area, row_h, &listing.ids, selected.as_deref()).multi(&multi).draggable().steady();
     let result = components::list(ui, vs.list(memory), view, |ui, i, r, _, _| {
-        let from = split(&rows[i].id).filter(|_| flat).and_then(|(id, _)| app.project(id)).map(|p| p.listed_from());
-        draw_change_row(ui, list_id, &rows[i], i, r, from, Some((app.group_inclusion(&rows[i], &members, listing), staging)), &mut clicks);
+        let project = split(&rows[i].id).and_then(|(id, _)| app.project(id));
+        let from = project.filter(|_| flat).map(|p| p.listed_from());
+        let is_marked = project.is_some_and(|p| rows[i].is_marked(&p.marks));
+        draw_change_row(ui, list_id, &rows[i], i, r, from, Some((app.group_inclusion(&rows[i], &shown, listing), staging)), is_marked, &mut clicks);
     });
     hover_tip(ui, vs, area, row_h, rows, memory, !staging);
 
@@ -194,10 +201,13 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, folder: &Path, listing: 
         let handled = match key {
             Key::Escape => {
                 let had = !app.group_filter.text.is_empty();
+                let only_marked = app.group_shows_only_marked();
                 if had {
                     app.group_filter.set_text("");
+                } else if only_marked {
+                    app.show_only_marked_in_group(false);
                 }
-                had
+                had || only_marked
             }
             // Backspace and Delete: new files go to the Recycle Bin.
             Key::Backspace => {
@@ -264,6 +274,7 @@ fn row_menu(app: &mut App, folder: &Path, row: &ChangeRow) -> Vec<MenuItem> {
             items.push(MenuItem::new(l("Show History", "查看历史"), move |app| app.show_history_of_path(&path, id)));
         }
         app.add_codex_item(&mut items, &file.path, id);
+        items.extend(app.mark_items_of(&targets));
         items.push(MenuItem::separator());
         add_edit_items(targets.clone(), &mut items);
         add_group_patch_items(app, targets, &mut items);

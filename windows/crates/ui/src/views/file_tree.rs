@@ -166,13 +166,14 @@ pub fn file_tree(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
     }
 
     let picked = app.project(id).map(|p| p.tree_selected_ids.clone()).unwrap_or_default();
+    let marks = app.project(id).map(|p| &*p.marks);
     let view = ListView::new(ids::tree(), area, row_h, &listing.ids, selected.as_deref()).multi(&picked).center(center).draggable();
     let result = components::list(ui, vs.list(list_key), view, |ui, i, rect, _selected, _focused| {
         let row = &rows[i];
         let guide_level = guide.as_ref().and_then(|(level, prefix)| (row.depth > *level && row.path.starts_with(prefix.as_str())).then_some(*level));
         // The filter's matches say the folder they are in, from the one the project is narrowed to.
         let from = only.as_deref().map_or(0, |folder| folder.len() + 1);
-        draw_row(ui, row, rect, indent, filtering.then_some(from), guide_level, flash.as_deref() == Some(row.id.as_str()), on_screen.as_deref() == Some(row.id.as_str()));
+        draw_row(ui, row, rect, indent, filtering.then_some(from), guide_level, flash.as_deref() == Some(row.id.as_str()), on_screen.as_deref() == Some(row.id.as_str()), marks.is_some_and(|m| !row.is_directory && m.contains(&row.path)));
         // The whole path, as on the Mac: a filtered row's name can be cut short (#90).
         let row_id = ids::tree().with(("row", &row.id));
         let hover = crate::ui::Response { id: row_id, rect, hovered: ui.is_hovered(row_id), ..Default::default() };
@@ -434,6 +435,11 @@ fn rows_menu(app: &App, id: ProjectId, rows: Vec<TreeRow>) -> Vec<MenuItem> {
         items.push(compare);
         items.push(MenuItem::separator());
     }
+    let files: Vec<String> = rows.iter().filter(|r| !r.is_directory).map(|r| r.path.clone()).collect();
+    if !files.is_empty() {
+        items.extend(app.mark_items(vec![(id, files)]));
+        items.push(MenuItem::separator());
+    }
     if app.has_terminal() {
         items.push(MenuItem::new(l("Insert Paths into Terminal", "把路径插入终端"), move |app| app.insert_paths_in_terminal(&paths, id)));
         items.push(MenuItem::separator());
@@ -499,6 +505,7 @@ fn row_menu(app: &mut App, id: ProjectId, row: &TreeRow) -> Vec<MenuItem> {
             items.push(MenuItem::new(l("Show History", "查看历史"), move |app| app.show_history_of_path(&path, id)));
         }
         app.add_codex_item(&mut items, &row.path, id);
+        items.extend(app.mark_items(vec![(id, vec![row.path.clone()])]));
         if app.has_terminal() {
             let paths = [row.path.clone()];
             items.push(MenuItem::new(l("Insert Path into Terminal", "把路径插入终端"), move |app| app.insert_paths_in_terminal(&paths, id)));
@@ -615,7 +622,17 @@ fn draw_details(ui: &mut Ui, detail: &TreeDetail, rect: Rect, from: f32, right: 
 
 /// `directories_from`: filtered, a file says the folder it is in, from this place in its path on.
 #[allow(clippy::too_many_arguments)]
-fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_from: Option<usize>, guide_level: Option<usize>, flashing: bool, _on_screen: bool) {
+fn draw_row(
+    ui: &mut Ui,
+    row: &TreeRow,
+    rect: Rect,
+    indent: f32,
+    directories_from: Option<usize>,
+    guide_level: Option<usize>,
+    flashing: bool,
+    _on_screen: bool,
+    is_marked: bool,
+) {
     let t = ui.theme;
     let leading = t.s(LEADING);
     if flashing {
@@ -685,14 +702,15 @@ fn draw_row(ui: &mut Ui, row: &TreeRow, rect: Rect, indent: f32, directories_fro
         let w = layout.size().w;
         ui.hline(name_x, cy, w, t.status(Some(ChangeKind::Deleted)).alpha(0.7));
     }
+    let mut dx = name_x + name_w + t.s(5.0);
+    if is_marked {
+        dx = super::project_panel::mark_flag(ui, dx, cy, end);
+    }
     if let Some(from) = directories_from {
         let directory = row.path.rfind('/').and_then(|i| row.path.get(from..i)).unwrap_or("");
-        if !directory.is_empty() {
-            let dx = name_x + name_w + t.s(5.0);
-            if end - dx > t.s(20.0) {
-                // Keeps both ends: the module a file belongs to and the folder it sits in.
-                components::fuzzy_label(ui, Rect::new(dx, rect.y, end - dx, rect.h), directory, &row.positions, from, t.text3, t.font(11.0), Overflow::EllipsisMiddle);
-            }
+        if !directory.is_empty() && end - dx > t.s(20.0) {
+            // Keeps both ends: the module a file belongs to and the folder it sits in.
+            components::fuzzy_label(ui, Rect::new(dx, rect.y, end - dx, rect.h), directory, &row.positions, from, t.text3, t.font(11.0), Overflow::EllipsisMiddle);
         }
     }
 }

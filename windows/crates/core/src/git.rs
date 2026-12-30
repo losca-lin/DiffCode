@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crate::remote::{self, ConflictSides, RepoOperation};
 use crate::text_codec;
-use crate::util::{natural_cmp, split_max, split_nul, split_nul_keep_empty};
+use crate::util::{natural_cmp, read_all, split_max, split_nul, split_nul_keep_empty};
 use crate::wsl;
 use crate::{host, ssh};
 
@@ -625,14 +625,11 @@ impl Cmd {
                 }
             }
             if let Some(e) = stderr.as_mut() {
-                let _ = e.read_to_end(&mut buf);
+                buf.append(&mut read_all(e));
             }
             buf
         });
-        let mut out = Vec::new();
-        if let Some(mut so) = child.stdout.take() {
-            let _ = so.read_to_end(&mut out);
-        }
+        let out = child.stdout.take().map(|mut so| read_all(&mut so)).unwrap_or_default();
         let err = err_reader.join().unwrap_or_default();
         if let Some(w) = writer {
             let _ = w.join();

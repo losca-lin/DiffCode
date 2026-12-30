@@ -9,6 +9,9 @@ use crate::core::fuzzy::{self, Ranked};
 pub struct FileFilter {
     text: String,
     is_pattern: bool,
+    /// The list has the marked files alone (#221): they are picked out where it gets its files from, and shown as a search
+    /// shows what it found, whatever is folded.
+    only_marked: bool,
 }
 
 /// Words, as a test types them. What the app has typed goes through `new`, by the setting.
@@ -23,11 +26,19 @@ impl FileFilter {
     pub fn new(text: &str, is_pattern: bool) -> Self {
         // A space at either end may be part of a pattern.
         let text = if is_pattern && !text.trim().is_empty() { text } else { text.trim() };
-        FileFilter { text: text.to_string(), is_pattern }
+        FileFilter { text: text.to_string(), is_pattern, only_marked: false }
+    }
+
+    pub fn of_marked(self, only_marked: bool) -> Self {
+        FileFilter { only_marked, ..self }
+    }
+
+    pub fn only_marked(&self) -> bool {
+        self.only_marked
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
+        self.text.is_empty() && !self.only_marked
     }
 
     /// A regular expression that is none, as while it is typed: nothing matches it.
@@ -41,7 +52,7 @@ impl FileFilter {
 
     /// The filter made ready, for all the files of a list.
     pub fn finder(&self) -> Finder {
-        if self.is_empty() {
+        if self.text.is_empty() {
             Finder::Everything
         } else if self.is_pattern {
             self.expression().map_or(Finder::Nothing, Finder::Pattern)
@@ -101,7 +112,7 @@ impl App {
     }
 
     pub fn group_file_filter(&self) -> FileFilter {
-        FileFilter::new(&self.group_filter.text, self.settings.filters_by_pattern)
+        FileFilter::new(&self.group_filter.text, self.settings.filters_by_pattern).of_marked(self.group_shows_only_marked())
     }
 }
 

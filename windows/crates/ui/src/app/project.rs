@@ -283,6 +283,11 @@ pub struct Project {
     pub(super) apart_mixes: super::files_apart::ApartMixes,
     /// "Show Only Conflicts" was clicked (#195): `shows_only_conflicts` says whether there are any to show.
     pub only_conflicts: bool,
+    /// The paths of the files the user marked (#221), as the settings keep them.
+    pub marks: Versioned<HashSet<String>>,
+    /// "Show Only Flagged Files" was clicked: `shows_only_marked` says whether there are any to show.
+    pub only_marked: bool,
+    pub(super) marked_kept: super::file_marks::MarkedKept,
 
     // Commit.
     /// Ticks the user changed. Everything else follows the default: tracked changes ticked, unversioned files not.
@@ -509,6 +514,9 @@ impl Project {
             filters_by_pattern: false,
             apart_mixes: Default::default(),
             only_conflicts: false,
+            marks: Default::default(),
+            only_marked: false,
+            marked_kept: Default::default(),
             commit_overrides: HashMap::new(),
             uses_staging_area: false,
             tracks_last_change: false,
@@ -1019,6 +1027,10 @@ impl Project {
                             p.narrow();
                             // The next merge starts with the whole list.
                             p.only_conflicts = p.shows_only_conflicts();
+                            // And so does the next mark, once none of the changes has one.
+                            if p.comparison.is_none() {
+                                p.only_marked = p.shows_only_marked();
+                            }
                         }
                         p.error_message = None;
                     }
@@ -1747,7 +1759,7 @@ impl Project {
 
     /// What is typed over the changes, and over a comparison's files.
     pub fn file_filter(&self) -> FileFilter {
-        FileFilter::new(&self.filter.text, self.filters_by_pattern)
+        FileFilter::new(&self.filter.text, self.filters_by_pattern).of_marked(self.shows_only_marked())
     }
 
     pub fn tree_file_filter(&self) -> FileFilter {

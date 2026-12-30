@@ -86,6 +86,8 @@ pub struct ListingPart {
     /// The folder the rows start at, "" for the repository's top.
     pub from: String,
     pub only_conflicts: bool,
+    /// The marks, while the marked files alone are listed (#221).
+    pub marked: Option<u64>,
     /// The tests and the images are under headers of their own.
     pub files_apart: bool,
 }
@@ -116,7 +118,7 @@ impl App {
         let apart = p.apart_in(list);
         let (version, from) = match list {
             FileList::Changes => (p.listed_version(), p.listed_from()),
-            FileList::Compared => (p.compared_shown().version(), p.compared_from()),
+            FileList::Compared => (p.compared_listed().version(), p.compared_from()),
             FileList::Commit => (p.commit_files.version(), p.commit_files_from()),
         };
         let part = ListingPart {
@@ -127,6 +129,7 @@ impl App {
             collapsed: apart.collapsed,
             from: from.to_string(),
             only_conflicts: list == FileList::Changes && p.shows_only_conflicts(),
+            marked: (list != FileList::Commit && p.shows_only_marked()).then(|| p.marks.version()),
             files_apart: apart.is_on,
         };
         Some(self.key_of_one(part, p.filter_over(list)))
@@ -140,7 +143,7 @@ impl App {
         };
         match (self.project(id), list) {
             (Some(p), FileList::Changes) => make(&p.shown(), true),
-            (Some(p), FileList::Compared) => make(p.compared_shown(), true),
+            (Some(p), FileList::Compared) => make(&p.compared_shown(), true),
             (Some(p), FileList::Commit) => make(&p.commit_files, false),
             (None, _) => Listing::new(Vec::new(), Vec::new()),
         }
@@ -159,6 +162,7 @@ impl App {
             collapsed: g.folded.clone(),
             from: String::new(),
             only_conflicts: false,
+            marked: None,
             files_apart: self.settings.files_apart && details.is_mixed,
         };
         Some(self.key_of_one(part, FileFilter::default()))
@@ -181,6 +185,7 @@ impl App {
             collapsed: folders.folded().clone(),
             from: String::new(),
             only_conflicts: false,
+            marked: None,
             files_apart: false,
         };
         Some(self.key_of_one(part, folders.file_filter()))

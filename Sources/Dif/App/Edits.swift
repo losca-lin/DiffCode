@@ -703,8 +703,9 @@ extension AppStore {
             project.treeSelectedIDs = Set(ids)
             project.treeSelectedID = ids.last
             project.treeRevealToken += 1
-            // The tabs of what moved follow it (#120).
+            // The tabs of what moved follow it (#120), and the marks (#221).
             project.moveTabs(moved)
+            self.moveMarks(in: project, moved)
             if project.followsList, let path = project.browsedPath ?? shown, let now = moved(path) {
                 self.browse(now, in: project, line: nil)
             } else if !project.followsList, project.id == self.selectedProjectID {

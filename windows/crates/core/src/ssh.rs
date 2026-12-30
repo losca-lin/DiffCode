@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::lang::l;
 use crate::lf;
+use crate::util::read_all;
 
 /// A computer as the user names it: an alias from `~/.ssh/config`, `server`, `me@server`, `server:2222`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -623,9 +624,10 @@ fn ask(target: &Target, command: &str) -> Option<String> {
     let mut process = Command::new(program());
     process.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     crate::git::hide_console(&mut process);
-    let child = process.spawn().ok()?;
-    let output = child.wait_with_output().ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).to_string())
+    let mut child = process.spawn().ok()?;
+    let output = read_all(child.stdout.as_mut()?);
+    child.wait().ok()?;
+    Some(String::from_utf8_lossy(&output).to_string())
 }
 
 /// The most connections one computer gets: commands run side by side up to this many.
