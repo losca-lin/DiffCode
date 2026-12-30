@@ -288,7 +288,8 @@ final class PushTargetTests: XCTestCase {
         XCTAssertEqual(store.toast, L("Pulled · Pushed 1 commit to origin/main", "已拉取 · 已推送 1 个提交到 origin/main"))
         XCTAssertEqual(try subjects(origin, "main"), ["Mine", "Theirs", "Start"])
         XCTAssertEqual(try git(origin, "rev-parse", "main"), try git(project.url, "rev-parse", "HEAD"))
-        XCTAssertEqual(store.settings.pullsOtherwise, ["none"])
+        let isSet = await Git.configuredPull(into: "main", in: project.url) != nil
+        XCTAssertEqual(store.settings.pullsOtherwise, [isSet ? "merge" : "none"])
 
         try await part("Theirs 2", "Mine 2")
         store.push(in: project)
@@ -393,7 +394,11 @@ final class PushTargetTests: XCTestCase {
         defer { restore() }
         try await part("Theirs", "Mine")
         for fastForwardOnly in [false, true] {
-            if fastForwardOnly { try git(project.url, "config", "pull.ff", "only") }
+            if fastForwardOnly {
+                try git(project.url, "config", "pull.ff", "only")
+            } else if await Git.configuredPull(into: "main", in: project.url) != nil {
+                continue // The computer's own settings answer, as below.
+            }
             store.dialog = nil
             store.pull(in: project)
             try await wait("asked") { store.dialog != nil && project.activity == nil }
@@ -405,6 +410,15 @@ final class PushTargetTests: XCTestCase {
         try await wait("pulled") { store.toast != nil && project.activity == nil }
         XCTAssertEqual(store.toast, L("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"))
         XCTAssertEqual(try git(origin, "rev-parse", "main"), there)
+
+        // Where git's settings say how, a pull does it without a question.
+        try git(project.url, "config", "--unset", "pull.ff")
+        try git(project.url, "config", "pull.rebase", "false")
+        try await part("Theirs 2", "Mine 2")
+        store.pull(in: project)
+        try await wait("pulled again") { store.toast != nil && project.activity == nil }
+        XCTAssertEqual(store.toast, L("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"))
+        XCTAssertNil(store.dialog)
     }
 
     func testGitsSettingsSayWhichWayUntilOneIsPicked() async throws {
@@ -412,10 +426,8 @@ final class PushTargetTests: XCTestCase {
         defer { restore() }
         let settings = store.settings
         func read() async -> PullMode? { await Git.configuredPull(into: "main", in: project.url) }
-        var configured = await read()
-        XCTAssertNil(configured)
         try git(project.url, "config", "pull.rebase", "false")
-        configured = await read()
+        var configured = await read()
         XCTAssertEqual(configured, .merge)
         try git(project.url, "config", "branch.main.rebase", "merges")
         configured = await read()

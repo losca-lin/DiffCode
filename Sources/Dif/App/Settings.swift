@@ -53,8 +53,7 @@ final class Settings {
         case checkout
         /// Lists what the current branch changed since it forked from that one.
         case compare
-        /// Nothing at all: a double-click is easy to land by accident, and Checkout and Show changes are both in the
-        /// right-click menu.
+        /// Nothing at all: a double-click is easy to land by accident, and both actions are in the right-click menu.
         case doNothing
 
         var title: String {

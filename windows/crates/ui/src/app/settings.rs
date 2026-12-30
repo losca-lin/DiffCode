@@ -1648,6 +1648,11 @@ mod tests {
         want.open_folders.sort();
         assert_eq!(kept, want);
         assert_eq!(t.branch_folds["ssh://me@host/srv/app"], BranchFolds::default());
+        for choice in BranchDoubleClick::ALL {
+            s.branch_double_click = choice;
+            s.save();
+            assert_eq!(Settings::load(&file).branch_double_click, choice);
+        }
         std::fs::write(&file, "branchDoubleClick=twice\n").unwrap();
         assert_eq!(Settings::load(&file).branch_double_click, BranchDoubleClick::Checkout);
     }

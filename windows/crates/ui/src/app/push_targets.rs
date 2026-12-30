@@ -705,7 +705,9 @@ mod tests {
         assert_eq!(s.toast(), l("Pulled · Pushed 1 commit to origin/main", "已拉取 · 已推送 1 个提交到 origin/main"));
         assert_eq!(s.pushed(), ["Mine", "Theirs", "Start"]);
         assert_eq!(s.there("main"), git(&s.shop, &["rev-parse", "HEAD"]));
-        assert_eq!(Settings::load(&s.root.join("settings.ini")).pulls_otherwise, ["none"], "kept");
+        // Git for Windows says pull.rebase=false for the whole computer.
+        let kept = if remote::configured_pull("main", &s.shop).is_none() { "none" } else { "merge" };
+        assert_eq!(Settings::load(&s.root.join("settings.ini")).pulls_otherwise, [kept], "kept");
 
         s.part("Theirs 2", "Mine 2", "mine.txt", true);
         s.app.push_project(1);
@@ -818,6 +820,8 @@ mod tests {
         for forward_only in [false, true] {
             if forward_only {
                 git(&s.shop, &["config", "pull.ff", "only"]);
+            } else if remote::configured_pull("main", &s.shop).is_some() {
+                continue; // The computer's own settings answer, as below.
             }
             s.app.dialog = None;
             s.app.pull_project(1, PullMode::Configured, false);
@@ -830,6 +834,15 @@ mod tests {
         s.told("origin/main");
         assert_eq!(s.toast(), l("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"));
         assert_eq!(s.there("main"), there);
+
+        // Where git's settings say how, a pull does it without a question.
+        git(&s.shop, &["config", "--unset", "pull.ff"]);
+        git(&s.shop, &["config", "pull.rebase", "false"]);
+        s.part("Theirs 2", "Mine 2", "mine.txt", true);
+        s.app.pull_project(1, PullMode::Configured, false);
+        s.told("origin/main");
+        assert_eq!(s.toast(), l("Pulled 1 commit from origin/main", "已从 origin/main 拉取 1 个提交"));
+        assert!(s.app.dialog.is_none());
     }
 
     #[test]

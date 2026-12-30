@@ -43,6 +43,11 @@ final class BranchFoldsTests: GitFixture {
         let again = Settings(defaults: defaults)
         XCTAssertEqual(again.branchDoubleClick, .compare)
         XCTAssertEqual(again.branchFolds, settings.branchFolds, "an all-open list is kept, too")
+        for choice in Settings.BranchDoubleClick.allCases {
+            settings.branchDoubleClick = choice
+            settings.save()
+            XCTAssertEqual(Settings(defaults: defaults).branchDoubleClick, choice)
+        }
         defaults.set("twice", forKey: "branchDoubleClick")
         XCTAssertEqual(Settings(defaults: defaults).branchDoubleClick, .checkout, "a choice Settings does not offer")
     }

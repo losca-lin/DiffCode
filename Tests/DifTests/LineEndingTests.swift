@@ -179,16 +179,19 @@ final class LineEndingTests: XCTestCase {
         store.select(project)
         addTeardownBlock { @MainActor in project.stopWatching(); store.closeDown() }
         func settle(_ done: () -> Bool) async throws {
-            for _ in 0..<500 where !done() { try await Task.sleep(nanoseconds: 10_000_000) }
-            XCTAssertTrue(done(), "timed out")
+            for _ in 0..<2000 where !done() { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(done(), "timed out; the viewer has \(String(describing: store.viewer.request)), loading \(store.viewer.isLoading)")
         }
         func shown(_ path: String, commit: String? = nil, ignoreWhitespace: Bool = false) async throws -> String {
             let change = project.changes.first { $0.path == path }
             let request = commit.map { DiffRequest(root: project.url, path: path, oldPath: nil, kind: .modified, source: .commit(hash: $0, parent: first)) }
                 ?? project.request(for: change!, ignoreWhitespace: ignoreWhitespace)
-            store.viewer.open(request)
-            try await settle { store.viewer.request == request && !store.viewer.isLoading && store.viewer.document != nil }
-            let doc = store.viewer.document!, titles = doc.titles { store.countedOnScreen }
+            // Opened past the lists: a refresh, as the one the commit brings, finds nothing picked and empties the viewer.
+            try await settle {
+                if store.viewer.request != request { store.viewer.open(request) }
+                return !store.viewer.isLoading && store.viewer.document != nil
+            }
+            let doc = try XCTUnwrap(store.viewer.document), titles = doc.titles { store.countedOnScreen }
             return "+\(doc.additions) -\(doc.deletions) " + [titles.left, titles.right].map { title in
                 title.components(separatedBy: " · ").dropFirst().first ?? "-"
             }.joined(separator: " ")

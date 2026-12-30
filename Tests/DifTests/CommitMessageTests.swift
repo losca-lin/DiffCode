@@ -125,6 +125,7 @@ final class CommitMessageTests: XCTestCase {
         let message = String(repeating: "- **point** with `code`\n", count: 20_000)
         let start = Date()
         XCTAssertEqual(CommitMessage.render(message).count, 20_001)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        // A second or two; read over and over for every line it would take minutes. Rosetta on a busy computer needed 5.2 s.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20)
     }
 }

@@ -1322,8 +1322,8 @@ struct SettingsView: View {
                                  "在 Git 树里双击检出分支；已在别的 worktree 里检出的，切换到那个 worktree")
         case .compare: return L("Lists what the current branch changed since it forked from that one",
                                 "在 Git 树里双击列出当前分支自与它分叉以来的变更，检出在右键菜单里")
-        case .doNothing: return L("A double-click does nothing; Checkout and Show changes are in the right-click menu",
-                             "双击不做任何事；检出、查看变更都在右键菜单里")
+        case .doNothing: return L("A double-click does nothing; Check out and Show changes are in the right-click menu",
+                                  "双击不做任何事；检出、查看变更都在右键菜单里")
         }
     }
 
