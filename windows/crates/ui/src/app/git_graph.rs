@@ -1206,6 +1206,10 @@ impl App {
 
     pub fn graph_open(&mut self, r: GitRef) {
         let Some(id) = self.git_graph.project else { return };
+        // Nothing at all, for a hand that lands on a branch twice.
+        if self.settings.branch_double_click == BranchDoubleClick::Nothing {
+            return;
+        }
         let compare = self.settings.branch_double_click == BranchDoubleClick::Compare && r.kind != RefKind::Tag;
         if compare && !(r.kind == RefKind::Local && r.is_head) {
             self.compare_in(r.name.clone(), r.short_name.clone(), true, id);

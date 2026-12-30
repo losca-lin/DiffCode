@@ -53,11 +53,15 @@ final class Settings {
         case checkout
         /// Lists what the current branch changed since it forked from that one.
         case compare
+        /// Nothing at all: a double-click is easy to land by accident, and Checkout and Show changes are both in the
+        /// right-click menu.
+        case doNothing
 
         var title: String {
             switch self {
             case .checkout: return L("Check out", "检出")
             case .compare: return L("Show changes", "查看变更")
+            case .doNothing: return L("None", "无")
             }
         }
     }

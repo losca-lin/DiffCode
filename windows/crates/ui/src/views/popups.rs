@@ -1762,6 +1762,10 @@ pub fn branch_double_click_note(choice: BranchDoubleClick) -> String {
             "Lists what the current branch changed since it forked from that one",
             "在 Git 树里双击列出当前分支自与它分叉以来的变更，检出在右键菜单里",
         ),
+        BranchDoubleClick::Nothing => l(
+            "A double-click does nothing; Check out and Show changes are in the right-click menu",
+            "双击不做任何事；检出、查看变更都在右键菜单里",
+        ),
     }
 }
 

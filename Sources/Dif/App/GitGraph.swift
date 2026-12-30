@@ -732,7 +732,10 @@ final class GitGraphModel {
     }
 
     func open(_ ref: GitRef) {
-        let compare = (store?.settings ?? Settings.shared).branchDoubleClick == .compare
+        let choice = (store?.settings ?? Settings.shared).branchDoubleClick
+        // Nothing at all, for a hand that lands on a branch twice.
+        if choice == .doNothing { return }
+        let compare = choice == .compare
         if compare, ref.kind != .tag, !(ref.kind == .local && ref.isHead), let store {
             store.compare(with: ref.name, title: ref.shortName, forkPoint: true, in: projectID.flatMap { store.project($0) })
         } else {

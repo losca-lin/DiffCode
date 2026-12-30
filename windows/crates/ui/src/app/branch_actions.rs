@@ -1213,6 +1213,14 @@ mod tests {
         app.project_mut(1).unwrap().comparison = None;
         app.graph_open(branch_ref(&fix, "fix-errors"));
         assert!(app.project(1).unwrap().comparison.is_none());
+        // Set to none, a double-click does nothing at all: a hand that lands on a branch twice must not check it out.
+        app.settings.branch_double_click = crate::app::settings::BranchDoubleClick::Nothing;
+        let before = crate::core::history_edits::current_branch(&fix);
+        app.graph_open(branch_ref(&fix, "master"));
+        app.graph_open(branch_ref(&fix, "fix-errors"));
+        assert!(app.project(1).unwrap().comparison.is_none(), "nothing to compare");
+        assert_eq!(crate::core::history_edits::current_branch(&fix), before, "and nothing checked out");
+        assert_eq!(app.selected, Some(1));
     }
 
     /// A file that clashed can be taken whole from either side, also once it was added, until the merge is done; the side

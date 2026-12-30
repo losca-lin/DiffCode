@@ -271,15 +271,18 @@ impl ProjectOrder {
 pub enum BranchDoubleClick {
     Checkout,
     Compare,
+    /// Nothing at all: a double-click is easy to land by accident, and both of the others are in the right-click menu.
+    Nothing,
 }
 
 impl BranchDoubleClick {
-    pub const ALL: [BranchDoubleClick; 2] = [BranchDoubleClick::Checkout, BranchDoubleClick::Compare];
+    pub const ALL: [BranchDoubleClick; 3] = [BranchDoubleClick::Checkout, BranchDoubleClick::Compare, BranchDoubleClick::Nothing];
 
     pub fn title(self) -> String {
         match self {
             BranchDoubleClick::Checkout => l("Check out", "检出"),
             BranchDoubleClick::Compare => l("Show changes", "查看变更"),
+            BranchDoubleClick::Nothing => l("None", "无"),
         }
     }
 
@@ -287,6 +290,7 @@ impl BranchDoubleClick {
         match self {
             BranchDoubleClick::Checkout => "checkout",
             BranchDoubleClick::Compare => "compare",
+            BranchDoubleClick::Nothing => "none",
         }
     }
 

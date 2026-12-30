@@ -174,5 +174,13 @@ final class BranchFoldsTests: GitFixture {
         store.gitGraph.open(try XCTUnwrap(store.gitGraph.refs.first { $0.name == "refs/heads/fix-errors" }))
         XCTAssertNil(fix.comparison)
         XCTAssertEqual(store.toast, L("fix-errors is already checked out", "已经在 fix-errors 上"))
+        // Set to none, a double-click does nothing at all: a hand that lands on a branch twice must not check it out.
+        let head = try await output("symbolic-ref", "HEAD", in: fix.url)
+        store.settings.branchDoubleClick = .doNothing
+        store.gitGraph.open(try XCTUnwrap(store.gitGraph.refs.first { $0.name == "refs/remotes/origin/main" }))
+        store.gitGraph.open(try XCTUnwrap(store.gitGraph.refs.first { $0.name == "refs/heads/fix-errors" }))
+        XCTAssertNil(fix.comparison, "nothing to compare")
+        let headAfter = try await output("symbolic-ref", "HEAD", in: fix.url)
+        XCTAssertEqual(headAfter, head, "and nothing checked out")
     }
 }
