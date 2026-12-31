@@ -439,10 +439,18 @@ pub enum SettingsSection {
     Fonts,
     Viewer,
     Git,
+    Tools,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 5] = [SettingsSection::General, SettingsSection::Themes, SettingsSection::Fonts, SettingsSection::Viewer, SettingsSection::Git];
+    pub const ALL: [SettingsSection; 6] = [
+        SettingsSection::General,
+        SettingsSection::Themes,
+        SettingsSection::Fonts,
+        SettingsSection::Viewer,
+        SettingsSection::Git,
+        SettingsSection::Tools,
+    ];
 
     pub fn title(self) -> String {
         match self {
@@ -450,7 +458,8 @@ impl SettingsSection {
             SettingsSection::Themes => l("Themes", "主题"),
             SettingsSection::Fonts => l("Fonts", "字体"),
             SettingsSection::Viewer => l("Code View", "代码视图"),
-            SettingsSection::Git => l("Git & Tools", "Git 与工具"),
+            SettingsSection::Git => "Git".to_string(),
+            SettingsSection::Tools => l("Tools", "工具"),
         }
     }
 }

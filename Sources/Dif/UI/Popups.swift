@@ -1005,7 +1005,13 @@ struct SettingsView: View {
 
     /// The groups Settings is in, listed down its left side.
     enum Section: String, CaseIterable {
-        case general, themes, fonts, viewer, git
+        case general, themes, fonts, viewer, git, tools
+
+        /// Those with something on them (#227): in the sandbox DiffCode opens no editors, runs no AI and has no terminals.
+        @MainActor static var shown: [Section] {
+            let hasTools = AppEnvironment.canOpenEditors || AppEnvironment.canRunAI || AppEnvironment.hasTerminal || CommandLineTool.script != nil
+            return allCases.filter { $0 != .tools || hasTools }
+        }
 
         var title: String {
             switch self {
@@ -1013,7 +1019,8 @@ struct SettingsView: View {
             case .themes: L("Themes", "主题")
             case .fonts: L("Fonts", "字体")
             case .viewer: L("Code View", "代码视图")
-            case .git: L("Git & Tools", "Git 与工具")
+            case .git: "Git"
+            case .tools: L("Tools", "工具")
             }
         }
 
@@ -1024,6 +1031,7 @@ struct SettingsView: View {
             case .fonts: "textformat.size"
             case .viewer: "doc.text.magnifyingglass"
             case .git: "arrow.triangle.branch"
+            case .tools: "wrench.and.screwdriver"
             }
         }
     }
@@ -1047,7 +1055,7 @@ struct SettingsView: View {
             Rectangle().fill(Color.difHairline).frame(height: 1)
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Section.allCases, id: \.self) { item in
+                    ForEach(Section.shown, id: \.self) { item in
                         SettingsSectionRow(section: item, isSelected: item == section) {
                             visited.insert(item)
                             section = item
@@ -1106,6 +1114,7 @@ struct SettingsView: View {
         case .fonts: fontsPage
         case .viewer: viewerPage
         case .git: gitPage
+        case .tools: toolsPage
         }
     }
 
@@ -1436,6 +1445,13 @@ struct SettingsView: View {
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .padding(20)
+    }
+
+    private var toolsPage: some View {
+        let settings = store.settings
+        return VStack(alignment: .leading, spacing: 16) {
             if AppEnvironment.canOpenEditors {
                 row({ let keys = store.shortcutLabel("file.openInEditor"); return keys.isEmpty ? L("External editor", "外部编辑器") : L("External editor (\(keys))", "外部编辑器（\(keys)）") }()) { editorPicker(settings.editors) }
                 // What a double-click on a file of the file tree does (#104): shown here unless an app is chosen.

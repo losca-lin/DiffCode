@@ -147,6 +147,8 @@ pub trait Platform {
         let _ = folder;
         self.pick_folder(title)
     }
+    /// The folder picker for one or several folders at once (#227), opening in `folder`; none when cancelled.
+    fn pick_folders(&mut self, title: &str, folder: Option<&Path>) -> Vec<PathBuf>;
     /// The WSL distros set up for this user, the default one first (#112); none on systems without WSL.
     fn wsl_distros(&mut self) -> Vec<String> {
         Vec::new()
@@ -363,6 +365,9 @@ pub mod desk {
     pub struct Desk {
         pub running: Option<String>,
         pub notes: Vec<Note>,
+        /// What the folder picker answers, and where it opened.
+        pub folders: Vec<PathBuf>,
+        pub picked_in: Option<PathBuf>,
         /// How many times what they told was looked at.
         pub cleared: usize,
     }
@@ -380,6 +385,10 @@ pub mod desk {
         }
         fn pick_folder(&mut self, _: &str) -> Option<PathBuf> {
             None
+        }
+        fn pick_folders(&mut self, _: &str, folder: Option<&Path>) -> Vec<PathBuf> {
+            self.picked_in = folder.map(Path::to_path_buf);
+            self.folders.clone()
         }
         fn open_url(&mut self, _: &str) {}
         fn reveal(&mut self, _: &Path) {}

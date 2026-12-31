@@ -664,6 +664,9 @@ struct Run {
 struct Screen {
     rows: Vec<Row>,
     cursor: Option<(usize, usize, CursorShape, bool)>,
+    /// Where typing goes, column and row: the cursor's cell, also while the program hides the cursor (coding agents
+    /// draw one of their own); scrolled out of sight, the row nearest to it.
+    typing: (usize, usize),
     /// The character under the cursor, to draw over a block cursor.
     cursor_char: Option<(String, bool, bool)>,
     display_offset: usize,
@@ -698,6 +701,7 @@ fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usiz
             let wide = term.grid()[cursor_point].flags.contains(Flags::WIDE_CHAR);
             (cursor_point.column.0, cursor_row as usize, content.cursor.shape, wide)
         });
+    let typing = (cursor_point.column.0.min(columns.saturating_sub(1)), cursor_row.clamp(0, lines.saturating_sub(1) as i32) as usize);
     let mut cursor_char = None;
     let selection = content.selection;
     for cell in content.display_iter {
@@ -798,7 +802,7 @@ fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usiz
             r.texts.push(Run { column: col, text, bold, italic, colors: vec![ColorRun { range: 0..len, color }], single: !ascii });
         }
     }
-    Screen { rows, cursor, cursor_char, display_offset, history: term.grid().history_size(), mode: *term.mode(), text }
+    Screen { rows, cursor, typing, cursor_char, display_offset, history: term.grid().history_size(), mode: *term.mode(), text }
 }
 
 fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect, id: SessionId, focused: bool) {
@@ -905,6 +909,13 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         }
     }
 
+    // The input method is told where typing goes whether or not the program shows its cursor: with no place given it
+    // is switched off, and nothing could be composed in a program that hides it.
+    let typing = Rect::new(x_of(screen.typing.0), y_of(screen.typing.1), cell.w, cell.h);
+    if focused {
+        ui.st.ime_area = Some(typing);
+    }
+
     // The cursor: solid where typing goes, hollow when the keyboard is elsewhere.
     let active = focused && app.window_active;
     let preedit = s.preedit.clone();
@@ -912,9 +923,6 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         let w = if wide { cell.w * 2.0 } else { cell.w };
         let c = Rect::new(x_of(col), y_of(row), w, cell.h);
         let color = Color::hex(palette.cursor);
-        if focused {
-            ui.st.ime_area = Some(c);
-        }
         if !active {
             ui.painter.stroke_rect(c.inset(0.5), 1.0, color);
         } else if preedit.is_empty() {
@@ -932,15 +940,16 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
                 }
             }
         }
-        // An input method's composition, over the line at the cursor.
-        if !preedit.is_empty() && focused {
-            let layout = ui.text_layout(&preedit, TextStyle::new(font));
-            let size = layout.size();
-            let p = Rect::new(c.x, c.y, size.w.max(cell.w), cell.h);
-            ui.fill(p, Color::hex(palette.background));
-            ui.painter.text(layout.as_ref(), Point::new(p.x, p.y + ((cell.h - size.h) / 2.0).round()), foreground);
-            ui.fill(Rect::new(p.x, p.bottom() - 1.0, p.w, 1.0), foreground);
-        }
+    }
+    // An input method's composition, over the line at the cursor; what would run past the right edge starts further left.
+    if !preedit.is_empty() && focused {
+        let layout = ui.text_layout(&preedit, TextStyle::new(font));
+        let size = layout.size();
+        let w = size.w.max(cell.w);
+        let p = Rect::new(typing.x.min(inner.right() - w).max(inner.x), typing.y, w, cell.h);
+        ui.fill(p, Color::hex(palette.background));
+        ui.painter.text(layout.as_ref(), Point::new(p.x, p.y + ((cell.h - size.h) / 2.0).round()), foreground);
+        ui.fill(Rect::new(p.x, p.bottom() - 1.0, p.w, 1.0), foreground);
     }
     ui.painter.pop_clip();
 
@@ -1169,9 +1178,101 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
             ui.consume();
         }
         Event::Preedit { text, .. } => {
+            // Typing goes to the cursor's line, which shows again as it does for any key.
+            if !text.is_empty() && screen.display_offset != 0 {
+                s.term.lock().scroll_display(Scroll::Bottom);
+            }
             s.preedit = text;
             ui.consume();
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BODY: Rect = Rect { x: 100.0, y: 50.0, w: 600.0, h: 300.0 };
+
+    /// One terminal with the keyboard, drawn alone. Its program is this test.
+    struct Pane {
+        app: App,
+        id: SessionId,
+        state: crate::ui::UiState,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Pane {
+        fn new() -> Pane {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::new(crate::app::settings::Settings::load(&dir.path().join("settings.ini")));
+            app.projects = vec![crate::app::project::Project::new(1, dir.path().to_path_buf())];
+            app.selected = Some(1);
+            app.open_terminal_with(1, None, false);
+            let id = app.shown_terminal().unwrap();
+            app.terminals.session_mut(id).unwrap().is_started = true;
+            let mut state = crate::ui::UiState::default();
+            state.focus = Some(ids::terminal(id));
+            Pane { app, id, state, _dir: dir }
+        }
+
+        fn session(&self) -> &crate::terminal::Session {
+            self.app.terminals.session(self.id).unwrap()
+        }
+
+        /// One frame with `event`; where the input method is told that typing goes.
+        fn frame(&mut self, event: Option<Event>) -> Option<Rect> {
+            let theme = crate::theme::Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+            let mut painter = crate::markdown::export::NoPainter;
+            let backend = crate::markdown::layout::tests::FakeBackend;
+            let mut ui = Ui::begin(&mut self.state, &mut painter, &backend, &theme, event, crate::geom::Size::new(800.0, 400.0));
+            pane_body(&mut self.app, &mut ui, &mut crate::platform::desk::Desk::default(), BODY, self.id, true);
+            ui.finish();
+            self.state.ime_area
+        }
+
+        fn row(&mut self) -> f32 {
+            let area = self.frame(None).unwrap();
+            ((area.y - BODY.y) / area.h).floor()
+        }
+    }
+
+    /// Coding agents hide the cursor and draw one of their own: Chinese can be typed there all the same (PR #226).
+    #[test]
+    fn an_input_method_works_where_a_program_hides_the_cursor() {
+        let mut pane = Pane::new();
+        pane.frame(None);
+        pane.session().feed(b"first\r\n> ");
+        let shown = pane.frame(None).expect("a place for what is composed");
+        pane.session().feed(b"\x1b[?25l");
+        assert_eq!(pane.frame(None), Some(shown), "the same place with the cursor hidden");
+        pane.session().feed(b"ab");
+        let further = pane.frame(None).unwrap();
+        assert_eq!((further.x, further.y), (shown.x + 2.0 * shown.w, shown.y));
+        // What is composed is kept until it is typed or dropped.
+        pane.frame(Some(Event::Preedit { text: "ni".into(), caret: Some(2) }));
+        assert_eq!(pane.session().preedit, "ni");
+        pane.frame(Some(Event::Preedit { text: String::new(), caret: None }));
+        assert_eq!(pane.session().preedit, "");
+    }
+
+    /// Scrolled up, the input method stays on, and composing goes back to the cursor's line.
+    #[test]
+    fn composing_goes_back_to_the_cursors_line() {
+        let mut pane = Pane::new();
+        pane.frame(None);
+        let lines = pane.session().grid.1;
+        let text: String = (0..lines * 3).map(|n| format!("line {n}\r\n")).collect();
+        pane.session().feed(text.as_bytes());
+        let offset = |pane: &Pane| pane.session().term.lock().grid().display_offset();
+        assert_eq!(pane.row(), lines as f32 - 1.0);
+        pane.session().scroll(lines as i32);
+        assert_eq!(offset(&pane), lines);
+        assert_eq!(pane.row(), lines as f32 - 1.0, "the row nearest to the cursor's");
+        pane.frame(Some(Event::Preedit { text: String::new(), caret: None }));
+        assert_eq!(offset(&pane), lines, "nothing is composed");
+        pane.frame(Some(Event::Preedit { text: "n".into(), caret: Some(1) }));
+        assert_eq!(offset(&pane), 0);
     }
 }

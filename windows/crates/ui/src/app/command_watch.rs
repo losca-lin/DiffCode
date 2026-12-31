@@ -220,7 +220,7 @@ impl App {
         }
     }
 
-    /// The switch in Settings › Git & Tools.
+    /// The switch in Settings › Tools.
     pub fn set_notify_command_end(&mut self, on: bool) {
         if self.settings.notify_command_end != on {
             self.settings.notify_command_end = on;

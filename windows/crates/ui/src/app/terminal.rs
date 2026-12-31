@@ -847,7 +847,7 @@ impl App {
         self.focus_terminal_session(id);
     }
 
-    /// Settings › Git & Tools › Terminal shell (#92): the command new terminals run; None or nothing typed for the usual
+    /// Settings › Tools › Terminal shell (#92): the command new terminals run; None or nothing typed for the usual
     /// shell. Terminals already open keep the shell they have.
     pub fn set_terminal_shell(&mut self, command: Option<String>) {
         let line = command.map(|c| c.trim().to_string()).unwrap_or_default();

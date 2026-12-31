@@ -973,6 +973,15 @@ impl LinuxPlatform {
     }
 }
 
+/// The folder picked. The location entry completes a typed repository path to its ".git" folder; the project is the
+/// work tree around it.
+fn work_tree(picked: PathBuf) -> PathBuf {
+    match picked.parent() {
+        Some(parent) if picked.file_name().is_some_and(|n| n == ".git") => parent.to_path_buf(),
+        _ => picked,
+    }
+}
+
 /// Files of `kind` and, with `any`, every file.
 fn add_file_filters(dialog: &gtk::FileChooserDialog, kind: &FileKind, any: bool) {
     // No extension (programs, #104): any file.
@@ -1009,16 +1018,18 @@ impl Platform for LinuxPlatform {
             None
         };
         dialog.close();
-        // The location entry completes a typed repository path to its ".git" folder;
-        // the project is the work tree around it.
-        path.map(|p| {
-            let parent = p.parent().map(Path::to_path_buf);
-            if p.file_name().is_some_and(|n| n == ".git") {
-                parent.unwrap_or(p)
-            } else {
-                p
-            }
-        })
+        path.map(work_tree)
+    }
+
+    fn pick_folders(&mut self, title: &str, folder: Option<&Path>) -> Vec<PathBuf> {
+        let dialog = self.file_dialog(title, gtk::FileChooserAction::SelectFolder, &diffcode_core::lang::l("Select", "选择"));
+        dialog.set_select_multiple(true);
+        if let Some(folder) = folder {
+            dialog.set_current_folder(folder);
+        }
+        let folders = if dialog.run() == gtk::ResponseType::Accept { dialog.filenames() } else { Vec::new() };
+        dialog.close();
+        folders.into_iter().map(work_tree).collect()
     }
 
     fn pick_file(&mut self, title: &str, folder: Option<&Path>, kind: &FileKind) -> Option<PathBuf> {

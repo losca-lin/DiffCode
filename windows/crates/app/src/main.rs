@@ -725,6 +725,10 @@ fn render_app(args: &[String], out: &str, dark: bool) {
         fn pick_folder(&mut self, _: &str) -> Option<PathBuf> {
             None
         }
+        fn pick_folders(&mut self, title: &str, folder: Option<&Path>) -> Vec<PathBuf> {
+            eprintln!("pick folders: {title} (in {folder:?})");
+            Vec::new()
+        }
         fn pick_file(&mut self, title: &str, folder: Option<&Path>, kind: &diffcode_ui::platform::FileKind) -> Option<PathBuf> {
             eprintln!("pick file: {title} ({} {}, in {folder:?})", kind.name, kind.patterns().join(" "));
             self.2.clone()

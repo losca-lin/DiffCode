@@ -314,6 +314,8 @@ impl MenuItem {
 /// What the app needs the window or the system for, done at the end of the frame.
 pub enum PlatformRequest {
     PickFolder { title: String, then: Box<dyn FnOnce(&mut App, PathBuf)> },
+    /// One or several folders at once (#227), the picker opening in `folder`.
+    PickFolders { title: String, folder: Option<PathBuf>, then: Box<dyn FnOnce(&mut App, Vec<PathBuf>)> },
     /// The folder picker, opening in a folder (#112).
     PickFolderIn { title: String, folder: PathBuf, then: Box<dyn FnOnce(&mut App, PathBuf)> },
     /// A file of one kind; the picker opens in `folder`.
@@ -1114,19 +1116,20 @@ impl App {
     // MARK: Projects
 
     pub fn present_add_project(&mut self) {
-        self.requests.push(PlatformRequest::PickFolder {
-            title: l("Choose a Git repository, or a folder containing several", "选择 Git 仓库，或包含多个仓库的文件夹"),
-            then: Box::new(|app, path| app.add_projects(vec![path])),
+        self.requests.push(PlatformRequest::PickFolders {
+            title: l("Choose Git repositories, or a folder containing several", "选择 Git 仓库（可多选），或包含多个仓库的文件夹"),
+            folder: None,
+            then: Box::new(|app, folders| app.add_projects(folders)),
         });
     }
 
     /// The same, with the picker opening on the distro's files (#112): without Git for Windows, the repositories
     /// inside WSL are the ones that work.
     pub fn present_add_wsl_project(&mut self, distro: &str) {
-        self.requests.push(PlatformRequest::PickFolderIn {
-            title: l("Choose a Git repository in WSL, or a folder containing several", "选择 WSL 里的 Git 仓库，或包含多个仓库的文件夹"),
-            folder: PathBuf::from(format!(r"\\wsl.localhost\{distro}")),
-            then: Box::new(|app, path| app.add_projects(vec![path])),
+        self.requests.push(PlatformRequest::PickFolders {
+            title: l("Choose Git repositories in WSL, or a folder containing several", "选择 WSL 里的 Git 仓库（可多选），或包含多个仓库的文件夹"),
+            folder: Some(PathBuf::from(format!(r"\\wsl.localhost\{distro}"))),
+            then: Box::new(|app, folders| app.add_projects(folders)),
         });
     }
 
@@ -3672,6 +3675,12 @@ impl Program for App {
                         then(self, path);
                     }
                 }
+                PlatformRequest::PickFolders { title, folder, then } => {
+                    let folders = platform.pick_folders(&title, folder.as_deref());
+                    if !folders.is_empty() {
+                        then(self, folders);
+                    }
+                }
                 PlatformRequest::PickFolderIn { title, folder, then } => {
                     if let Some(path) = platform.pick_folder_in(&title, &folder) {
                         then(self, path);
@@ -4138,6 +4147,33 @@ mod tests {
         app.requests.clear();
         assert_eq!(ctrl_w(&mut app), None);
         assert!(app.requests.is_empty(), "the window stays");
+    }
+
+    /// The folder picker takes several repositories at once (#227), also when it opens on a WSL distro's files.
+    #[test]
+    fn several_folders_are_added_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders: Vec<PathBuf> = ["shop", "blog"].iter().map(|name| dir.path().join(name)).collect();
+        for folder in &folders {
+            std::fs::create_dir_all(folder).unwrap();
+            assert!(crate::core::git::run(folder, ["init", "-q"]).is_ok());
+        }
+        let mut app = App::new(settings::Settings::load(&dir.path().join("settings.ini")));
+        app.present_add_wsl_project("Ubuntu");
+        assert!(matches!(&app.requests[0], PlatformRequest::PickFolders { folder: Some(f), .. } if f.to_string_lossy().ends_with("Ubuntu")));
+        app.requests.clear();
+        app.present_add_project();
+        let Some(PlatformRequest::PickFolders { folder: None, then, .. }) = app.requests.pop() else { panic!("one folder at most") };
+        then(&mut app, folders.clone());
+        for _ in crate::patience() {
+            app.tick();
+            app.drain_events();
+            if app.projects.len() == 2 {
+                break;
+            }
+        }
+        let names: Vec<String> = app.projects.iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
     }
 
     /// Several rows picked in the file tree (#124): what a menu acts on, the paths copied, and moving them and taking

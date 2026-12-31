@@ -1916,20 +1916,28 @@ struct WinPlatform {
 }
 
 impl WinPlatform {
-    /// The folder picker, opening in `folder` when there is one (a WSL distro's share, #112).
-    fn pick_folder_from(&mut self, title: &str, folder: Option<&Path>) -> Option<PathBuf> {
+    /// The folder picker, for one or `several` (#227), opening in `folder` when there is one (a WSL distro's share, #112).
+    fn pick_folders_from(&mut self, title: &str, folder: Option<&Path>, several: bool) -> Option<Vec<PathBuf>> {
         unsafe {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
-            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            let several = if several { FOS_ALLOWMULTISELECT } else { Default::default() };
+            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | several).ok()?;
             let _ = dialog.SetTitle(&HSTRING::from(title));
             if let Some(item) = folder.and_then(|f| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(f), None).ok()) {
                 let _ = dialog.SetFolder(&item);
             }
             dialog.Show(Some(self.hwnd)).ok()?;
-            item_path(&dialog.GetResult().ok()?)
+            picked_paths(&dialog)
         }
     }
+}
+
+/// What was picked in a dialog that may give several.
+unsafe fn picked_paths(dialog: &IFileOpenDialog) -> Option<Vec<PathBuf>> {
+    let items = dialog.GetResults().ok()?;
+    let count = items.GetCount().ok()?;
+    Some((0..count).filter_map(|i| item_path(&items.GetItemAt(i).ok()?)).collect())
 }
 
 /// The WSL distros registered for this user (`HKCU\…\Lxss`, one key each with its `DistributionName`), the default
@@ -1998,11 +2006,15 @@ impl Platform for WinPlatform {
     }
 
     fn pick_folder(&mut self, title: &str) -> Option<PathBuf> {
-        self.pick_folder_from(title, None)
+        self.pick_folders_from(title, None, false)?.pop()
+    }
+
+    fn pick_folders(&mut self, title: &str, folder: Option<&Path>) -> Vec<PathBuf> {
+        self.pick_folders_from(title, folder, true).unwrap_or_default()
     }
 
     fn pick_folder_in(&mut self, title: &str, folder: &Path) -> Option<PathBuf> {
-        self.pick_folder_from(title, Some(folder))
+        self.pick_folders_from(title, Some(folder), false)?.pop()
     }
 
     fn wsl_distros(&mut self) -> Vec<String> {
@@ -2032,9 +2044,7 @@ impl Platform for WinPlatform {
             let _ = dialog.SetTitle(&HSTRING::from(title));
             start_in(&dialog, folder);
             dialog.Show(Some(self.hwnd)).ok()?;
-            let items = dialog.GetResults().ok()?;
-            let count = items.GetCount().ok()?;
-            Some((0..count).filter_map(|i| item_path(&items.GetItemAt(i).ok()?)).collect())
+            picked_paths(&dialog)
         };
         pick().unwrap_or_default()
     }

@@ -1442,6 +1442,7 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
             SettingsSection::Fonts => Icon::TextCaseTitle,
             SettingsSection::Viewer => Icon::DocumentText,
             SettingsSection::Git => Icon::Branch,
+            SettingsSection::Tools => Icon::Wrench,
         };
         ui.icon(glyph, Rect::new(r.x + t.s(9.0), r.center().y - icon / 2.0, icon, icon), if selected { t.accent } else { t.text2 });
         let font = t.font_w(13.0, if selected { Weight::Semibold } else { Weight::Regular });
@@ -1829,6 +1830,8 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
                 ui.label_with(line, &note, t.font(11.5), t.text3, Align::Right, Overflow::Ellipsis);
                 y += t.s(28.0);
 
+            }
+            SettingsSection::Tools => {
                 let editor_keys = app.shortcut_label("file.openInEditor");
                 let r = row(ui, &mut y, &if editor_keys.is_empty() { l("External editor", "外部编辑器") } else { lf!("External editor ({editor_keys})", "外部编辑器（{editor_keys}）") });
                 let title = app.settings.editors.first().map_or_else(|| l("Not set", "未设置"), |e| e.name.clone());
@@ -1940,7 +1943,6 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
     });
 }
 
-/// How tall a group of Settings is: its rows, the lines under some of them, and the margins.
 /// What a double-click on a branch does (#131), under its setting.
 pub fn branch_double_click_note(choice: BranchDoubleClick) -> String {
     match choice {
@@ -1979,21 +1981,23 @@ pub fn author_avatars_note(choice: AuthorAvatars) -> String {
     }
 }
 
+/// How tall a group of Settings is: its rows, the lines under some of them, and the margins.
 fn settings_height(app: &App, ui: &Ui, section: SettingsSection, restart: bool, updates: bool) -> f32 {
     let t = ui.theme;
     let (rows, notes, extra) = match section {
-        // Restart Now under the language, the note under how deep added folders are searched (D#101), and the
-        // version with Check Now under the updates.
-        SettingsSection::General => (6 + usize::from(updates), 1, if restart { 32.0 } else { 0.0 } + if updates { 32.0 } else { 0.0 }),
+        // Restart Now under the language, the notes under the order by last change (#142) and how deep added folders are
+        // searched (D#101), and the version with Check Now under the updates.
+        SettingsSection::General => (7 + usize::from(updates), 1 + usize::from(app.settings.project_order == ProjectOrder::Recent), if restart { 32.0 } else { 0.0 } + if updates { 32.0 } else { 0.0 }),
         SettingsSection::Themes => return t.s(super::themes::HEIGHT + 40.0),
         SettingsSection::Fonts => (if app.has_terminal() { 7 } else { 4 }, 0, 0.0),
         // The web pictures' line.
         SettingsSection::Viewer => (6, 1, 0.0),
         // The staging area's, Commit and Push's (#62), the automatic fetch's (#51), the author pictures' (#82), the
-        // branch double-click's (#131), the proxy's (#66), the AI's (#35), the message format's (#123) and, with a
-        // terminal, its shell's (#92) and the notifications' (#134); the rows of the untracked files (#222)
-        // and of the file tree's double-click (#104) have none.
-        SettingsSection::Git => (11 + if app.has_terminal() { 2 } else { 0 }, 8 + if app.has_terminal() { 2 } else { 0 }, 0.0),
+        // branch double-click's (#131) and the proxy's (#66); the row of the untracked files (#222) has none.
+        SettingsSection::Git => (7, 6, 0.0),
+        // The AI's (#35), the message format's (#123) and, with a terminal, its shell's (#92) and the notifications'
+        // (#134); the rows of the editors and of the file tree's double-click (#104) have none.
+        SettingsSection::Tools => (4 + if app.has_terminal() { 2 } else { 0 }, 2 + if app.has_terminal() { 2 } else { 0 }, 0.0),
     };
     let rows = rows as f32;
     t.s(20.0) * 2.0 + rows * t.s(28.0) + (rows - 1.0) * t.s(16.0) + notes as f32 * t.s(28.0) + t.s(extra)
@@ -2312,5 +2316,26 @@ mod tests {
         assert!(shown.app.outline.shown.is_empty());
         shown.frame(Some(Event::Key { key: Key::Backspace, mods: Modifiers::NONE, repeat: false }));
         assert_eq!(shown.app.outline.shown, [2]);
+    }
+
+    /// Every page of Settings is as tall as was worked out for it (`settings` checks it), and none is much taller than the
+    /// others, which would leave them half empty (#227).
+    #[test]
+    fn the_pages_of_settings_are_about_as_tall_as_each_other() {
+        let mut shown = Shown::new(Popup::Settings);
+        for order in ProjectOrder::ALL {
+            shown.app.settings.project_order = order;
+            for section in SettingsSection::ALL {
+                shown.app.settings_section = section;
+                shown.frame(None);
+            }
+        }
+        let theme = crate::theme::Theme::new(crate::theme_file::builtin("default").unwrap(), false, 13.0, 13.0);
+        let mut painter = crate::markdown::export::NoPainter;
+        let ui = Ui::begin(&mut shown.state, &mut painter, &crate::markdown::layout::tests::FakeBackend, &theme, None, Size::new(1000.0, 700.0));
+        let heights = SettingsSection::ALL.map(|s| settings_height(&shown.app, &ui, s, false, true));
+        let tallest = heights.iter().copied().fold(0.0, f32::max);
+        assert!(tallest <= theme.s(520.0), "{heights:?}");
+        assert!(heights.iter().all(|h| *h > tallest * 0.6), "{heights:?}");
     }
 }

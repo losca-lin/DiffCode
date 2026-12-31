@@ -601,7 +601,7 @@ final class AppStore {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = L("Add", "添加")
-        panel.message = L("Choose Git repositories, or a folder containing several.", "选择 Git 仓库，或包含多个仓库的文件夹。")
+        panel.message = L("Choose Git repositories, or a folder containing several.", "选择 Git 仓库（可多选），或包含多个仓库的文件夹。")
         guard let window else {
             if panel.runModal() == .OK { addProjects(panel.urls) }
             return

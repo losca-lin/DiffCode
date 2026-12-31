@@ -103,7 +103,7 @@ pub enum ShellKind {
     Posix,
 }
 
-/// Settings › Git & Tools › Terminal shell (#92): the command a new terminal in a folder of this computer runs; None for
+/// Settings › Tools › Terminal shell (#92): the command a new terminal in a folder of this computer runs; None for
 /// the usual shell.
 static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
