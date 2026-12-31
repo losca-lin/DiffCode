@@ -98,6 +98,19 @@ mod tests {
         assert!(!same_folder("", ""));
     }
 
+    /// Unpacked from the zip there is no installation to update, and the dialog used to fall back to Download — the
+    /// release page, the setup fetched and run by hand, every version. The options now say where it goes instead.
+    #[test]
+    fn a_copy_in_no_installation_installs_where_it_stands() {
+        let args = portable_arguments("C:\\Users\\Ann\\Downloads\\DiffCode", Path::new("C:\\Temp\\setup.log"));
+        assert!(args.contains(&"/DIR=C:\\Users\\Ann\\Downloads\\DiffCode".to_string()), "{args:?}");
+        for wanted in ["/SILENT", "/SP-", "/NORESTART", "/CURRENTUSER", "/RELAUNCH=1"] {
+            assert!(args.iter().any(|a| a == wanted), "{wanted} in {args:?}");
+        }
+        // Where that copy is, not where some installation would be: the folder is the only one it knows.
+        assert!(!args.iter().any(|a| a == "/ALLUSERS"));
+    }
+
     #[test]
     fn the_installer_runs_quietly_for_the_same_installation_and_opens_diffcode_again() {
         let args = setup_arguments(true, Path::new("C:\\Temp\\setup.log"));
