@@ -415,6 +415,10 @@ pub struct Session {
     pub script: Option<String>,
     /// That script is over: what ran it gave the terminal a title that says so.
     script_is_over: bool,
+    /// It was opened to run something: a script, or what `DiffCode terminal` was given (#226).
+    pub is_given: bool,
+    /// The tab goes with what it was opened to run, however that ended (#226).
+    pub closes_at_end: bool,
     /// Something was typed since then.
     used_since: Cell<bool>,
     /// Ctrl+C was typed.
@@ -477,6 +481,8 @@ impl Session {
             then_once_over: false,
             script: None,
             script_is_over: false,
+            is_given: false,
+            closes_at_end: false,
             used_since: Cell::new(false),
             interrupted: Cell::new(false),
             watch: Default::default(),
@@ -563,12 +569,17 @@ impl Session {
     /// The program gave the terminal a title.
     pub fn set_title(&mut self, title: String) {
         // Windows puts words of its own around it ("Administrator:", the program the command prompt runs next).
-        if self.script.is_some() && title.contains(crate::core::script::OVER_TITLE) {
+        if self.is_given && title.contains(crate::core::script::OVER_TITLE) {
             self.script_is_over = true;
             self.title.clear();
         } else {
             self.title = title;
         }
+    }
+
+    /// What it was opened to run is not over yet.
+    pub fn is_given_running(&self) -> bool {
+        self.is_given && self.is_started && !self.has_ended && !self.script_is_over
     }
 
     /// Whether the program running, `name`, is only the shell that came after the script.
@@ -695,7 +706,7 @@ impl Session {
         }
         self.has_ended = true;
         self.notifier = None;
-        if !success && self.started_at.elapsed().as_secs_f32() < 1.5 {
+        if !success && !self.closes_at_end && self.started_at.elapsed().as_secs_f32() < 1.5 {
             let program = self.shell.program.clone();
             let text = lf!("{program} ended as soon as it started.", "{program} 一启动就退出了。");
             self.feed(format!("\r\n{text}\r\n").as_bytes());
@@ -1157,6 +1168,18 @@ mod tests {
         let shell = Shell::for_directory(Path::new("ssh://me@pc/D:/my app"));
         assert_eq!((shell.kind, shell.name().as_str()), (ShellKind::Posix, "me@pc"));
         assert!(shell.args.last().unwrap().contains("& cd /d \"D:\\my app\" & "), "{:?}", shell.args);
+    }
+
+    #[test]
+    fn a_shell_that_fails_at_once_stays_to_say_so_but_not_a_command_with_close() {
+        let ends = |closes, success| {
+            let mut session = Session::new(1, None, std::env::temp_dir(), mpsc::channel().0, None);
+            session.closes_at_end = closes;
+            session.exited(success)
+        };
+        assert!(!ends(false, false) && ends(false, true));
+        // `--close` (#226): on Windows the shell ends with what the command ended with.
+        assert!(ends(true, false) && ends(true, true));
     }
 
     #[test]
