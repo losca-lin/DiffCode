@@ -1025,12 +1025,17 @@ extension Git {
     static let logFields = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s"
     static let logFormat = logFields + "%x1e"
 
+    /// What the Log and the graph list for all branches: what is on a branch, here or on a remote, or under a tag. Other
+    /// refs are left out (#230): checkpoints that tools keep, stashes, git's notes. `--all` then stands for the HEADs alone,
+    /// this work tree's and the others': agents commit on a detached one.
+    static let allBranchesScope = ["--branches", "--remotes", "--tags", "--exclude=refs/*", "--all"]
+
     /// - Parameter ref: a full ref name (`refs/heads/x`) whose history to list instead of HEAD's. Ignored with `allBranches`.
     static func log(in dir: URL, skip: Int, limit: Int, query: String, allBranches: Bool, ref: String? = nil) async throws -> [Commit] {
-        try await log(in: dir, skip: skip, limit: limit, query: query, scope: allBranches ? ["--all"] : (ref.map { [$0] } ?? []))
+        try await log(in: dir, skip: skip, limit: limit, query: query, scope: allBranches ? allBranchesScope : (ref.map { [$0] } ?? []))
     }
 
-    /// - Parameter scope: what to list: nothing for HEAD, `--all`, a full ref name, or a range such as
+    /// - Parameter scope: what to list: nothing for HEAD, `allBranchesScope`, a full ref name, or a range such as
     ///   `["HEAD", "^refs/heads/main"]`. None of these can be read as another option.
     /// - Parameter author: lists only their commits (#58).
     static func log(in dir: URL, skip: Int, limit: Int, query: String, scope: [String] = [], author: LogAuthor? = nil) async throws -> [Commit] {

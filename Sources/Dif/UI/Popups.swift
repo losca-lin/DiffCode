@@ -88,6 +88,7 @@ struct QuickOpenView: View {
                    !store.hasNoProjects {
                     HStack(spacing: 2) {
                         ScopeTab(title: L("All", "全部"), isSelected: model.scope == .all) { model.setScope(.all) }
+                        ScopeTab(title: L("Projects", "项目"), isSelected: model.scope == .projects) { model.setScope(.projects) }
                         ScopeTab(title: L("Files", "文件"), isSelected: model.scope == .files) { model.setScope(.files) }
                         ScopeTab(title: L("Actions", "操作"), isSelected: model.scope == .actions) { model.setScope(.actions) }
                     }
@@ -110,6 +111,10 @@ struct QuickOpenView: View {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                                    if model.scope == .all,
+                                       index == 0 || resultGroup(model.items[index - 1]) != resultGroup(item) {
+                                        QuickOpenSectionHeader(title: resultGroup(item).title)
+                                    }
                                     // Known by its item alone: with its place in the list as another identity (`.id(index)`),
                                     // macOS 27 kept showing the row that was there before the query changed.
                                     QuickOpenRow(item: item, isSelected: index == model.selected)
@@ -168,9 +173,11 @@ struct QuickOpenView: View {
                     } else {
                         Hint(keys: "⇥", text: L("Switch tab", "切换标签"))
                         Spacer()
-                        Text(L("Tip: add :42 to jump to a line", "提示：末尾加 :42 可直接跳到该行"))
-                            .font(.ui(size: 11))
-                            .foregroundStyle(Color.difText3)
+                        if model.scope != .projects {
+                            Text(L("Tip: add :42 to jump to a line", "提示：末尾加 :42 可直接跳到该行"))
+                                .font(.ui(size: 11))
+                                .foregroundStyle(Color.difText3)
+                        }
                     }
                 }
             }
@@ -180,9 +187,30 @@ struct QuickOpenView: View {
         .onChange(of: model.query) { _, _ in model.update() }
     }
 
+    private enum ResultGroup: Equatable {
+        case projects, files, actions
+
+        var title: String {
+            switch self {
+            case .projects: return L("Projects", "项目")
+            case .files: return L("Files", "文件")
+            case .actions: return L("Actions", "操作")
+            }
+        }
+    }
+
+    private func resultGroup(_ item: QuickOpenModel.Item) -> ResultGroup {
+        switch item {
+        case .project: return .projects
+        case .file, .place: return .files
+        default: return .actions
+        }
+    }
+
     private func placeholder(_ scope: QuickOpenModel.Scope) -> String {
         switch scope {
-        case .all: return L("Search files and actions", "搜索文件和操作")
+        case .all: return L("Search projects, files and actions", "搜索项目、文件和操作")
+        case .projects: return L("Search projects", "搜索项目")
         case .files: return L("Go to a file or folder — an abbreviation like \"mavm\", or a path", "查找文件或文件夹 — 支持缩写（例如 mavm），也可以粘贴路径")
         case .actions: return L("Find an action", "查找操作")
         case .recent: return L("Recent files", "最近的文件")
@@ -203,6 +231,9 @@ struct QuickOpenView: View {
     }
 
     private func emptyText(_ model: QuickOpenModel) -> String {
+        if model.scope == .projects {
+            return model.query.isEmpty ? L("No projects", "没有项目") : L("Nothing found", "没有找到")
+        }
         if model.scope == .branches || model.scope == .merge {
             return model.isIndexing ? L("Reading branches…", "正在读取分支…") : L("No branches · type a commit hash", "没有分支 · 可输入提交哈希")
         }
@@ -218,6 +249,25 @@ struct QuickOpenView: View {
         if model.isIndexing { return L("Indexing files…", "正在索引文件…") }
         if model.isOutside { return L("This path is in none of the open projects", "这个路径不在已打开的项目里") }
         return model.query.isEmpty ? L("Type to search", "输入以搜索") : L("Nothing found", "没有找到")
+    }
+}
+
+private struct QuickOpenSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.ui(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.difText3)
+                .textCase(.uppercase)
+            Rectangle()
+                .fill(Color.difHairline)
+                .frame(height: 1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 3)
     }
 }
 
@@ -320,6 +370,20 @@ private struct QuickOpenRow: View {
                 if let kind {
                     Text(kind.letter).font(.ui(size: 10.5, weight: .bold, design: .rounded)).foregroundStyle(Color.status(kind))
                 }
+            case .project(let projectID, let positions):
+                if let project = store.project(projectID) {
+                    ProjectMark(project: project, size: 18)
+                    Text(FuzzyHighlight.text(project.name, positions: positions, offset: 0, base: Color.difText))
+                        .font(.ui(size: 13))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Text(project.url.displayPath)
+                        .font(.ui(size: 11.5))
+                        .foregroundStyle(Color.difText3)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Spacer(minLength: 6)
             case .place(let projectID, let place):
                 let owner = store.project(projectID)
                 let name = place.path.isEmpty ? owner?.name ?? "" : (place.path as NSString).lastPathComponent
@@ -1387,6 +1451,15 @@ struct SettingsView: View {
                     .foregroundStyle(Color.difText3)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            row(L("Force push main, master", "强制推送 main、master")) {
+                Picker("", selection: Binding(get: { settings.forcePushProtected }, set: { settings.forcePushProtected = $0; settings.save() })) {
+                    Text(L("Not allowed", "不允许")).tag(false)
+                    Text(L("Allowed", "允许")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: UI.s(240), alignment: .trailing)
             }
             VStack(alignment: .trailing, spacing: 6) {
                 row(L("Fetch automatically", "自动获取")) {

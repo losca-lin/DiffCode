@@ -10,10 +10,11 @@ final class QuickOpenModel {
     /// `stashes`: the stash list.
     /// `merge`: the branches to merge into the current one (Git ▸ Merge…, #133).
     /// `remoteBranches`: where to push to or pull from (#143).
-    enum Scope: Equatable { case all, files, actions, recent, branches, stashes, merge, remoteBranches }
+    enum Scope: Equatable { case all, projects, files, actions, recent, branches, stashes, merge, remoteBranches }
 
     enum Item: Identifiable {
         case file(projectID: UUID, path: String, positions: [Int], kind: FileChange.Kind?)
+        case project(projectID: UUID, positions: [Int])
         /// A folder, or a file git ignores.
         case place(projectID: UUID, TypedPath.Place)
         /// `english`: the name it was found by, where that is not the one on screen.
@@ -32,6 +33,7 @@ final class QuickOpenModel {
         var id: String {
             switch self {
             case .file(let project, let path, _, _): return "f:\(project.uuidString):\(path)"
+            case .project(let project, _): return "project:\(project.uuidString)"
             case .place(let project, let place): return "p:\(project.uuidString):\(place.path)"
             case .action(let command, _): return "a:" + command.id
             case .ref(let ref, _): return "r:" + ref.name
@@ -114,7 +116,7 @@ final class QuickOpenModel {
 
     func cycleScope(_ delta: Int) {
         guard scope != .branches, scope != .stashes, scope != .merge, scope != .remoteBranches, store?.hasNoProjects != true else { return }
-        let order: [Scope] = [.all, .files, .actions]
+        let order: [Scope] = [.all, .projects, .files, .actions]
         let index = order.firstIndex(of: scope) ?? 0
         setScope(order[(index + delta + order.count) % order.count])
     }
@@ -154,6 +156,36 @@ final class QuickOpenModel {
         return list
     }
 
+    /// The most projects listed among files and actions.
+    static let projectsInAll = 3
+
+    /// The projects that `text` finds, best first. On their own tab they are found as in the sidebar: by their group and by
+    /// the folders they are in, too. Among files and actions, where it is mostly a file one is after, only by their name or
+    /// their folder's, a few at the most, and without the one on screen, which has nowhere to go. They come first there
+    /// (`leads`) only when a name begins with what was typed.
+    private func projectItems(matching text: String, in store: AppStore) -> (items: [Item], leads: Bool) {
+        let listed = store.projectsAsListed
+        guard !text.isEmpty else { return (listed.map { .project(projectID: $0.id, positions: []) }, true) }
+        let query = Array(text.lowercased().utf8).filter { $0 != 32 }
+        let found = scope == .projects ? Set(store.projectMatches(text).map { store.projects[$0].id }) : nil
+        let shown = store.groupInView == nil ? store.selectedProjectID : nil
+        var ranked: [(item: Item, leads: Bool, score: Int, place: Int)] = []
+        for (place, project) in listed.enumerated() {
+            // Named in DiffCode (#127): found by its folder's name too.
+            let names = project.folderName == project.name ? [project.name] : [project.name, project.folderName]
+            guard found?.contains(project.id) ?? (project.id != shown && ProjectTree.matches(names, query: text)) else { continue }
+            let leads = names.contains { $0.range(of: text, options: [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil }
+            let score = names.compactMap { Fuzzy.match(query: query, candidate: $0, wantPositions: false)?.score }.max() ?? .min
+            let positions = Fuzzy.match(query: query, candidate: project.name, wantPositions: true)?.positions ?? []
+            ranked.append((.project(projectID: project.id, positions: positions), leads, score, place))
+        }
+        ranked.sort { a, b in
+            if a.leads != b.leads { return a.leads }
+            return a.score != b.score ? a.score > b.score : a.place < b.place
+        }
+        return (ranked.prefix(scope == .projects ? ranked.count : Self.projectsInAll).map(\.item), ranked.first?.leads == true)
+    }
+
     func update() {
         searchTask?.cancel()
         isOutside = false
@@ -168,6 +200,7 @@ final class QuickOpenModel {
             updateStashes(query.trimmingCharacters(in: .whitespaces), in: project)
             return
         }
+        let (projects, leads) = scope == .projects || (scope == .all && !text.isEmpty) ? projectItems(matching: text, in: store) : ([], false)
         var actions: [Item] = []
         if scope == .actions || scope == .all {
             if !text.isEmpty {
@@ -176,13 +209,13 @@ final class QuickOpenModel {
                 actions = store.offeredCommands.map { .action($0, english: nil) }
             }
         }
-        if scope == .actions {
-            items = actions
+        if scope == .projects || scope == .actions {
+            items = scope == .projects ? projects : actions
             selected = 0
             return
         }
         guard let project else {
-            items = actions
+            items = projects + actions
             selected = 0
             return
         }
@@ -214,6 +247,13 @@ final class QuickOpenModel {
         let kinds = Dictionary(owner.changedFiles.map { ($0.path, $0.kind) }, uniquingKeysWith: { first, _ in first })
         if typed.isWhole, held != nil { actions = [] }
         isIndexing = owner.cachedFiles == nil
+        // What was listed stays until the files are found, a moment later: a list that empties at every letter flickers, and
+        // Return would meet an action. Where they are still to be read, over SSH say, the projects need not wait for them.
+        let isWaiting = isIndexing
+        if isWaiting {
+            items = projects
+            selected = 0
+        }
         searchTask = Task { @MainActor [weak self] in
             let files = await owner.files()
             guard let folders = await self?.folders(of: files) else { return }
@@ -224,12 +264,13 @@ final class QuickOpenModel {
                                    ignored: ignored, onDisk: onDisk)
                 }.value
                 guard let self, !Task.isCancelled else { return places }
-                let picked = again && self.selected > 0 && self.selected < self.items.count ? self.items[self.selected].id : nil
+                let picked = (again || isWaiting) && self.selected > 0 && self.selected < self.items.count ? self.items[self.selected].id : nil
                 self.isIndexing = false
-                self.items = places.map { place in
+                let found: [Item] = places.map { place in
                     place.isFolder || place.isIgnored ? .place(projectID: owner.id, place)
                         : .file(projectID: owner.id, path: place.path, positions: place.positions, kind: kinds[place.path])
-                } + actions
+                }
+                self.items = (leads ? projects + found : found + projects) + actions
                 self.selected = self.items.firstIndex { $0.id == picked } ?? 0
                 self.isOutside = held == nil && typed.isWhole && self.items.isEmpty
                 return places
@@ -375,6 +416,13 @@ final class QuickOpenModel {
             store.dismissPopup(restoreFocus: false)
             store.openFile(in: project, path: path, line: line)
             store.viewer.focusCanvas()
+        case .project(let projectID, _):
+            guard let project = store.project(projectID) else { return }
+            store.dismissPopup(restoreFocus: false)
+            // The terminals over the whole window would hide it. On to its changes, as from the search in the sidebar.
+            store.terminals.leaveMaximized()
+            store.select(project)
+            if store.listVisible { store.focusList() }
         case .place(let projectID, let place):
             guard let project = store.project(projectID) else { return }
             store.dismissPopup(restoreFocus: false)

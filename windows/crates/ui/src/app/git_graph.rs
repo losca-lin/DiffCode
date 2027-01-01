@@ -596,7 +596,7 @@ impl GitGraph {
 /// What `git log` lists for `scope`.
 pub fn scope_arguments(scope: &GraphScope) -> Vec<String> {
     match scope {
-        GraphScope::All => vec!["--all".into()],
+        GraphScope::All => git::all_branches_scope(),
         GraphScope::Head => Vec::new(),
         GraphScope::Refs(names) => names.clone(),
     }
@@ -1104,6 +1104,7 @@ impl App {
             let c = commit.clone();
             items.push(MenuItem::new(l("New Tag Here…", "在此新建标签…"), move |app| app.new_tag(c, id)));
         }
+        items.extend(App::tag_items(&commit, self.git_graph.remote_urls.keys().cloned().collect(), id));
         {
             let (hash, short) = (hash.clone(), short.clone());
             items.push(MenuItem::new(l("Checkout Revision…", "检出此版本…"), move |app| app.checkout_revision(hash, short, id)));
