@@ -30,6 +30,10 @@ final class DockedGraphTests: XCTestCase {
         store.settings.gitGraphBranches = true
         store.settings.layout = .standard
         store.settings.graphHeight = WindowLayout.SizeKey.graphHeight.defaultValue
+        store.settings.horizontalSidebarWidth = nil
+        store.settings.graphWidth = nil
+        store.settings.horizontalListWidth = nil
+        store.settings.horizontalTerminalWidth = nil
         store.graphVisible = false
         store.sidebarVisible = true
         store.listVisible = true
@@ -690,5 +694,91 @@ final class DockedGraphTests: XCTestCase {
         store.setTab(.changes)
         XCTAssertNil(shop.browsedPath)
         try await waitUntil("the changed file") { store.viewer.request?.path == "notes.md" }
+    }
+
+    /// Pressed again in the graph, its shortcut folds it. In the horizontal plan, where it cannot fold (#233), it goes
+    /// back to the list: otherwise the graph would be found folded in the next layout.
+    @MainActor func testTheGraphsShortcutFoldsItOnlyWhereItCanFold() async throws {
+        let shop = try await project("shop")
+        store.select(shop)
+        try await waitUntil("the first look") { shop.hasLoaded }
+        // The keyboard is in the graph, in a window never shown.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let graph = KeyCatcher.CatcherView()
+        graph.identifier = NSUserInterfaceItemIdentifier(KeyboardListName.graph)
+        window.contentView?.addSubview(graph)
+        let former = store.window
+        store.window = window
+        defer { store.window = former }
+        store.toggleGraph()
+        window.makeFirstResponder(graph)
+        XCTAssertEqual(store.keyboardRegion, .graph)
+
+        store.settings.layout = .horizontal
+        let asked = KeyCatcher.pending.token
+        store.toggleGitGraph()
+        XCTAssertFalse(store.settings.graphFolded)
+        XCTAssertNotEqual(KeyCatcher.pending.token, asked, "the keyboard goes to the list")
+        XCTAssertEqual(keyboard, .commits, "the list, whichever it shows")
+
+        store.settings.layout = .standard
+        XCTAssertTrue(store.graphIsOpen)
+        XCTAssertEqual(store.keyboardRegion, .graph)
+        store.toggleGitGraph()
+        XCTAssertTrue(store.graphFolded)
+    }
+
+    /// In the horizontal plan (#233) the graph is a column between the sidebar and Changes; it does not fold to a row,
+    /// keeps its commits through a frozen fold setting, and stays narrow but usable at its least width.
+    @MainActor func testHorizontalPlanKeepsTheGraphInItsColumnWithoutFolding() async throws {
+        let shop = try await project("shop")
+        defer { store.terminals.isVisible = false }
+        store.terminals.isVisible = true
+        store.select(shop)
+        try await waitUntil("the first look") { shop.hasLoaded }
+        store.settings.layout = .horizontal
+        store.toggleGraph()
+        XCTAssertTrue(store.graphDocked && store.graphIsOpen)
+        try await waitUntil("shop's commits") { subjects == ["shop 3", "shop 2", "shop 1"] }
+        let shape = store.layoutShape
+        XCTAssertFalse(store.canFoldGraph, "a column has no panel under it to fold for")
+        XCTAssertEqual(shape.dividers.map(\.key), [.horizontalSidebarWidth, .graphWidth, .horizontalListWidth, .horizontalTerminalWidth])
+        XCTAssertEqual(shape.rect(.graph)?.width, 656)
+        XCTAssertEqual(shape.rect(.graph)?.height, 3000, "the column is the full height")
+        XCTAssertEqual(shape.rect(.graph)?.minX, (shape.rect(.sidebar)?.maxX ?? 0) + 1)
+        XCTAssertEqual(shape.rect(.list)?.minX, (shape.rect(.graph)?.maxX ?? 0) + 1)
+
+        // Folding is turned away while it is a column, and the commits stay on screen.
+        store.setGraphFolded(true)
+        XCTAssertFalse(store.graphFolded)
+        XCTAssertTrue(store.settings.graphFolded, "the fold choice is kept for the old plans, not applied here")
+        XCTAssertTrue(store.graphIsOpen)
+        XCTAssertEqual(subjects, ["shop 3", "shop 2", "shop 1"])
+        XCTAssertEqual(store.layoutShape.rect(.graph)?.height, 3000)
+        // Back in an old plan the fold setting applies again, and back to horizontal the column is open again.
+        store.settings.layout = .standard
+        XCTAssertTrue(store.graphFolded)
+        XCTAssertEqual(store.layoutShape.rect(.graph)?.height, CGFloat(WindowLayout.viewerHeader))
+        store.settings.layout = .horizontal
+        XCTAssertFalse(store.graphFolded)
+        XCTAssertEqual(store.layoutShape.rect(.graph)?.height, 3000)
+
+        // A custom narrow column stops at its least, and unpinning still works.
+        store.settings.graphWidth = 280
+        XCTAssertEqual(store.layoutShape.rect(.graph)?.width, 280)
+        store.settings.graphWidth = 100
+        XCTAssertEqual(store.layoutShape.rect(.graph)?.width, 280)
+        store.toggleGraph()
+        XCTAssertFalse(store.graphDocked || store.settings.graphVisible)
+        XCTAssertEqual(subjects, [])
+
+        // With the viewer hidden the layout button is still in the top right, now the terminal's header.
+        store.toggleGraph()
+        store.viewerVisible = false
+        XCTAssertEqual(store.layoutShape.switchesHost, .terminal)
+        XCTAssertTrue(store.hostsSwitches(.terminal))
+        XCTAssertEqual(store.settings.layout, .horizontal)
+        XCTAssertEqual(store.settings.graphHeight, WindowLayout.SizeKey.graphHeight.defaultValue, "the old height is untouched")
     }
 }
